@@ -373,12 +373,13 @@ const page = (w, h, bg, body) => `<!doctype html><html><head><style>
 const compose = async (name, w, h, html) => {
   const f = join(raw, "compose-" + name + ".html");
   writeFileSync(f, html);
-  await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: false });
+  // 1.25x: 1600 px wide, sharp in the README's ~900 px column on a retina screen, without 2560 px PNGs to download.
+  await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1.25, mobile: false });
   await cdp("Page.navigate", { url: "file://" + f });
   await until(`[...document.images].every((i) => i.complete && i.naturalWidth)`, "images for " + name);
   await sleep(400);
-  const r = await cdp("Page.captureScreenshot", { format: "png" });
-  writeFileSync(join(OUT, name + ".png"), Buffer.from(r.result.data, "base64"));
+  const r = await cdp("Page.captureScreenshot", { format: "jpeg", quality: 80 }); // a JPEG is ~6x smaller than the PNG
+  writeFileSync(join(OUT, name + ".jpg"), Buffer.from(r.result.data, "base64"));
   console.log("composed", name);
 };
 const glow = (a, b) => `radial-gradient(1100px 620px at 50% 0%, ${a}, transparent 70%), radial-gradient(900px 500px at 50% 110%, ${b}, transparent 70%), #000`;
