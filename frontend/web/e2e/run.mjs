@@ -1735,6 +1735,27 @@ await until(`[...document.querySelectorAll(".tv-row .tv-card")].some((c)=>/Orbit
 check(await ev(`[...document.querySelectorAll(".tv-row .tv-card")].some((c)=>/Orbit/.test(c.textContent))`), "a search finds the film on the NAS");
 await tvKey("ArrowDown", 40);
 check(await ev(`!!document.querySelector(".tv-row.active .tv-card.tv-focus") && document.activeElement?.tagName!=="INPUT"`), "down leaves the box for the results");
+// Photos, House and NAS: the TV's own screens, each reached from the menu.
+const tvMenu = async (label) => {
+  await ev(`window.vaultBack()`); await sleep(200); await ev(`window.vaultBack()`); await sleep(200);
+  for (let n = 0; n < 8; n++) await tvKey("ArrowLeft", 37);
+  const at = await ev(`[...document.querySelectorAll(".tv-pill")].findIndex((p)=>p.getAttribute("aria-label")===${JSON.stringify(label)})`);
+  for (let n = 0; n < at; n++) await tvKey("ArrowRight", 39);
+  await tvKey("ArrowDown", 40); await sleep(800);
+};
+await tvMenu("Photos");
+await until(`!!document.querySelector(".tp-row")`, "photos in rows by month", 6000).catch(() => {});
+check(await ev(`!!document.querySelector(".tp-row h2") && !!document.querySelector(".tp-btn")`), "Photos: rows by month under a Slideshow button");
+await tvKey("ArrowDown", 40); await tvKey("Enter", 13); await sleep(500);
+check(await ev(`!!document.querySelector(".tp-viewer img")`), "OK shows a photo full screen");
+await ev(`window.vaultBack()`); await sleep(300);
+check(await ev(`!document.querySelector(".tp-viewer") && !!document.querySelector(".tp-row")`), "Back closes the photo");
+await tvMenu("House");
+await until(`/House/.test(document.querySelector(".th-head h1")?.textContent||"")`, "the house on the TV", 6000).catch(() => {});
+check(await ev(`/House/.test(document.querySelector(".th-head h1")?.textContent||"") && getComputedStyle(document.querySelector("#app")).display==="none"`), "House is the TV's own screen, not the phone page");
+await tvMenu("NAS");
+await until(`!!document.querySelector(".tn h1")?.textContent`, "the NAS board", 8000).catch(() => {});
+check(await ev(`/All good|Worth a look|Needs attention/.test(document.querySelector(".tn h1")?.textContent||"") && !!document.querySelector(".tn-board")`), "NAS: how it is in one big line, and a board of numbers");
 await ev(`window.__played = []; window.__tvStart = undefined`);
 await fetch(BASE + "api/cast", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1" }, body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", resume: 37.5 }) });
 await until(`(window.__played||[]).some((p)=>/Orbit/.test(p))`, "Play on TV taken", 9000).catch(() => {});

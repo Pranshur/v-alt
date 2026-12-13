@@ -1,13 +1,15 @@
 <script>
   // V-alt on a TV, laid out as a TV app: a short menu across the top (where you are, lit), V-alt on the left and
   // the time on the right; below it the part chosen. Search, Home and Films & Series are the cinematic Media screens;
-  // Photos is the gallery; House and NAS are V-alt's own pages, driven by the arrows. Up from the top of a screen
+  // Photos is the gallery as rows of months; House and NAS are made for the TV too (the NAS a board to read; changing it is the phone's). Up from the top of a screen
   // reaches the menu; Back does too. Sizes and the look of where the remote is are tv.css's, for every TV screen.
   import { onMount, tick } from "svelte";
   import { fromApp } from "../../helpers/app.js";
   import Icon from "../common/Icon.svelte";
   import TvMedia from "./TvMedia.svelte";
-  import TvBrowse from "./TvBrowse.svelte";
+  import TvPhotos from "./TvPhotos.svelte";
+  import TvHouse from "./TvHouse.svelte";
+  import TvNas from "./TvNas.svelte";
   import { navigate } from "../../helpers/router.svelte.js";
   import { ui } from "../../helpers/data.svelte.js";
   import "./tv.css";
@@ -17,9 +19,9 @@
     { id: "search", label: "Search", icon: "search", media: "search" },
     { id: "media", label: "Home", media: "all" },
     { id: "library", label: "Films & Series", media: "library" },
-    { id: "photos", label: "Photos", browse: "gallery" },
-    { id: "home", label: "House", hash: "#/home", owner: true, gap: true },
-    { id: "nas", label: "NAS", hash: "#/nas", owner: true },
+    { id: "photos", label: "Photos", photos: true },
+    { id: "home", label: "House", house: true, owner: true, gap: true },
+    { id: "nas", label: "NAS", nas: true, owner: true },
   ];
   const items = $derived(ITEMS.filter((x) => !x.owner || ui.me?.role !== "member"));
   const HOME = 1;
@@ -44,20 +46,22 @@
     });
   });
   const current = $derived(items[at]);
+  // A part of the TV's own (not one of V-alt's phone pages under the menu).
+  const own = (x) => !!(x && (x.media || x.photos || x.house || x.nas));
 
   function choose(i) {
     at = i;
     const x = items[i];
-    document.documentElement.dataset.tvPart = x.media || x.browse ? "media" : "page";
+    document.documentElement.dataset.tvPart = own(x) ? "media" : "page";
     if (x.hash) navigate(x.hash);
   }
 
   async function enter() {
     if (barAt !== at) choose(barAt);
     onBar = false;
-    document.documentElement.dataset.tvFocus = items[at].media || items[at].browse ? "media" : "page";
+    document.documentElement.dataset.tvFocus = own(items[at]) ? "media" : "page";
     await tick();
-    if (!items[at].media && !items[at].browse) window.dispatchEvent(new Event("tv-enter-page"));
+    if (!own(items[at])) window.dispatchEvent(new Event("tv-enter-page"));
   }
 
   function toBar() {
@@ -81,7 +85,7 @@
   // Back: a sheet open in a page closes; a title open closes; a page deeper than its top goes up a level; then the
   // remote goes to the menu; from the menu, Home; from Home's menu, out of V-alt.
   const pageBack = fromApp("Back", () => {
-    if (!onBar && (current?.media || current?.browse)) {
+    if (!onBar && own(current)) {
       if (media?.back()) return true;
       toBar();
       return true;
@@ -121,8 +125,12 @@
 
 {#if current?.media}
   <TvMedia bind:this={media} filter={current.media} active={!onBar} onEdge={toBar} />
-{:else if current?.browse}
-  <TvBrowse bind:this={media} mode={current.browse} active={!onBar} onEdge={toBar} />
+{:else if current?.photos}
+  <TvPhotos bind:this={media} active={!onBar} onEdge={toBar} />
+{:else if current?.house}
+  <TvHouse bind:this={media} active={!onBar} onEdge={toBar} />
+{:else if current?.nas}
+  <TvNas bind:this={media} active={!onBar} onEdge={toBar} />
 {/if}
 
 <style>

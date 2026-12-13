@@ -4,9 +4,9 @@
   // where the featured title would be. The remote starts on Play; Up from the card reaches the menu (onEdge). OK on a tile opens
   // the title (Play or Resume, a series' seasons and episodes); Continue watching plays straight away.
   import { onMount, tick, untrack } from "svelte";
-  import { detailsFor, groupLibrary, ownedMatch, seasonDetails } from "../../helpers/media.js";
+  import { detailsFor, groupLibrary, hours, ownedMatch, seasonDetails } from "../../helpers/media.js";
   import { loadMyList, myList, onMyList, toggleMyList } from "../../helpers/mylist.svelte.js";
-  import { tmdbList, tmdbSearch } from "../../helpers/discover.js";
+  import { tmdbDetails, tmdbList, tmdbSearch } from "../../helpers/discover.js";
   import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "../../helpers/data.svelte.js";
@@ -189,9 +189,34 @@
     t.items.forEach((it, i) => { const p = progOf(it.path); if (p && (p.watched || p.resumeAt)) last = Math.max(last, i); });
     return t.items[last < 0 ? 0 : progOf(t.items[last].path)?.watched ? Math.min(last + 1, t.items.length - 1) : last];
   }
-  const parts = $derived(page ? [1, page.kind === "tv" && seasonsOf(page).length > 1 ? seasonsOf(page).length : 0, shown.length].map((n, i) => (i === 0 ? 1 : n)) : []);
+  // A title page's more: running time, genres, who's in it, and titles like it.
+  let more = $state(null);
+  $effect(() => {
+    const t = page, i = t && (t.ext || infos[t.key]);
+    more = null;
+    if (i?.id) tmdbDetails(i).then((d) => { if (page === t) more = d; }).catch(() => {});
+  });
+  const similar = $derived((more?.similar || []).map((x) => asTitle(x)).filter((t) => t.key !== page?.key).slice(0, 15));
+  // The buttons: Play (or Resume), Start over when it's under way, and My List.
+  const listItem = $derived.by(() => {
+    if (!page) return null;
+    if (page.ext) return page.ext;
+    const i = infos[page.key];
+    return i?.id ? { id: i.id, kind: page.kind, title: i.title || page.title, year: i.year || page.year, poster: i.poster || "" } : null;
+  });
+  const acts = $derived(page ? [
+    ...(page.ext ? [] : ["play"]),
+    ...(!page.ext && next?.p?.resumeAt ? ["again"] : []),
+    ...(listItem ? ["list"] : []),
+  ] : []);
+  // The parts of a title page, top to bottom: the buttons, the seasons, the episodes, titles like it.
+  const parts = $derived(page ? [acts.length, page.kind === "tv" && seasonsOf(page).length > 1 ? seasonsOf(page).length : 0, shown.length, similar.length] : []);
+  // A series' page slides up to show titles like it under its episodes.
+  const lift = $derived(page && part === 3 && (parts[1] || parts[2]) ? -34 : 0);
 
+  let stack = []; // the title pages gone through to this one, for Back
   function openTitle(t) {
+    if (page) stack.push(page);
     page = t;
     part = 0;
     spot = 0;
@@ -210,10 +235,10 @@
     if (page?.kind === "tv" && next?.it) season = next.it.season ?? season;
   });
 
-  function play(t, it) {
+  function play(t, it, start) {
     const i = infos[t.key];
     const queue = t.kind === "tv" ? t.items.slice(t.items.indexOf(it) + 1).map((x) => entryOf(t, x)) : [];
-    const e = { ...entryOf(t, it), queue, about: i ? { title: i.title, year: i.year, overview: i.overview, rating: i.rating } : null };
+    const e = { ...entryOf(t, it), queue, about: i ? { title: i.title, year: i.year, overview: i.overview, rating: i.rating } : null, ...(start != null ? { start } : {}) };
     if (inApp) playInApp(e);
     else window.open(new URL(`api/file?path=${encodeURIComponent(it.path)}`, location.href), "_blank");
   }
@@ -278,8 +303,8 @@
     const n = (i) => parts[i] || 0;
     if (k === "ArrowUp" || k === "ArrowDown") {
       let p = part;
-      do p += k === "ArrowUp" ? -1 : 1; while (p >= 0 && p < 3 && !n(p));
-      if (p >= 0 && p < 3) {
+      do p += k === "ArrowUp" ? -1 : 1; while (p >= 0 && p < 4 && !n(p));
+      if (p >= 0 && p < 4) {
         part = p;
         spot = p === 1 ? seasonsOf(page).indexOf(season) : p === 2 ? Math.max(0, shown.indexOf(next?.it)) : 0;
       }
@@ -287,18 +312,21 @@
       spot = Math.max(0, Math.min(n(part) - 1, spot + (k === "ArrowLeft" ? -1 : 1)));
       if (part === 1) season = seasonsOf(page)[spot];
     } else if (part === 0) {
-      if (!page.ext) play(page, next.it);
-      else toggleMyList(page.ext);
+      const a = acts[spot];
+      if (a === "play") play(page, next.it);
+      else if (a === "again") play(page, next.it, 0);
+      else if (a === "list") toggleMyList(listItem);
     }
     else if (part === 2) play(page, shown[spot]);
+    else if (part === 3 && similar[spot]) openTitle(similar[spot]);
     scrollRow();
   }
 
   // The focused card in view: its row slides along, and the rows slide up.
-  let rowsEl = $state(), epsEl = $state();
+  let rowsEl = $state(), epsEl = $state(), simEl = $state();
   async function scrollRow() {
     await tick();
-    if (page) { epsEl?.querySelector(".tv-focus")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" }); return; }
+    if (page) { for (const el of [epsEl, simEl]) el?.querySelector(".tv-focus")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "instant" }); return; }
     // Home draws only what's on screen in place, so there's nothing to scroll.
   }
 
@@ -307,7 +335,11 @@
     load();
     window.addEventListener("keydown", onKey, true);
     // Android's Back: from a title, to Home.
-    const onPop = () => { if (!location.hash.startsWith("#/tv/")) page = null; };
+    const onPop = () => {
+      if (!location.hash.startsWith("#/tv/")) { page = null; stack = []; return; }
+      const back = stack.pop();
+      if (back) { page = back; part = 0; spot = 0; }
+    };
     window.addEventListener("popstate", onPop);
     // Back from the player: where things were left has changed.
     const again = () => get("api/progress").then((d) => (progress = d.items || [])).catch(() => {});
@@ -395,35 +427,38 @@
     </main>
   {:else}
     {@const i = infos[page.key]}
-    <section class="tv-hero tv-title" class:solo={!parts[1] && !shown.length} in:scale={{ start: 0.96, duration: 320, easing: cubicOut }}>
-      <div class="tv-hero-img" style:background-image={i?.backdrop ? `url("${i.backdrop}")` : "none"}></div>
+    {@const facts = [meta(page, i), more?.runtime && page.kind === "movie" ? hours(more.runtime) : "", ...(more?.genres || [])].filter(Boolean).join("  ·  ")}
+    <div class="tv-page" style:transform="translate3d(0, {lift}vh, 0)">
+    <section class="tv-hero tv-title" class:solo={!parts[1] && !shown.length && !similar.length} in:scale={{ start: 0.96, duration: 320, easing: cubicOut }}>
+      <div class="tv-hero-img" style:background-image={i?.backdrop || page.ext?.backdrop ? `url("${i?.backdrop || page.ext.backdrop}")` : "none"}></div>
       <div class="tv-hero-shade"></div>
       <div class="tv-hero-text">
-        <p class="tv-kind">{page.kind === "tv" ? "Series" : "Film"}</p>
+        <p class="tv-kind">{[page.kind === "tv" ? "Series" : "Film", page.ext ? "Not on your NAS" : ""].filter(Boolean).join("  ·  ")}</p>
         <h1>{i?.title || page.title}</h1>
-        <p class="tv-meta">{meta(page, i)}</p>
-        {#if i?.overview}<p class="tv-about long">{i.overview}</p>{/if}
+        <p class="tv-meta">{facts}</p>
+        {#if i?.overview || page.ext?.overview}<p class="tv-about">{i?.overview || page.ext.overview}</p>{/if}
+        {#if more?.cast?.length}<p class="tv-cast">Starring {more.cast.slice(0, 3).map((c) => c.name).join(", ")}</p>{/if}
         <div class="tv-actions">
-          {#if page.ext}
-            <span class="tv-btn" class:tv-focus={part === 0}>{onMyList(page.ext.id) ? "✓  On My List" : "+  My List"}</span>
-          {:else}
-          <span class="tv-btn" class:tv-focus={part === 0}>
-            ▶&nbsp; {[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}
-          </span>
-          {/if}
+          {#each acts as a, ai (a)}
+            <span class="tv-btn" class:tv-focus={part === 0 && spot === ai}>
+              {#if a === "play"}▶&nbsp; {[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}
+              {:else if a === "again"}↺&nbsp; Start over
+              {:else}{onMyList(listItem.id) ? "✓  On My List" : "+  My List"}{/if}
+            </span>
+          {/each}
           {#if next?.p?.resumeAt}<span class="tv-left">{Math.max(1, Math.round((next.p.duration - next.p.position) / 60))} min left</span>{/if}
         </div>
       </div>
     </section>
-    {#if parts[1] || shown.length}
-      <main class="tv-rows eps-area">
+    {#if parts[1] || shown.length || similar.length}
+      <main class="tv-lower">
         {#if parts[1]}
           <div class="tv-seasons">
             {#each seasonsOf(page) as sn, si (sn)}<span class="tv-pill" class:on={sn === season} class:tv-focus={part === 1 && spot === si}>Season {sn}</span>{/each}
           </div>
         {/if}
         {#if shown.length}
-          <div class="tv-cards" bind:this={epsEl}>
+          <div class="tv-cards" class:dim={part === 3} bind:this={epsEl}>
             {#each shown as it, ei (it.path)}
               {@const ep = episodes?.get(it.episode)}
               {@const p = progOf(it.path)}
@@ -436,8 +471,22 @@
             {/each}
           </div>
         {/if}
+        {#if similar.length}
+          <h2 class="tv-lower-name">More like this</h2>
+          <div class="tv-cards" bind:this={simEl}>
+            {#each similar as t, si (t.key)}
+              {@const x = t.ext || infos[t.key]}
+              <div class="tv-card" class:tv-focus={part === 3 && spot === si}>
+                <div class="tv-img" style:background-image={x?.backdrop ? `url("${x.backdrop.replace("/w1280/", "/w300/")}")` : x?.poster ? `url("${x.poster}")` : "none"}>
+                  <span>{x?.title || t.title}</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
       </main>
     {/if}
+    </div>
   {/if}
 </div>
 
@@ -492,7 +541,13 @@
   .searching .tv-rows { top: 34vh; }
   /* The rows: the list glides up and down, each row along; the tile in focus grows, lifts and takes the ring. */
   .tv-rows { position: absolute; left: 0; right: 0; top: 58vh; bottom: 0; overflow: hidden; contain: strict; will-change: transform; }
-  .eps-area { top: 60vh; }
+  /* A title page: the picture and words, then its seasons, episodes and titles like it under them; the whole page
+     slides up to reach the last. */
+  .tv-page { position: absolute; inset: 0; transition: transform .45s var(--tv-ease); will-change: transform; }
+  .tv-lower { position: absolute; left: 0; right: 0; top: 60vh; }
+  .tv-lower-name { margin: 2vh var(--tv-x) 0; font-size: var(--tv-h2); font-weight: 700; }
+  .tv-cards.dim { opacity: .5; }
+  .tv-cast { margin: 1.2vh 0 0; font-size: var(--tv-small); color: rgba(255, 255, 255, .6); }
   .tv-track { position: absolute; inset: 0; transition: transform .38s var(--tv-ease); will-change: transform; }
   .tv-row { position: absolute; left: 0; right: 0; height: var(--row-h); transition: opacity .3s; }
   .tv-strip { position: absolute; left: var(--tv-x); top: 5.6vh; height: calc(var(--tile-w) * 9 / 16 + 3vh); width: 1px; transition: transform .32s var(--tv-ease); will-change: transform; }
