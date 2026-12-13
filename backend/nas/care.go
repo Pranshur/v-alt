@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -562,10 +563,65 @@ func checkUpdates(state string) {
 		if verr != nil {
 			c.Updates.Error = "The NAS couldn't reach GitHub for V-alt's updates."
 		}
+		c.Updates.Reboot = restartNeeded()
 		if c.Updates.State == "failed" {
 			c.Updates.State = ""
 		}
 	})
+}
+
+// restartNeeded says whether updates wait on a restart: Debian says so, or a newer kernel is installed than the one
+// running (Raspberry Pi kernels don't say so themselves).
+func restartNeeded() bool {
+	if _, err := os.Stat("/var/run/reboot-required"); err == nil {
+		return true
+	}
+	running, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	if err != nil {
+		return false
+	}
+	entries, _ := os.ReadDir("/lib/modules")
+	var installed []string
+	for _, e := range entries {
+		installed = append(installed, e.Name())
+	}
+	return newerKernel(strings.TrimSpace(string(running)), installed)
+}
+
+// newerKernel says whether one of the installed kernels (6.18.65+rpt-rpi-v7) is a newer version of the same kind
+// as the running one.
+func newerKernel(running string, installed []string) bool {
+	ver := func(k string) ([]int, string) {
+		v, kind, _ := strings.Cut(k, "+")
+		var out []int
+		for _, p := range strings.Split(strings.SplitN(v, "-", 2)[0], ".") {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				return nil, ""
+			}
+			out = append(out, n)
+		}
+		return out, kind
+	}
+	have, kind := ver(running)
+	if have == nil {
+		return false
+	}
+	for _, k := range installed {
+		v, kd := ver(k)
+		if v == nil || kd != kind {
+			continue
+		}
+		for i := 0; i < len(v) && i < len(have); i++ {
+			if v[i] != have[i] {
+				if v[i] > have[i] {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 // waitingUpdates lists the packages with an update waiting, by name.
@@ -602,7 +658,9 @@ func installUpdates(state string) {
 		fail("The update list couldn't be fetched. The NAS tries again next week.", out)
 		return
 	}
-	out, err := runApt("-y", "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef", "upgrade")
+	// --with-new-pkgs: an update that needs a new package beside it (a new kernel does) is installed too, rather than
+	// kept back and left waiting for ever. Nothing is ever removed.
+	out, err := runApt("-y", "-o", "Dpkg::Options::=--force-confold", "-o", "Dpkg::Options::=--force-confdef", "--with-new-pkgs", "upgrade")
 	if err != nil {
 		fail("Some updates didn't install. The NAS tries again next week.", out)
 		return
@@ -625,11 +683,10 @@ func installUpdates(state string) {
 	if verr == nil && newerValt(r.Version, install.Version) {
 		installed++
 	}
-	_, statErr := os.Stat("/var/run/reboot-required")
 	left := waitingUpdates()
 	updateCare(state, func(c *careState) {
 		c.Updates.State, c.Updates.Last, c.Updates.Took, c.Updates.Installed, c.Updates.Error = "ok", time.Now().Unix(), int64(time.Since(start).Seconds()), installed, ""
-		c.Updates.Reboot, c.Updates.Checked, c.Updates.Available = statErr == nil, time.Now().Unix(), left
+		c.Updates.Reboot, c.Updates.Checked, c.Updates.Available = restartNeeded(), time.Now().Unix(), left
 		if errors.Is(verr, errConverting) { // still waiting: the next run installs it
 			checkValt(c, r, nil)
 			c.Updates.Error = "V-alt's update waits for a film to finish converting."
