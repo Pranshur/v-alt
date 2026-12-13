@@ -19,7 +19,8 @@ say() { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 ask() { # ask VAR "question" default
   local v="${!1:-}"
-  if [ -z "$v" ] && [ -r /dev/tty ]; then read -r -p "$2 [$3]: " v </dev/tty || true; fi
+  # Only when there's someone to ask: /dev/tty can be there without a terminal behind it (over ssh, from a job).
+  if [ -z "$v" ] && { : </dev/tty; } 2>/dev/null; then read -r -p "$2 [$3]: " v </dev/tty || true; fi
   printf -v "$1" '%s' "${v:-$3}"
 }
 
