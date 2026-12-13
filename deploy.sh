@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build Vault for the Pi 2B, install it and its health check, and point Tailscale's private HTTPS address at it.
+# For developing V-alt: build this checkout for the Pi and install it over SSH. A NAS otherwise updates itself from
+# GitHub's releases (install.sh, and the NAS page's Updates); the Android app comes only from releases.
 # Usage: ./deploy.sh   (settings in deploy.env; see deploy.env.example)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -47,7 +48,9 @@ fi
 (cd backend && go test -count=1 ./...)
 OUT=$(mktemp)
 trap 'rm -f "$OUT"; ssh -o ControlPath="$SOCK" -O exit "root@$PI_HOST" 2>/dev/null || true' EXIT
-(cd backend && env CGO_ENABLED=0 GOOS=linux "${BUILD[@]}" go build -trimpath -ldflags "-s -w" -o "$OUT" .)
+# Stamped with where it was built from (v1.2.3-4-gabc), so the NAS updates past it only when a newer release is out.
+VERSION=$(git describe --tags --always 2>/dev/null || echo dev)
+(cd backend && env CGO_ENABLED=0 GOOS=linux "${BUILD[@]}" go build -trimpath -ldflags "-s -w -X vault/install.Version=$VERSION" -o "$OUT" .)
 ls -l "$OUT"
 
 "${PI[@]}" 'cat > /usr/local/bin/vault.new && chmod 755 /usr/local/bin/vault.new' < "$OUT"
@@ -58,23 +61,6 @@ if [ -d "$ADDON" ]; then
   "${PI[@]}" 'cat > /usr/local/bin/vault-downloads.new && chmod 755 /usr/local/bin/vault-downloads.new && mv /usr/local/bin/vault-downloads.new /usr/local/bin/vault-downloads' < "$OUT.addon"
   rm -f "$OUT.addon"
   sed "${UNIT_SED[@]}" "$ADDON/systemd/vault-downloads.service" | "${PI[@]}" 'cat > /etc/systemd/system/vault-downloads.service'
-fi
-# The Android app (app/build.sh makes it): sent only when it has changed, with a note of its version, for
-# phones to download from Vault and to know when theirs is out of date.
-# The Android app: one APK per kind of processor (64-bit phones; 32-bit TVs). Sent when the 64-bit one has changed;
-# version.json last, so a phone never sees a new version before its file is there.
-APK=app/app/build/outputs/apk/release/app-arm64-v8a-release.apk
-APK32=app/app/build/outputs/apk/release/app-armeabi-v7a-release.apk
-if [ -f "$APK" ]; then
-  sum=$(md5 -q "$APK" 2>/dev/null || md5sum "$APK" | cut -d' ' -f1)
-  have=$("${PI[@]}" 'md5sum '"$STATE"'/app/vault.apk 2>/dev/null | cut -d" " -f1' || true)
-  if [ "$sum" != "$have" ]; then
-    "${PI[@]}" 'install -d -o '"$NAS_USER"' -g '"$NAS_USER"' -m 755 '"$STATE"'/app && cat > '"$STATE"'/app/vault.apk.new' < "$APK"
-    if [ -f "$APK32" ]; then "${PI[@]}" 'cat > '"$STATE"'/app/vault-armv7.apk.new && chown '"$NAS_USER"':'"$NAS_USER"' '"$STATE"'/app/vault-armv7.apk.new && mv '"$STATE"'/app/vault-armv7.apk.new '"$STATE"'/app/vault-armv7.apk' < "$APK32"; fi
-    node -e 'const m=require("./app/app/build/outputs/apk/release/output-metadata.json").elements[0]; process.stdout.write(JSON.stringify({version:m.versionCode,name:m.versionName}))' |
-      "${PI[@]}" 'cat > '"$STATE"'/app/version.json.new && cd '"$STATE"'/app && chown '"$NAS_USER"':'"$NAS_USER"' vault.apk.new version.json.new && mv vault.apk.new vault.apk && mv version.json.new version.json'
-    echo "app: sent"
-  fi
 fi
 # Every unit in backend/systemd; which run always and which are triggers is V-alt's own list (vault units).
 for unit in $(ls backend/systemd); do
@@ -89,6 +75,9 @@ command -v zstd >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y 
 install -d -o '"$NAS_USER"' -g '"$NAS_USER"' -m 755 '"$STATE"'
 install -d -o '"$NAS_USER"' -g '"$NAS_USER"' -m 700 '"$HOME_STATE"'
 mv /usr/local/bin/vault.new /usr/local/bin/vault
+# What install.sh would have asked, for the NAS to update itself with it.
+install -d -m 755 /etc/vault
+printf "VALT_OWNER=%s\nVALT_ROOT=%s\nVALT_USER=%s\n" '"$OWNER"' '"$NAS_ROOT"' '"$NAS_USER"' > /etc/vault/install.env
 # A drive plugged into the Pi while it runs (left out at boot, where its spin-up dips the power): the health check
 # runs the moment it appears, which mounts it and brings back everything that needs it, not up to 5 minutes later.
 printf '"'"'ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_PATH}=="*-usb-*", ENV{SYSTEMD_WANTS}+="vault-health.service"\n'"'"' > /etc/udev/rules.d/90-vault-drive.rules

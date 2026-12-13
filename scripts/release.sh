@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
 # Builds V-alt's release downloads: one per processor, each with the program, its systemd units and the installer.
-# Usage: scripts/release.sh [out-dir]   (CI runs it on every version tag)
+# Usage: scripts/release.sh [out-dir] [version] [owner/repo]   (CI runs it on every version tag)
+# The version (v1.2.3) and the repository are stamped into the program: it updates itself from that repository's
+# releases when a newer version is out.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${1:-dist}"
+VERSION="${2:-$(git describe --tags --always 2>/dev/null || echo dev)}"
+REPO="${3:-Pranshur/v-alt}"
+STAMP="-s -w -X vault/install.Version=$VERSION -X vault/install.Repo=$REPO"
 rm -rf "$OUT" && mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"
 (cd frontend/web && npm ci --silent && npx vite build --logLevel warn)
 (cd backend && go vet ./... && go test -count=1 ./...)
+(cd vault-downloads && go vet ./... && go test -count=1 ./...)
 for target in armv6:arm:6 armv7:arm:7 arm64:arm64: amd64:amd64:; do
   IFS=: read -r name goarch goarm <<<"$target"
   dir="$OUT/valt-linux-$name"
   mkdir -p "$dir/systemd"
-  (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags "-s -w" -o "$dir/vault" .)
-  cp backend/systemd/* "$dir/systemd/"
+  (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags "$STAMP" -o "$dir/vault" .)
+  (cd vault-downloads && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags "-s -w" -o "$dir/vault-downloads" .)
+  cp backend/systemd/* vault-downloads/systemd/vault-downloads.service "$dir/systemd/"
   cp install.sh LICENSE README.md THIRD-PARTY.md backend/install/profile.env "$dir/"
   # The licences of what's compiled in: Go's standard library, and the web app's typeface and libraries.
   mkdir -p "$dir/licenses" && cp licenses/* frontend/web/public/licenses/* "$dir/licenses/"
@@ -21,5 +28,7 @@ for target in armv6:arm:6 armv7:arm:7 arm64:arm64: amd64:amd64:; do
   tar "${own[@]}" -czf "$OUT/valt-linux-$name.tar.gz" -C "$dir" .
   rm -rf "$dir"
 done
-(cd "$OUT" && sha256sum ./*.tar.gz >SHA256SUMS 2>/dev/null || shasum -a 256 ./*.tar.gz >SHA256SUMS)
+# What the NAS reads first: this release's version (and its Android app's, which CI adds beside it).
+printf '{"version":"%s"}\n' "$VERSION" >"$OUT/release.json"
+scripts/release-sums.sh "$OUT"
 ls -l "$OUT"

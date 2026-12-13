@@ -1,4 +1,12 @@
-# A version tag (v1.2.3): builds the downloads for every processor and publishes them, for install.sh.
+# A version tag (v1.2.3): builds V-alt for every processor and the signed Android app, and publishes them. Each NAS
+# fetches the newest release on its update schedule (and install.sh fetches it for a new one).
+#
+# The app is signed with the repository's secrets (Settings → Secrets and variables → Actions):
+#   ANDROID_KEYSTORE           the release key file, base64-encoded (base64 -i release.jks)
+#   ANDROID_KEYSTORE_PASSWORD  its password
+#   ANDROID_KEY_ALIAS          the key's alias
+#   ANDROID_KEY_PASSWORD       the key's own password
+# Without them (a fork, say) the release has no app, and phones keep the one they have.
 name: Release
 on:
   push:
@@ -8,16 +16,50 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/setup-go@v5
         with: { go-version-file: backend/go.mod }
-      - run: scripts/release.sh dist
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      - run: scripts/release.sh dist "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
+
+      - if: env.HAS_KEY == 'true'
+        uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Build the Android app
+        if: env.HAS_KEY == 'true'
+        working-directory: app
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE" | base64 -d > release.jks
+          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > signing.properties
+          ./gradlew --no-daemon -q lintRelease assembleRelease
+          rm -f release.jks signing.properties
+          out=app/build/outputs/apk/release
+          cp "$out/app-arm64-v8a-release.apk" ../dist/valt-android-arm64.apk
+          cp "$out/app-armeabi-v7a-release.apk" ../dist/valt-android-armv7.apk
+          # The app's version, beside V-alt's, in what the NAS reads first.
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync(process.argv[1] + "/output-metadata.json")).elements[0];
+            const r = JSON.parse(fs.readFileSync("../dist/release.json"));
+            r.app = { version: m.versionCode, name: m.versionName };
+            fs.writeFileSync("../dist/release.json", JSON.stringify(r) + "\n");' "$out"
+          ../scripts/release-sums.sh ../dist
+
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
             dist/*.tar.gz
+            dist/*.apk
+            dist/release.json
             dist/SHA256SUMS
           generate_release_notes: true

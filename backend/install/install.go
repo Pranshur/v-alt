@@ -39,3 +39,10 @@ var (
 	NetCreds       = p["NET_CREDS"]       // each network drive's sign-in, for root only
 	TailscaleCerts = p["TAILSCALE_CERTS"] // the HTTPS certificate Tailscale keeps for the NAS
 )
+
+// Set when a release is built (-ldflags "-X vault/install.Version=v1.2.3 -X vault/install.Repo=owner/name"): which
+// V-alt this is, and the GitHub repository its updates come from. A build from source says "dev".
+var (
+	Version = "dev"
+	Repo    = "Pranshur/v-alt"
+)

@@ -75,6 +75,9 @@ type careState struct {
 		Checked   int64    `json:"checked,omitempty"`   // when the NAS last looked for updates
 		Available []string `json:"available,omitempty"` // updates waiting, by name
 		Checking  bool     `json:"checking,omitempty"`
+		Valt      string   `json:"valt,omitempty"`    // the V-alt that's installed
+		ValtNew   string   `json:"valtNew,omitempty"` // a newer V-alt that's out, waiting
+		AutoRan   int64    `json:"autoRan,omitempty"` // when the scheduled run last ran
 	} `json:"updates"`
 }
 
@@ -134,11 +137,23 @@ func RunCare(args []string) {
 	case "updates-check":
 		checkUpdates(*state)
 	case "updates-auto":
-		// The weekly Run: installs if the owner left automatic updates on, otherwise only looks.
+		// The scheduled run, looked at every few minutes: when it's due, installs if the owner left automatic updates
+		// on, otherwise only looks.
+		if !updatesDue(*state, time.Now()) {
+			return
+		}
+		updateCare(*state, func(c *careState) { c.Updates.AutoRan = time.Now().Unix() })
 		if AutoUpdates(*state) {
 			installUpdates(*state)
 		} else {
 			checkUpdates(*state)
+		}
+	case "app":
+		// The installer, once V-alt is in: the Android app from the same release, for phones to get from the NAS.
+		if r, err := latestValt(); err != nil {
+			log.Printf("care: app: %v", err)
+		} else if err := updateApp(*state, r); err != nil {
+			log.Printf("care: app: %v", err)
 		}
 	case "eject":
 		safeStop(*state, *root, false)
@@ -482,14 +497,45 @@ func sdBackup(state string) {
 
 const UpdateSettingsFile = "update-settings.json"
 
-// AutoUpdates says whether updates install by themselves each week (they do unless switched off).
-func AutoUpdates(state string) bool {
-	var st struct{ Auto *bool }
-	if helpers.ReadJSONFile(filepath.Join(state, UpdateSettingsFile), &st) && st.Auto != nil {
-		return *st.Auto
-	}
-	return true
+// UpdateSettings: whether updates install by themselves, and how often and at what time the NAS looks for them,
+// chosen like the backups' (and in the owner's time zone, which the backup schedule keeps).
+type UpdateSettings struct {
+	Auto  bool   `json:"auto"`
+	Every string `json:"every"` // "daily", "weekly" or "monthly"
+	At    int    `json:"at"`    // the hour
+	Min   int    `json:"min"`   // minutes past it
 }
+
+func LoadUpdateSettings(state string) UpdateSettings {
+	st := UpdateSettings{Auto: true, Every: "weekly", At: 5}
+	helpers.ReadJSONFile(filepath.Join(state, UpdateSettingsFile), &st)
+	if SchedulePeriod[st.Every] == 0 {
+		st.Every = "weekly"
+	}
+	if st.At < 0 || st.At > 23 {
+		st.At = 5
+	}
+	if st.Min < 0 || st.Min > 59 {
+		st.Min = 0
+	}
+	return st
+}
+
+// AutoUpdates says whether updates install by themselves (they do unless switched off).
+func AutoUpdates(state string) bool { return LoadUpdateSettings(state).Auto }
+
+// NextUpdate is when the scheduled run comes next: at its time, once its period has gone by since the last one.
+func NextUpdate(state string, now time.Time) time.Time {
+	c, st := LoadCare(state), LoadUpdateSettings(state)
+	last := c.Updates.AutoRan
+	if last == 0 {
+		last = c.Updates.Last
+	}
+	return LoadSchedule(state).NextRun(last, st.Every, st.At, st.Min, now)
+}
+
+// updatesDue says whether the scheduled run is due. If the NAS was off at its time, it's due as soon as it's back.
+func updatesDue(state string, now time.Time) bool { return !now.Before(NextUpdate(state, now)) }
 
 // checkUpdates fetches the list of updates and notes which are waiting, installing nothing.
 func checkUpdates(state string) {
@@ -506,8 +552,16 @@ func checkUpdates(state string) {
 		return
 	}
 	list := waitingUpdates()
+	r, verr := latestValt()
+	if verr != nil {
+		log.Printf("care: updates: V-alt: %v", verr)
+	}
 	updateCare(state, func(c *careState) {
 		c.Updates.Checking, c.Updates.Checked, c.Updates.Available, c.Updates.Error = false, time.Now().Unix(), list, ""
+		checkValt(c, r, verr)
+		if verr != nil {
+			c.Updates.Error = "The NAS couldn't reach GitHub for V-alt's updates."
+		}
 		if c.Updates.State == "failed" {
 			c.Updates.State = ""
 		}
@@ -562,11 +616,28 @@ func installUpdates(state string) {
 	// Debian's own downloader must stay off: Vault's runs instead, and both can't have its port.
 	_ = Systemctl("disable", "--now", "transmission-daemon")
 	_ = Systemctl(append([]string{"start"}, with(Services, "vault-torrents.service")...)...)
+	// Then V-alt itself and its app, from its newest release. Its installer restarts V-alt, not this job.
+	r, verr := installValt(state)
+	if verr != nil && !errors.Is(verr, errConverting) {
+		fail(verr.Error(), "")
+		return
+	}
+	if verr == nil && newerValt(r.Version, install.Version) {
+		installed++
+	}
 	_, statErr := os.Stat("/var/run/reboot-required")
 	left := waitingUpdates()
 	updateCare(state, func(c *careState) {
 		c.Updates.State, c.Updates.Last, c.Updates.Took, c.Updates.Installed, c.Updates.Error = "ok", time.Now().Unix(), int64(time.Since(start).Seconds()), installed, ""
 		c.Updates.Reboot, c.Updates.Checked, c.Updates.Available = statErr == nil, time.Now().Unix(), left
+		if errors.Is(verr, errConverting) { // still waiting: the next run installs it
+			checkValt(c, r, nil)
+			c.Updates.Error = "V-alt's update waits for a film to finish converting."
+		} else if newerValt(r.Version, install.Version) {
+			c.Updates.Valt, c.Updates.ValtNew = r.Version, ""
+		} else {
+			c.Updates.Valt, c.Updates.ValtNew = install.Version, ""
+		}
 	})
 }
 

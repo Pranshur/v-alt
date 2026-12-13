@@ -77,6 +77,9 @@ curl -fsSL https://raw.githubusercontent.com/Pranshur/v-alt/main/install.sh | su
 It asks for your Tailscale login, where the drive is mounted and the user to run as, sets everything up, and prints
 the address to open on your phone. Add it to your home screen. On Android, Media → Library offers the app.
 
+From then on V-alt keeps itself up to date: it installs each new release, with the Pi's security updates, daily,
+weekly or monthly at the time you choose under **NAS → Updates**.
+
 <details>
 <summary><b>Optional extras</b>: posters, share links, the Downloads add-on</summary>
 
@@ -103,8 +106,9 @@ V-alt keeps your files on your drive. These go out, and only when the feature is
   Google's Cast library. A film cast to a TV is fetched by the TV from your NAS.
 - **YouTube** (trailers): only when you tap Trailer, which opens YouTube.
 - **Tailscale**: all access goes through your tailnet; share links you make go through Tailscale Funnel.
-- **Updates**: when automatic updates are on, the Pi installs its system's security updates (apt). The Android app
-  updates from your own NAS, not from the internet.
+- **Updates**: on the schedule you pick on the NAS page, the Pi fetches V-alt's newest release from GitHub (and
+  its Android app), and its system's security updates (apt). Phones get the app from your NAS, not from the
+  internet.
 
 ## Legal
 

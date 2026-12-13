@@ -322,7 +322,7 @@ func (s *server) handleBackupDeleted(w http.ResponseWriter, r *http.Request) err
 }
 
 func (s *server) handleCare(w http.ResponseWriter, r *http.Request) error {
-	helpers.WriteJSON(w, map[string]any{"care": nas.LoadCare(s.cfg.state), "backupDrive": nas.BackupMounted(), "autoUpdates": nas.AutoUpdates(s.cfg.state), "schedule": scheduleView(s.cfg.state, nas.LoadSchedule(s.cfg.state))})
+	helpers.WriteJSON(w, map[string]any{"care": nas.LoadCare(s.cfg.state), "backupDrive": nas.BackupMounted(), "autoUpdates": nas.AutoUpdates(s.cfg.state), "updateSchedule": updateScheduleView(s.cfg.state), "schedule": scheduleView(s.cfg.state, nas.LoadSchedule(s.cfg.state))})
 	return nil
 }
 
@@ -397,19 +397,51 @@ func scheduleView(state string, sc nas.BackupSchedule) map[string]any {
 		}}
 }
 
-// handleCareSettings switches automatic updates on or off; the weekly run reads it.
+// updateScheduleView is when updates run, and next, for the NAS page.
+func updateScheduleView(state string) map[string]any {
+	st := nas.LoadUpdateSettings(state)
+	return map[string]any{"every": st.Every, "at": st.At, "min": st.Min, "next": nas.NextUpdate(state, time.Now()).Unix()}
+}
+
+// handleCareSettings changes how updates run: on their own or not, how often and at what time.
 func (s *server) handleCareSettings(w http.ResponseWriter, r *http.Request) error {
-	var req struct{ AutoUpdates *bool }
+	var req struct {
+		AutoUpdates *bool
+		Every       *string
+		At, Min     *int
+	}
 	if err := helpers.ReadJSON(r, &req); err != nil {
 		return err
 	}
-	if req.AutoUpdates == nil {
+	if req.AutoUpdates == nil && req.Every == nil && req.At == nil && req.Min == nil {
 		return httpError{Code: http.StatusBadRequest, Msg: "That setting wasn't understood."}
 	}
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, nas.UpdateSettingsFile), map[string]bool{"auto": *req.AutoUpdates}, 0o644); err != nil {
+	st := nas.LoadUpdateSettings(s.cfg.state)
+	if req.Every != nil {
+		if nas.SchedulePeriod[*req.Every] == 0 {
+			return httpError{Code: http.StatusBadRequest, Msg: "That schedule wasn't understood."}
+		}
+		st.Every = *req.Every
+	}
+	for _, c := range []struct {
+		v      *int
+		to     *int
+		lo, hi int
+	}{{req.At, &st.At, 0, 23}, {req.Min, &st.Min, 0, 59}} {
+		if c.v != nil {
+			if *c.v < c.lo || *c.v > c.hi {
+				return httpError{Code: http.StatusBadRequest, Msg: "That time wasn't understood."}
+			}
+			*c.to = *c.v
+		}
+	}
+	if req.AutoUpdates != nil {
+		st.Auto = *req.AutoUpdates
+	}
+	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, nas.UpdateSettingsFile), st, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"autoUpdates": *req.AutoUpdates})
+	helpers.WriteJSON(w, map[string]any{"autoUpdates": st.Auto, "updateSchedule": updateScheduleView(s.cfg.state)})
 	return nil
 }
 

@@ -25,13 +25,19 @@ State lives in `/var/lib/vault` on the SD card, so the NAS page still works when
 - Web app tests: `cd frontend/web && npm test` (the NAS client, no browser needed); end-to-end tests:
   `node e2e/run.mjs` (needs Chrome and Go; set `CHROME` if it isn't in the usual place). Every call to V-alt's API from the web app goes through
   `src/helpers/api.js`; terms are in `GLOSSARY.md`.
-- Deploying from a computer over SSH instead of the installer: copy `deploy.env.example` to `deploy.env`, fill it in,
-  and run `./deploy.sh`.
+- Trying a change on your own Pi before releasing it: copy `deploy.env.example` to `deploy.env`, fill it in, and
+  run `./deploy.sh`. It builds this checkout and installs it over SSH; the NAS still moves on to the next release
+  when one is out.
 - The Android app is signed with your own key: copy `app/signing.properties.example` to `app/signing.properties`
   and follow it. A build signed with another key won't update an app installed from someone else's build.
 - The Mac helper's port (`MAC_ADDR` in `backend/install/profile.env`, `:8099` by default) is for your home network
   only: don't forward it from your router. Every request needs the helper's key.
-- Releases: tag `vX.Y.Z`; CI runs `scripts/release.sh` and publishes the downloads `install.sh` fetches.
+- Releases: push a tag `vX.Y.Z`. CI (`.github/workflows/release.yml`) builds V-alt for every processor with the
+  version stamped in, and the Android app signed with the repository's secrets, and publishes them with
+  `release.json` and `SHA256SUMS`. Every NAS installs it on its update schedule: it checks each file against
+  `SHA256SUMS` and runs the release's own `install.sh` (`VALT_UPGRADE=1`), which reads its answers from
+  `/etc/vault/install.env`. Raise `versionCode` in `app/app/build.gradle` when the app changes, or phones aren't
+  offered it.
 
 ## README screens
 
