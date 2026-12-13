@@ -1,97 +1,96 @@
-# V-alt
+<p align="center">
+  <img src="docs/images/hero.png" alt="V-alt on three phones: a photo timeline, a film library with posters, and a home screen with lights and an AC">
+</p>
 
-A private cloud drive, photo library, film library and NAS dashboard for a Raspberry Pi, reached only from your
-own devices through Tailscale. Built for a Pi 2B with one USB hard drive, and light enough to run there.
+<p align="center">
+  <b>Your own cloud, on a Raspberry Pi.</b><br>
+  Files, photos, films and series, and your home's lights, in one app that runs on a small computer in your house<br>
+  and is reached only by your own devices.
+</p>
 
-- **Files**: browse, upload (resumable), move, copy, rename, star, trash and restore, search, previews of photos,
-  videos, PDFs and text, storage insights and duplicate finding.
-- **Photos**: a timeline by date taken, albums from folders, a full-screen viewer with pinch zoom.
-- **Films and series**: a library of your films and series, with posters from TMDB, Continue watching,
-  subtitles, casting to a TV, and an Android app that plays every file itself.
-- **Home**: lights (colours, mixes, effects), your AC and other infrared remotes, schedules.
-- **People**: give family their own private space, and share folders, media or the house with them.
-- **NAS**: drive health (SMART), temperature history, power, services, phone notifications for problems and finished
-  downloads, a notification history, and spin-down of the idle drive.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#whats-inside">What's inside</a> ·
+  <a href="#private-by-design">Private by design</a> ·
+  <a href="docs/DEVELOPMENT.md">Develop</a> ·
+  <a href="#legal">Legal</a>
+</p>
 
-> **Disclaimer.** V-alt is software for your own files on your own hardware. It provides, hosts and suggests no
-> content and no sources. The optional Downloads add-on is a front end for a search service (such as Jackett or
-> Prowlarr) and a download client (Transmission) that *you* install and configure, with sources *you* choose; it stays
-> off until you accept that you're responsible for following the law where you live. See [Legal](#legal).
+---
 
-There's no password: V-alt trusts the identity Tailscale attaches to each request, listens on localhost only, and lets in
-one Tailscale login, the owner. The only thing reachable from the internet is a share link you make, through
-Tailscale Funnel, and only the file or folder it's for.
+## What's inside
 
-## Requirements
+### Films and series, like a streaming service, from your own drive
 
-- A Raspberry Pi (any from the Pi 2 on; Pi 1 and Zero too, slowly) or any Debian-based Linux with systemd.
-- A USB drive formatted ext4, mounted (for example at `/mnt/nas`) with `nofail` so the Pi still boots without it:
-  ```
-  UUID=<your drive's UUID>  /mnt/nas  ext4  noatime,nofail,x-systemd.device-timeout=20s  0  2
-  ```
-- A free Tailscale account. V-alt is reached only over your tailnet, privately, with HTTPS.
+A library with posters, Continue watching, seasons and episodes, subtitles found for you, and casting to your TV.
+The Android app plays every file as it is, whatever its format, and keeps films for offline viewing.
+
+<p align="center"><img src="docs/images/media.png" alt="The film library, a film's page and a series' page"></p>
+
+### Your photos and files, everywhere
+
+A timeline of every photo by the day it was taken, albums from your folders, and a file browser with previews,
+search, stars, a trash you can undo, resumable uploads and a PIN-locked Private folder. Share a folder with family,
+or send anyone a link that runs out when you say.
+
+<p align="center"><img src="docs/images/photos.png" alt="Files with folder previews, and the photo timeline"></p>
+
+### Your home, and the box that runs it
+
+Lights with colours and scenes, your AC and other infrared remotes, and schedules. The NAS page watches the drive's
+health and temperature, the Pi's power, backups and updates, and tells your phone only when something needs you.
+
+<p align="center"><img src="docs/images/home.png" alt="The home screen, a light's controls, and the NAS dashboard"></p>
+
+### And on a big screen
+
+The same app on a laptop or tablet, and a TV app for the living room.
+
+<p align="center"><img src="docs/images/desktop-library.png" alt="The film library in a desktop browser"></p>
+
+## Private by design
+
+- **Only your devices.** V-alt listens on the Pi alone and is reached through [Tailscale](https://tailscale.com), so
+  there is no port open on your router and no password to guess: it knows you by your Tailscale login.
+- **Your family, separately.** Give people their own space with a storage limit. You see how much they use, never
+  what they keep.
+- **Nothing leaves without a reason.** The few things that do (film posters, subtitles, casting) are listed
+  [below](#what-leaves-your-nas), and none of them are your files.
+- **Small and sturdy.** Built for a Raspberry Pi 2 with one USB drive. It sleeps the drive when idle, works when the
+  drive is unplugged, and tidies up after a power cut.
 
 ## Install
 
-On the Pi:
+You need a Raspberry Pi (a Pi 2 or newer; any Debian-based Linux with systemd works too), a USB drive formatted ext4,
+and a free Tailscale account. Mount the drive with `nofail`, so the Pi still starts without it:
+
+```
+UUID=<your drive's UUID>  /mnt/nas  ext4  noatime,nofail,x-systemd.device-timeout=20s  0  2
+```
+
+Then, on the Pi:
+
 ```
 curl -fsSL https://raw.githubusercontent.com/Pranshur/v-alt/main/install.sh | sudo bash
 ```
-It asks for your Tailscale login, where the drive is mounted and the user to run as, installs what V-alt uses and
-Tailscale if needed, downloads the build for your Pi's processor, and starts V-alt. Then open the address it prints
-on your phone, signed in to Tailscale, and add it to your home screen. Run it again to upgrade; settings are kept.
 
-On Android, V-alt offers its app (Media → Library), which plays every film and series itself. In the app, tap
-**Open the app** on that card and it connects by itself.
+It asks for your Tailscale login, where the drive is mounted and the user to run as, sets everything up, and prints
+the address to open on your phone. Add it to your home screen. On Android, Media → Library offers the app.
 
-Share links (sending a file or folder to anyone, even without Tailscale) go through Tailscale Funnel on port
-8443, which the installer turns on; if your tailnet doesn't allow Funnel, it says how to allow it.
+<details>
+<summary><b>Optional extras</b>: posters, share links, the Downloads add-on</summary>
 
-### Optional: posters and film details
+- **Posters and film details**: get a free API key from TMDB and put it on the Pi as `/var/lib/vault/tmdb.json`,
+  readable only by V-alt's user: `{"key":"<your TMDB key>"}`.
+- **Share links** (sending a file or folder to anyone, even without Tailscale) go through Tailscale Funnel on port
+  8443, which the installer turns on. If your tailnet doesn't allow Funnel, it says how to allow it.
+- **The Downloads add-on** is off until you turn it on. It works with a search service and a download client that
+  you run yourself; V-alt ships no content and no sources. See [`vault-downloads/`](vault-downloads).
 
-Get a free API key from TMDB and put it on the Pi as `/var/lib/vault/tmdb.json`, readable only by V-alt's user:
-```
-{"key":"<your TMDB key>"}
-```
+</details>
 
-### Optional: the Downloads add-on
-
-Off by default. It lets V-alt work with a search service and a download client that you run yourself; V-alt ships
-no content and no sources. It lives in [`vault-downloads/`](vault-downloads), with what it is, your responsibility,
-and how to set it up.
-
-## How it works
-
-- `backend/`: the Go server. Every file access goes through `os.Root`, so nothing outside the drive can be reached;
-  on 32-bit Linux, `helpers/largefile*.go` adds the flag `os.Root` leaves out, so files over 2 GB open. Uploads are
-  resumable; previews come from libjpeg-turbo and ffmpeg.
-- `backend/nas/`: `vault health` and the other jobs that run as root from systemd timers and path units: drive
-  health and mounting, spin-down, power off and eject, network drives, nightly backup, updates, and encrypted Web
-  Push. V-alt's own service has no internet access, so it hands these jobs requests through files in
-  `/var/lib/vault`, which the `.path` units watch.
-- `backend/home/`: lights and infrared remotes. `backend/media/`: film and series names. `backend/thumbs/`:
-  previews and scrubbing frames.
-- `frontend/web/`: the Svelte interface, built into `backend/web/` and compiled into the program.
-- `app/`: the Android app (a WebView shell with its own libVLC player, Cast and offline downloads).
-- `vault-downloads/`: the optional Downloads add-on. `mac-helper/`: an optional helper that lets a Mac convert films
-  for older Chromecast devices on the home network.
-
-State lives in `/var/lib/vault` on the SD card, so the NAS page still works when the drive is missing.
-
-## Development
-
-- `backend/`: the Go server (`go test ./...`); `frontend/web/`: the Svelte app (`npx vite build` writes into
-  `backend/web`, which the server embeds, so build it first); `app/`: the Android app (`app/build.sh`).
-- Web app tests: `cd frontend/web && npm test` (the NAS client, no browser needed); end-to-end tests:
-  `node e2e/run.mjs` (needs Chrome and Go; set `CHROME` if it isn't in the usual place). Every call to V-alt's API from the web app goes through
-  `src/helpers/api.js`; terms are in `GLOSSARY.md`.
-- Deploying from a computer over SSH instead of the installer: copy `deploy.env.example` to `deploy.env`, fill it in,
-  and run `./deploy.sh`.
-- The Android app is signed with your own key: copy `app/signing.properties.example` to `app/signing.properties`
-  and follow it. A build signed with another key won't update an app installed from someone else's build.
-- The Mac helper's port (`MAC_ADDR` in `backend/install/profile.env`, `:8099` by default) is for your home network
-  only: don't forward it from your router. Every request needs the helper's key.
-- Releases: tag `vX.Y.Z`; CI runs `scripts/release.sh` and publishes the downloads `install.sh` fetches.
+> V-alt is software for your own files on your own hardware. It provides, hosts and suggests no content and no
+> sources. See [Legal](#legal).
 
 ## What leaves your NAS
 
