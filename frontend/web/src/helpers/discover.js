@@ -14,19 +14,30 @@ export function tmdbList(path, kind = "") {
         lists.delete(path); // not kept: asked again once the key comes
         return [];
       }
-      return (d.results || [])
-        .filter((x) => (kind || x.media_type) !== "person" && x.poster_path)
-        .map((x) => {
-          const k = kind || x.media_type;
-          return {
-            id: `${k}:${x.id}`, kind: k, title: x.title || x.name, year: (x.release_date || x.first_air_date || "").slice(0, 4),
-            rating: x.vote_average || 0, overview: x.overview || "", anime: isAnime(x),
-            poster: img("w342", x.poster_path), posterLarge: img("w780", x.poster_path), backdrop: img("w1280", x.backdrop_path),
-          };
-        });
+      return asTitles(d.results, kind);
     }).catch(() => { lists.delete(path); return []; }));
   }
   return lists.get(path);
+}
+
+// The film database's results as titles; people and titles without a poster are left out.
+function asTitles(results, kind) {
+  return (results || [])
+    .filter((x) => (kind || x.media_type) !== "person" && x.poster_path)
+    .map((x) => {
+      const k = kind || x.media_type;
+      return {
+        id: `${k}:${x.id}`, kind: k, title: x.title || x.name, year: (x.release_date || x.first_air_date || "").slice(0, 4),
+        rating: x.vote_average || 0, overview: x.overview || "", anime: isAnime(x),
+        poster: img("w342", x.poster_path), posterLarge: img("w780", x.poster_path), backdrop: img("w1280", x.backdrop_path),
+      };
+    });
+}
+
+// tmdbSearch finds films and series by name, as titles (not kept: each search is asked afresh).
+export async function tmdbSearch(q, signal) {
+  const d = await tmdb("search/multi", { query: q, include_adult: "false", language: "en-US" }, { signal });
+  return asTitles(d?.results).filter((x) => x.kind === "movie" || x.kind === "tv");
 }
 
 // tmdbDetails adds what a title page shows: running time, genres, tagline, cast, a trailer and more like it.

@@ -1,17 +1,18 @@
 <script>
-  // Media on a TV: a big rounded card of the title in focus under the menu (its
-  // artwork, name, details and story, Play and More info), the screen washed in its colours, and rows of large
-  // landscape tiles below. The remote starts on Play; Up from the card reaches the menu (onEdge). OK on a tile opens
+  // Media on a TV: the title in focus fills the screen (its artwork edge to edge; its name, details and story, My List
+  // and More info over it), and rows of large landscape tiles below. Search is the same screen with a box to type in
+  // where the featured title would be. The remote starts on Play; Up from the card reaches the menu (onEdge). OK on a tile opens
   // the title (Play or Resume, a series' seasons and episodes); Continue watching plays straight away.
   import { onMount, tick, untrack } from "svelte";
   import { detailsFor, groupLibrary, ownedMatch, seasonDetails } from "../../helpers/media.js";
   import { loadMyList, myList, onMyList, toggleMyList } from "../../helpers/mylist.svelte.js";
-  import { tmdbList } from "../../helpers/discover.js";
+  import { tmdbList, tmdbSearch } from "../../helpers/discover.js";
   import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "../../helpers/data.svelte.js";
   import { inApp, playInApp } from "../../helpers/app.js";
   import { thumbURL } from "../../helpers/data.svelte.js";
+  import Icon from "../common/Icon.svelte";
 
   let { filter = "all", active = true, onEdge = () => {} } = $props();
   // A title not on the NAS is only shown here, with My List: recommendations never offer to download.
@@ -43,6 +44,25 @@
     loaded = true;
     loadMyList();
   }
+
+  // Search: what's on the NAS by name first, then the film database's (those only to add to My List).
+  let query = $state("");
+  let found = $state([]);
+  let searchEl = $state();
+  let searching;
+  $effect(() => {
+    const q = query.trim();
+    if (filter !== "search" || q.length < 2) { found = []; return; }
+    const ctl = new AbortController();
+    clearTimeout(searching);
+    searching = setTimeout(() => tmdbSearch(q, ctl.signal).then((xs) => {
+      for (const x of xs) if (!infos[x.id]) infos[x.id] = x;
+      found = xs;
+    }).catch(() => {}), 350);
+    return () => { clearTimeout(searching); ctl.abort(); };
+  });
+  const words = (x) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9 ]/g, "");
+  const ownMatches = $derived(query.trim().length < 1 ? [] : titles.filter((t) => words(t.title).includes(words(query.trim()))));
 
   // Continue watching: what was started and not finished, a series by its latest episode, newest first.
   const resume = $derived.by(() => {
@@ -87,7 +107,10 @@
   $effect(() => { const f = filter; if (loaded) untrack(() => loadRecs(f)); });
   const recRows = $derived(recs.map((r) => ({ name: r.name, cards: r.items.slice(0, 20).map((x) => ({ t: asTitle(x) })) })));
   const kindOK = (t) => filter === "all" || filter === "list" || filter === "library" || t.kind === filter;
-  const rows = $derived((filter === "list" ? [
+  const rows = $derived((filter === "search" ? [
+    { name: "On your NAS", cards: ownMatches.map((t) => ({ t })) },
+    { name: "More titles", cards: found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: extTitle(x) })) },
+  ] : filter === "list" ? [
     { name: "My List", cards: listed.map((t) => ({ t })) },
   ] : filter === "library" ? [
     // Everything on the NAS.
@@ -114,11 +137,11 @@
   // The top card: recommendations (what's trending, and not on the NAS yet), gone through with
   // left and right; where there are none, what's first in the rows.
   let rotate = $state(0);
-  const billboard = $derived((recRows[0]?.cards || []).filter((c) => c.t.ext).slice(0, 10));
+  const billboard = $derived(filter === "search" ? [] : (recRows[0]?.cards || []).filter((c) => c.t.ext).slice(0, 10));
   const featured = $derived(billboard.length ? billboard[rotate % billboard.length] : rows[0]?.cards[0] || null);
 
   const onCard = $derived(row < 0 && billboard.length > 0);
-  const focused = $derived(page ? { t: page } : (row < 0 || !active) && featured ? featured : rows[Math.max(0, row)]?.cards[Math.min(col, (rows[Math.max(0, row)]?.cards.length || 1) - 1)]);
+  const focused = $derived(page ? { t: page } : filter === "search" && row < 0 ? null : (row < 0 || !active) && featured ? featured : rows[Math.max(0, row)]?.cards[Math.min(col, (rows[Math.max(0, row)]?.cards.length || 1) - 1)]);
   // The card shows the title in focus once the remote has rested on it a moment: moving quickly
   // along a row doesn't load and draw a big picture for every tile passed.
   let shownFocus = $state(null);
@@ -126,12 +149,10 @@
   $effect(() => {
     const f = focused;
     clearTimeout(restTimer);
-    if (!untrack(() => shownFocus) || page) { shownFocus = f; return; }
+    if (!untrack(() => shownFocus) || !f || page) { shownFocus = f; return; }
     restTimer = setTimeout(() => (shownFocus = f), 260);
   });
   const info = $derived(shownFocus ? infos[shownFocus.t.key] : null);
-  // The screen's colour wash: the section's featured title (or the open title's), drawn once, not for every tile.
-  const washInfo = $derived(page ? infos[page.key] : featured ? infos[featured.t.key] : null);
 
   // Details for what's on screen, a few at a time; each title's once.
   const asked = new Set();
@@ -147,6 +168,8 @@
     const r = rows[row];
     if (r) for (const c of r.cards.slice(Math.max(0, col - 2), col + 8)) want(c.t);
   });
+
+  $effect(() => { if (active && filter === "search" && !page && row < 0) tick().then(() => searchEl?.focus()); });
 
   // ---- A title ----
   const seasonsOf = (t) => [...new Set(t.items.map((it) => it.season || 0))];
@@ -204,6 +227,13 @@
   function onKey(ev) {
     const k = ev.key;
     if (!active || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
+    // Typing a search: the box has the keys, but Up and Down leave it.
+    if (!page && filter === "search" && row < 0) {
+      if (k === "ArrowUp") { ev.preventDefault(); ev.stopImmediatePropagation(); searchEl?.blur(); onEdge(); return; }
+      if (k === "ArrowDown") { ev.preventDefault(); ev.stopImmediatePropagation(); if (rows.length) { searchEl?.blur(); row = 0; col = 0; } return; }
+      if (document.activeElement !== searchEl) { ev.preventDefault(); ev.stopImmediatePropagation(); searchEl?.focus(); }
+      return;
+    }
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (page) titleKey(k);
@@ -228,7 +258,7 @@
       }
       return;
     }
-    if (k === "ArrowUp" && row === 0) { if (billboard.length) row = -1; else onEdge(); return; }
+    if (k === "ArrowUp" && row === 0) { if (billboard.length || filter === "search") row = -1; else onEdge(); return; }
     const r = rows[row];
     if (!r) return;
     if (k === "ArrowLeft") col = Math.max(0, col - 1);
@@ -293,20 +323,25 @@
   const meta = (t, i) => [i?.year || t.year, i?.rating ? `★ ${i.rating.toFixed(1)}` : "", t.kind === "tv" && !t.ext ? (seasonsOf(t).length > 1 ? `${seasonsOf(t).length} seasons` : `${t.items.length} ${t.items.length === 1 ? "episode" : "episodes"}`) : ""].filter(Boolean).join("  ·  ");
 </script>
 
-<div class="tv-app" class:active>
-  <!-- The screen washed in the colours of the title in focus: its artwork, small and spread wide, behind everything -->
-  <div class="tv-wash" style:background-image={washInfo?.backdrop ? `url("${washInfo.backdrop.replace("/w1280/", "/w300/")}")` : "none"}></div>
+<div class="tv-app" class:active class:searching={filter === "search" && !page}>
 
   {#if !page}
     {@const t = shownFocus?.t}
     <section class="tv-hero">
       {#key info?.backdrop}
-        <div class="tv-hero-img" style:background-image={info?.backdrop ? `url("${info.backdrop.replace("/w1280/", "/w780/")}")` : "none"} in:fade={{ duration: 420 }} out:fade={{ duration: 420 }}></div>
+        <div class="tv-hero-img" style:background-image={info?.backdrop ? `url("${info.backdrop}")` : "none"} in:fade={{ duration: 420 }} out:fade={{ duration: 420 }}></div>
       {/key}
       <div class="tv-hero-shade"></div>
       {#if billboard.length > 1 && (row < 0 || !active)}
         <span class="tv-chev left" class:lit={onCard}>‹</span><span class="tv-chev right" class:lit={onCard}>›</span>
         <div class="tv-dots">{#each billboard as _, i (i)}<i class:on={i === rotate % billboard.length}></i>{/each}</div>
+      {/if}
+      {#if filter === "search"}
+        <label class="tv-search" class:tv-focus={active && row < 0}>
+          <span class="tv-search-glyph"><Icon name="search" /></span>
+          <input bind:this={searchEl} bind:value={query} placeholder="Films and series" autocomplete="off" spellcheck="false" enterkeyhint="search" />
+        </label>
+        {#if query.trim().length >= 2 && !rows.length}<p class="tv-none">Nothing called “{query.trim()}”.</p>{/if}
       {/if}
       {#key t?.key}
       <div class="tv-hero-text" in:fly={{ y: 18, duration: 380, delay: 60, easing: cubicOut }}>
@@ -315,10 +350,10 @@
           <h1>{info?.title || t.title}</h1>
           <p class="tv-meta">{[meta(t, info), shownFocus.it && t.kind === "tv" ? label(shownFocus.it) : ""].filter(Boolean).join("  ·  ")}</p>
           {#if shownFocus.p}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{pct(shownFocus.p)}%"></i></span>{Math.max(1, Math.round((shownFocus.p.duration - shownFocus.p.position) / 60))} min left</p>{/if}
-          {#if info?.overview}<p class="tv-about">{info.overview}</p>{/if}
+          {#if info?.overview}<p class="tv-about short">{info.overview}</p>{/if}
           {#if t.ext && (row < 0 || !active)}
             <div class="tv-actions">
-              <span class="tv-btn" class:primary={true} class:tv-focus={onCard && heroCol === 0}>{onMyList(t.ext.id) ? "✓  On My List" : "+  My List"}</span>
+              <span class="tv-btn" class:tv-focus={onCard && heroCol === 0}>{onMyList(t.ext.id) ? "✓  On My List" : "+  My List"}</span>
               <span class="tv-btn" class:tv-focus={onCard && heroCol === 1}>More info</span>
             </div>
           {/if}
@@ -360,7 +395,7 @@
     </main>
   {:else}
     {@const i = infos[page.key]}
-    <section class="tv-hero tall" in:scale={{ start: 0.96, duration: 320, easing: cubicOut }}>
+    <section class="tv-hero tv-title" class:solo={!parts[1] && !shown.length} in:scale={{ start: 0.96, duration: 320, easing: cubicOut }}>
       <div class="tv-hero-img" style:background-image={i?.backdrop ? `url("${i.backdrop}")` : "none"}></div>
       <div class="tv-hero-shade"></div>
       <div class="tv-hero-text">
@@ -370,9 +405,9 @@
         {#if i?.overview}<p class="tv-about long">{i.overview}</p>{/if}
         <div class="tv-actions">
           {#if page.ext}
-            <span class="tv-btn primary" class:tv-focus={part === 0}>{onMyList(page.ext.id) ? "✓  On My List" : "+  My List"}</span>
+            <span class="tv-btn" class:tv-focus={part === 0}>{onMyList(page.ext.id) ? "✓  On My List" : "+  My List"}</span>
           {:else}
-          <span class="tv-btn primary" class:tv-focus={part === 0}>
+          <span class="tv-btn" class:tv-focus={part === 0}>
             ▶&nbsp; {[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}
           </span>
           {/if}
@@ -407,60 +442,77 @@
 </div>
 
 <style>
-  /* Sized by the screen's width, so it reads the same on a 1080p and a 4K TV, from the sofa. */
-  .tv-app { position: fixed; inset: 0; overflow: hidden; color: #fff; font-family: var(--sans); font-size: 1.1vw; background: #000; }
-  /* The wash and the card are drawn on layers of their own, once: a tile changing redraws only the tile. */
-  .tv-wash { position: absolute; inset: -10%; background: #000 center / cover no-repeat; opacity: .5; will-change: transform; }
-  .tv-wash::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(0, 0, 0, .35), rgba(0, 0, 0, .75) 60%, #000); }
-  .tv-hero { position: absolute; top: var(--bar, 11vh); left: 3.2vw; right: 3.2vw; height: 50vh; border-radius: 1.3vw; overflow: hidden; background: #111; contain: strict; will-change: transform; }
-  .tv-hero.tall { height: 58vh; }
-  .tv-hero-img { position: absolute; inset: 0; background: #111 center 25% / cover no-repeat; }
-  .tv-hero-shade { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0, 0, 0, .82) 0%, rgba(0, 0, 0, .55) 35%, rgba(0, 0, 0, 0) 62%),
-    linear-gradient(0deg, rgba(0, 0, 0, .55), rgba(0, 0, 0, 0) 45%); }
-  .tv-hero-text { position: absolute; z-index: 1; left: 4vw; bottom: 3.4vh; max-width: 40vw; }
-  .tv-chev { position: absolute; z-index: 1; top: 50%; transform: translateY(-50%); font-size: 3vw; line-height: 1; color: rgba(255, 255, 255, .35); }
-  .tv-chev.left { left: .8vw; }
-  .tv-chev.right { right: .8vw; }
+  /* Sizes and the look of where the remote is: tv.css. Big pictures are drawn on layers of their own, once: a tile
+     changing redraws only the tile. */
+  .tv-app { position: fixed; inset: 0; overflow: hidden; color: #fff; font-family: var(--sans); background: #000;
+    --row-h: 30vh; --tile-w: 17.2vw; --tile-step: 18.4vw; --text-bottom: 47vh; }
+  .tv-hero { position: absolute; inset: 0; overflow: hidden; background: #000; contain: strict; will-change: transform; }
+  .tv-hero-img { position: absolute; inset: 0; background: #000 center 20% / cover no-repeat; }
+  /* The artwork fades into black under the menu, behind the words and under the rows. */
+  .tv-hero-shade { position: absolute; inset: 0; background:
+    linear-gradient(rgba(0, 0, 0, .55), rgba(0, 0, 0, 0) 22%),
+    linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 34%, rgba(0, 0, 0, 0) 62%),
+    linear-gradient(0deg, #000 0%, #000 30%, rgba(0, 0, 0, .7) 45%, rgba(0, 0, 0, 0) 68%); }
+  .tv-hero-text { position: absolute; z-index: 1; left: var(--tv-x); bottom: var(--text-bottom); max-width: 44vw; }
+  .tv-hero.solo { --text-bottom: 14vh; }
+  .tv-chev { position: absolute; z-index: 1; top: 32vh; transform: translateY(-50%); font-size: 3.4vw; line-height: 1; color: rgba(255, 255, 255, .3); }
+  .tv-chev.left { left: 1.2vw; }
+  .tv-chev.right { right: 1.2vw; }
   .tv-chev.lit { color: rgba(255, 255, 255, .85); }
-  .tv-dots { position: absolute; z-index: 1; right: 2.4vw; bottom: 3vh; display: flex; gap: .45vw; }
-  .tv-dots i { width: .5vw; height: .5vw; border-radius: 50%; background: rgba(255, 255, 255, .35); }
+  .tv-dots { position: absolute; z-index: 1; right: var(--tv-x); bottom: var(--text-bottom); display: flex; gap: .45vw; }
+  .tv-dots i { width: .5vw; height: .5vw; border-radius: 50%; background: rgba(255, 255, 255, .35); transition: width .3s var(--tv-ease); }
   .tv-dots i.on { width: 1.4vw; border-radius: .5vw; background: #fff; }
-  .tv-resume { display: flex; align-items: center; gap: .8vw; margin: 1.2vh 0 0; font-size: 1vw; color: rgba(255, 255, 255, .85); }
-  .tv-resume-bar { width: 12vw; height: .5vh; border-radius: 1vh; background: rgba(255, 255, 255, .3); overflow: hidden; }
-  .tv-resume-bar i { display: block; height: 100%; background: #e50914; }
-  .tv-kind { margin: 0 0 .8vh; font-size: .85vw; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: rgba(255, 255, 255, .75); }
-  h1 { margin: 0; font-size: 3.1vw; font-weight: 800; letter-spacing: -.025em; line-height: 1.02; }
-  .tv-meta { margin: 1.1vh 0 0; font-size: 1.05vw; font-weight: 500; color: rgba(255, 255, 255, .85); }
-  .tv-about { margin: 1.3vh 0 0; font-size: 1.05vw; line-height: 1.45; color: rgba(255, 255, 255, .85); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .tv-kind { margin: 0 0 1vh; font-size: var(--tv-label); font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: rgba(255, 255, 255, .75); }
+  h1 { margin: 0; font-size: var(--tv-display); font-weight: 800; letter-spacing: -.03em; line-height: 1.02; text-wrap: balance; }
+  .tv-meta { margin: 1.3vh 0 0; font-size: var(--tv-small); font-weight: 600; color: rgba(255, 255, 255, .85); }
+  .tv-resume { display: flex; align-items: center; gap: .9vw; margin: 1.4vh 0 0; font-size: var(--tv-small); color: rgba(255, 255, 255, .85); }
+  .tv-resume-bar { width: 13vw; height: .55vh; border-radius: 1vh; background: rgba(255, 255, 255, .3); overflow: hidden; }
+  .tv-resume-bar i { display: block; height: 100%; background: #fff; }
+  .tv-about { margin: 1.5vh 0 0; font-size: var(--tv-body); line-height: 1.42; color: rgba(255, 255, 255, .85); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .tv-about.short { -webkit-line-clamp: 2; }
   .tv-about.long { -webkit-line-clamp: 4; }
-  .tv-actions { display: flex; align-items: center; gap: .8vw; margin-top: 2.4vh; }
-  .tv-btn { display: inline-flex; align-items: center; height: 5.6vh; padding: 0 1.7vw; border-radius: 99vw; font-size: 1.15vw; font-weight: 600;
-    background: rgba(255, 255, 255, .2); color: #fff; transition: transform .15s, background .15s, color .15s, box-shadow .15s; }
-  .tv-btn.primary { background: #fff; color: #000; }
-  .active .tv-btn.tv-focus { transform: scale(1.07); box-shadow: 0 0 0 .22vw #fff, 0 1vh 3vh rgba(0, 0, 0, .5); }
-  .active .tv-btn:not(.primary).tv-focus { background: rgba(255, 255, 255, .34); }
-  .tv-left { font-size: 1vw; color: rgba(255, 255, 255, .75); }
-  .tv-rows { position: absolute; left: 0; right: 0; top: calc(var(--bar, 11vh) + 53vh); bottom: 0; overflow: hidden; contain: strict; will-change: transform; }
-  .eps-area { top: calc(var(--bar, 11vh) + 60vh); }
-  .tv-app { --row-h: 26vh; --tile-w: 17.2vw; --tile-step: 18.2vw; --glide: cubic-bezier(.22, .8, .24, 1); }
-  .tv-track { position: absolute; inset: 0; transition: transform .38s var(--glide); will-change: transform; }
+  /* Buttons: see-through until the remote is on one; then it's white, grows and lifts. */
+  .tv-actions { display: flex; align-items: center; gap: 1vw; margin-top: 3vh; }
+  .tv-btn { display: inline-flex; align-items: center; height: 6.6vh; padding: 0 2.1vw; border-radius: 99vw; font-size: var(--tv-body); font-weight: 650;
+    background: rgba(255, 255, 255, .18); color: #fff; backdrop-filter: blur(12px); transition: transform var(--tv-quick) var(--tv-ease), background .15s, color .15s, box-shadow var(--tv-quick); }
+  .active .tv-btn.tv-focus { transform: scale(var(--tv-grow)); background: #fff; color: #000; box-shadow: var(--tv-lift); }
+  .tv-left { font-size: var(--tv-small); color: rgba(255, 255, 255, .75); }
+  /* Search: one big box where the featured title would be. */
+  .tv-search { position: absolute; z-index: 2; left: var(--tv-x); right: var(--tv-x); top: calc(var(--bar) + 6vh); display: flex; align-items: center; gap: 1.2vw;
+    height: 10vh; padding: 0 2vw; border-radius: 1.2vw; background: rgba(255, 255, 255, .1); transition: background .15s, box-shadow var(--tv-quick), transform var(--tv-quick) var(--tv-ease); }
+  .tv-search.tv-focus { background: rgba(255, 255, 255, .16); box-shadow: var(--tv-ring), var(--tv-lift); }
+  .tv-search-glyph { display: grid; color: rgba(255, 255, 255, .6); }
+  .tv-search-glyph :global(svg) { width: 2.2vw; height: 2.2vw; stroke-width: 2.2; }
+  .tv-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: #fff; font: 700 2.4vw/1 var(--sans); letter-spacing: -.02em; }
+  .tv-search input::placeholder { color: rgba(255, 255, 255, .35); }
+  .tv-none { position: absolute; z-index: 1; left: var(--tv-x); top: calc(var(--bar) + 19vh); margin: 0; font-size: var(--tv-body); color: rgba(255, 255, 255, .65); }
+  /* Searching, the results come up under the box, the title in focus dimly behind them. */
+  .searching .tv-hero-text { display: none; }
+  .searching .tv-hero-img { opacity: .45; }
+  .searching .tv-rows { top: 34vh; }
+  /* The rows: the list glides up and down, each row along; the tile in focus grows, lifts and takes the ring. */
+  .tv-rows { position: absolute; left: 0; right: 0; top: 58vh; bottom: 0; overflow: hidden; contain: strict; will-change: transform; }
+  .eps-area { top: 60vh; }
+  .tv-track { position: absolute; inset: 0; transition: transform .38s var(--tv-ease); will-change: transform; }
   .tv-row { position: absolute; left: 0; right: 0; height: var(--row-h); transition: opacity .3s; }
-  .tv-strip { position: absolute; left: 3.2vw; top: 4.6vh; height: calc(var(--tile-w) * 9 / 16 + 2vh); width: 1px; transition: transform .32s var(--glide); will-change: transform; }
-  .tv-row h2 { margin: 0 3.2vw 1vh; font-size: 1.2vw; font-weight: 600; color: rgba(255, 255, 255, .92); }
-  .tv-cards { display: flex; gap: 1vw; padding: 1.2vh 3.2vw 2vh; overflow: hidden; scroll-padding: 0 3.2vw; }
-  .tv-card { position: absolute; top: 0; width: var(--tile-w); transition: transform .22s var(--glide); transform-origin: center; }
-  .tv-img { position: relative; aspect-ratio: 16 / 9; border-radius: .8vw; background: #1c1c1e center / cover no-repeat; overflow: hidden; display: flex; align-items: flex-end; }
-  .tv-img::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, .7), rgba(0, 0, 0, 0) 55%); }
-  .tv-img span { position: relative; z-index: 1; padding: .7vw .8vw; font-size: 1vw; font-weight: 700; line-height: 1.2;
+  .tv-strip { position: absolute; left: var(--tv-x); top: 5.6vh; height: calc(var(--tile-w) * 9 / 16 + 3vh); width: 1px; transition: transform .32s var(--tv-ease); will-change: transform; }
+  .tv-row h2 { margin: 0 var(--tv-x); font-size: var(--tv-h2); font-weight: 700; letter-spacing: -.01em; color: rgba(255, 255, 255, .92); }
+  .tv-cards { display: flex; gap: 1.2vw; padding: 1.6vh var(--tv-x) 3vh; overflow: hidden; scroll-padding: 0 var(--tv-x); }
+  .tv-card { position: absolute; top: 0; width: var(--tile-w); transition: transform var(--tv-quick) var(--tv-ease); transform-origin: center; }
+  .tv-cards .tv-card { position: relative; flex: none; }
+  .tv-img { position: relative; aspect-ratio: 16 / 9; border-radius: .9vw; background: #1c1c1e center / cover no-repeat; overflow: hidden; display: flex; align-items: flex-end;
+    transition: box-shadow var(--tv-quick); }
+  .tv-img::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, 0) 55%); }
+  .tv-img span { position: relative; z-index: 1; padding: .8vw .9vw; font-size: var(--tv-small); font-weight: 700; line-height: 1.2;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .tv-bar { position: absolute; z-index: 1; left: .8vw; right: .8vw; bottom: .7vh; height: .4vh; border-radius: 1vh; background: rgba(255, 255, 255, .3); overflow: hidden; }
-  .tv-bar i { display: block; height: 100%; background: #e50914; }
-  .tv-img:has(.tv-bar) span { padding-bottom: 1.6vh; }
-  .active .tv-card.tv-focus { transform: scale(1.1); }
-  .active .tv-card.tv-focus .tv-img { box-shadow: 0 0 0 .2vw #fff; }
-  .tv-row:not(.active) { opacity: .75; }
-  .tv-seasons { display: flex; gap: .6vw; margin: 0 3.2vw 1.4vh; }
-  .tv-pill { padding: .9vh 1.3vw; border-radius: 99vw; font-size: 1vw; font-weight: 600; color: rgba(255, 255, 255, .7); transition: background .15s, color .15s; }
+  .tv-bar { position: absolute; z-index: 1; left: .9vw; right: .9vw; bottom: .8vh; height: .5vh; border-radius: 1vh; background: rgba(255, 255, 255, .3); overflow: hidden; }
+  .tv-bar i { display: block; height: 100%; background: #fff; }
+  .tv-img:has(.tv-bar) span { padding-bottom: 2vh; }
+  .active .tv-card.tv-focus { transform: scale(var(--tv-grow)); z-index: 1; }
+  .active .tv-card.tv-focus .tv-img { box-shadow: var(--tv-ring), var(--tv-lift); }
+  .tv-row:not(.active) { opacity: .6; }
+  .tv-seasons { display: flex; gap: .7vw; margin: 0 var(--tv-x) 1.2vh; }
+  .tv-pill { padding: 1.1vh 1.5vw; border-radius: 99vw; font-size: var(--tv-small); font-weight: 650; color: rgba(255, 255, 255, .7); transition: background .15s, color .15s, transform var(--tv-quick) var(--tv-ease); }
   .tv-pill.on { color: #fff; background: rgba(255, 255, 255, .16); }
-  .active .tv-pill.tv-focus { background: #fff; color: #000; }
+  .active .tv-pill.tv-focus { background: #fff; color: #000; transform: scale(var(--tv-grow)); }
 </style>

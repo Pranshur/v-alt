@@ -1,0 +1,20 @@
+/* V-alt on a TV: one set of sizes and one way of showing where the remote is, for every TV screen.
+   Sized by the screen's width, so a 1080p and a 4K TV look the same; nothing smaller than reads from a sofa
+   (TV guidelines put body text at about 24 px on a 1080p screen: 1.25vw). Content keeps inside the TV's safe area. */
+html.tv-shell {
+  --tv-x: 4.2vw; /* the safe area at the sides */
+  --bar: 12vh; /* the menu */
+  /* Type */
+  --tv-display: 3.8vw; /* a title's name */
+  --tv-h1: 2.6vw; /* a screen's name */
+  --tv-h2: 1.45vw; /* a row's name */
+  --tv-body: 1.3vw; /* reading */
+  --tv-small: 1.12vw; /* details under a name */
+  --tv-label: .95vw; /* SMALL CAPS above a name */
+  /* Where the remote is: the thing grows, lifts and takes a white ring; what's around it steps back a little. */
+  --tv-ring: 0 0 0 .21vw #fff;
+  --tv-lift: 0 2.2vh 5vh rgba(0, 0, 0, .7);
+  --tv-grow: 1.08;
+  --tv-ease: cubic-bezier(.22, .8, .24, 1);
+  --tv-quick: .22s;
+}

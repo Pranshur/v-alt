@@ -20,7 +20,7 @@
 
   const here = $derived(stack.at(-1));
   const pictures = $derived((items || []).map((e, i) => ({ e, i })).filter((x) => x.e.kind === "image"));
-  const title = $derived(here?.name || { files: "Files", shared: "Shared", gallery: "Gallery" }[mode]);
+  const title = $derived(here?.name || { files: "Files", shared: "Shared", gallery: "Photos" }[mode]);
 
   async function load() {
     items = null;
@@ -164,15 +164,16 @@
 </div>
 
 <style>
-  .tb { position: fixed; inset: var(--bar, 11vh) 0 0 0; overflow: hidden; color: #fff; font-family: var(--sans); background: radial-gradient(120% 80% at 50% 0%, #15161c, #000 70%); }
-  .tb-head { padding: 1.5vh 3.2vw 1.5vh; }
-  .tb-head h1 { margin: 0; font-size: 2.6vw; font-weight: 800; letter-spacing: -.02em; }
-  .tb-head p { margin: .6vh 0 0; font-size: 1.1vw; color: rgba(255, 255, 255, .65); }
+  .tb { position: fixed; inset: var(--bar, 11vh) 0 0 0; overflow: hidden; color: #fff; font-family: var(--sans); background: #000; }
+  .tb-head { padding: 1.5vh var(--tv-x) 1.5vh; }
+  .tb-head h1 { margin: 0; font-size: var(--tv-h1); font-weight: 800; letter-spacing: -.02em; }
+  .tb-head p { margin: .8vh 0 0; font-size: var(--tv-small); color: rgba(255, 255, 255, .65); }
   .tb-grid { position: absolute; inset: 13vh 0 0 0; overflow: hidden; display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: 3.2vh 1.4vw; align-content: start;
-    padding: 1.5vh 3.2vw 10vh; }
-  .tb-empty { grid-column: 1 / -1; font-size: 1.3vw; color: rgba(255, 255, 255, .6); }
-  .tb-tile { min-width: 0; }
-  .tb-pic { position: relative; aspect-ratio: 4 / 3; border-radius: .9vw; overflow: hidden; background: rgba(255, 255, 255, .07); display: grid; place-items: center; }
+    padding: 2vh var(--tv-x) 10vh;
+    -webkit-mask-image: linear-gradient(transparent, #000 3vh); mask-image: linear-gradient(transparent, #000 3vh); }
+  .tb-empty { grid-column: 1 / -1; font-size: var(--tv-body); color: rgba(255, 255, 255, .6); }
+  .tb-tile { min-width: 0; transition: transform var(--tv-quick) var(--tv-ease); }
+  .tb-pic { position: relative; aspect-ratio: 4 / 3; border-radius: .9vw; overflow: hidden; background: rgba(255, 255, 255, .07); display: grid; place-items: center; transition: box-shadow var(--tv-quick); }
   .gallery .tb-pic { aspect-ratio: 1; border-radius: .6vw; }
   .tb-thumb, .tb-mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .tb-mosaic { position: absolute; inset: 0; display: grid; gap: 2px; }
@@ -183,19 +184,19 @@
   .tb-glyph :global(svg) { width: 4.2vw; height: 4.2vw; stroke-width: 1.3; }
   .tb-play { position: absolute; inset: 0; display: grid; place-items: center; }
   .tb-play :global(svg) { width: 3vw; height: 3vw; padding: .8vw; border-radius: 50%; background: rgba(0, 0, 0, .45); }
-  .tb-tile b { display: block; margin-top: 1.1vh; font-size: 1.15vw; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tb-tile small { display: block; margin-top: .3vh; font-size: .95vw; color: rgba(255, 255, 255, .6); }
-  .active .tb-tile.tb-focus { transform: scale(1.07); }
-  .active .tb-tile.tb-focus .tb-pic { box-shadow: 0 0 0 .22vw #fff; }
+  .tb-tile b { display: block; margin-top: 1.3vh; font-size: var(--tv-body); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tb-tile small { display: block; margin-top: .4vh; font-size: var(--tv-small); color: rgba(255, 255, 255, .6); }
+  .active .tb-tile.tb-focus { transform: scale(var(--tv-grow)); position: relative; z-index: 1; }
+  .active .tb-tile.tb-focus .tb-pic { box-shadow: var(--tv-ring), var(--tv-lift); }
   .tb-viewer { position: fixed; inset: 0; z-index: 95; background: #000; display: grid; place-items: center; }
   .tb-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
-  .tb-caption { position: absolute; left: 3.2vw; bottom: 5vh; display: grid; gap: .5vh; text-shadow: 0 .2vh 1.5vh rgba(0, 0, 0, .9); }
-  .tb-caption b { font-size: 1.4vw; }
-  .tb-caption span { font-size: 1.05vw; color: rgba(255, 255, 255, .8); }
-  .tb-hint { position: absolute; right: 3.2vw; bottom: 5vh; font-size: .95vw; color: rgba(255, 255, 255, .55); }
+  .tb-caption { position: absolute; left: var(--tv-x); bottom: 5vh; display: grid; gap: .5vh; text-shadow: 0 .2vh 1.5vh rgba(0, 0, 0, .9); }
+  .tb-caption b { font-size: var(--tv-h2); }
+  .tb-caption span { font-size: var(--tv-small); color: rgba(255, 255, 255, .8); }
+  .tb-hint { position: absolute; right: var(--tv-x); bottom: 5vh; font-size: var(--tv-label); color: rgba(255, 255, 255, .55); }
   .tb-info { position: fixed; inset: 0; z-index: 95; background: rgba(0, 0, 0, .88); display: grid; place-content: center; justify-items: center; text-align: center; gap: 1vh; }
   .tb-glyph.big :global(svg) { width: 7vw; height: 7vw; }
   .tb-info h2 { margin: 1vh 0 0; font-size: 2vw; }
-  .tb-info p { margin: 0; font-size: 1.2vw; }
+  .tb-info p { margin: 0; font-size: var(--tv-body); }
   .tb-info .dim { color: rgba(255, 255, 255, .6); }
 </style>

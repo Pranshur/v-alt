@@ -1,8 +1,8 @@
 <script>
-  // V-alt on a TV, laid out as a TV app: a menu of pills across the top (the one you're in white),
-  // who you are on the left, V-alt on the right; below it the part chosen. Media, Films, Series and My List are the
-  // cinematic Media screens; Files, Gallery, Shared, Home and NAS are V-alt's own pages, driven by the arrows. Up
-  // from the top of a screen reaches the menu; Back does too.
+  // V-alt on a TV, laid out as a TV app: a short menu across the top (where you are, lit), V-alt on the left and
+  // the time on the right; below it the part chosen. Search, Home and Films & Series are the cinematic Media screens;
+  // Photos is the gallery; House and NAS are V-alt's own pages, driven by the arrows. Up from the top of a screen
+  // reaches the menu; Back does too. Sizes and the look of where the remote is are tv.css's, for every TV screen.
   import { onMount, tick } from "svelte";
   import { fromApp } from "../../helpers/app.js";
   import Icon from "../common/Icon.svelte";
@@ -10,20 +10,23 @@
   import TvBrowse from "./TvBrowse.svelte";
   import { navigate } from "../../helpers/router.svelte.js";
   import { ui } from "../../helpers/data.svelte.js";
+  import "./tv.css";
 
+  // My List is a row of Home; documents don't belong on a TV, so Files isn't here.
   const ITEMS = [
+    { id: "search", label: "Search", icon: "search", media: "search" },
     { id: "media", label: "Home", media: "all" },
-    { id: "library", label: "Library", media: "library" },
-    { id: "series", label: "Series", media: "tv" },
-    { id: "movies", label: "Films", media: "movie" },
-    { id: "list", label: "My List", media: "list" },
-    { id: "files", label: "Files", browse: "files", gap: true },
-    { id: "photos", label: "Gallery", browse: "gallery" },
-    { id: "shared", label: "Shared", browse: "shared" },
-    { id: "home", label: "Devices", hash: "#/home", owner: true },
+    { id: "library", label: "Films & Series", media: "library" },
+    { id: "photos", label: "Photos", browse: "gallery" },
+    { id: "home", label: "House", hash: "#/home", owner: true, gap: true },
     { id: "nas", label: "NAS", hash: "#/nas", owner: true },
   ];
   const items = $derived(ITEMS.filter((x) => !x.owner || ui.me?.role !== "member"));
+  const HOME = 1;
+
+  // The time, as a TV shows it.
+  let now = $state(new Date());
+  const clock = $derived(now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
 
   let at = $state(0); // the part shown
   let onBar = $state(false); // where the remote is: the menu, or what's below it
@@ -36,7 +39,7 @@
     const i = onBar ? barAt : at;
     items;
     tick().then(() => {
-      const pill = menuEl?.querySelectorAll(".tv-pill:not(.tv-search)")[i];
+      const pill = menuEl?.querySelectorAll(".tv-pill")[i];
       if (pill) glide = { x: pill.offsetLeft, w: pill.offsetWidth };
     });
   });
@@ -85,19 +88,20 @@
     }
     if (!onBar && pageBack?.()) return true;
     if (!onBar) { toBar(); return true; }
-    if (at !== 0) { choose(0); barAt = 0; return true; }
+    if (at !== HOME) { choose(HOME); barAt = HOME; return true; }
     return false;
   });
 
 
   onMount(() => {
     document.documentElement.classList.add("tv", "tv-shell");
-    choose(0);
+    choose(HOME);
     document.documentElement.dataset.tvFocus = "media";
+    const ticker = setInterval(() => (now = new Date()), 15000);
     window.addEventListener("keydown", onKey, true);
     const up = () => toBar();
     window.addEventListener("tv-up-edge", up);
-    return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("tv-up-edge", up); };
+    return () => { clearInterval(ticker); window.removeEventListener("keydown", onKey, true); window.removeEventListener("tv-up-edge", up); };
   });
 </script>
 
@@ -105,13 +109,14 @@
   <span class="tv-mark">V-alt</span>
   <nav class="tv-menu" aria-label="V-alt" bind:this={menuEl}>
     <i class="tv-glide" class:solid={onBar} style:transform="translate3d({glide.x}px, 0, 0)" style:width="{glide.w}px"></i>
-    <span class="tv-pill tv-search" class:on={false}><Icon name="search" /></span>
     {#each items as x, i (x.id)}
       {#if x.gap}<i class="tv-sep"></i>{/if}
-      <span class="tv-pill" class:here={i === at} class:on={onBar && i === barAt} role="button" aria-current={i === at ? "page" : undefined}>{x.label}</span>
+      <span class="tv-pill" class:icon={x.icon} class:here={i === at} class:on={onBar && i === barAt} role="button" aria-label={x.label} aria-current={i === at ? "page" : undefined}>
+        {#if x.icon}<Icon name={x.icon} />{:else}{x.label}{/if}
+      </span>
     {/each}
   </nav>
-  <span class="tv-side"></span>
+  <span class="tv-side">{clock}</span>
 </header>
 
 {#if current?.media}
@@ -121,27 +126,26 @@
 {/if}
 
 <style>
-  :global(html.tv-shell) { --bar: 11vh; }
   :global(html.tv-shell body) { background: #000; }
   /* V-alt's own pages under the menu, without the phone's tab bar; hidden while Media is shown. */
   :global(html.tv-shell #app) { padding-top: var(--bar); }
   :global(html.tv-shell .nav) { display: none !important; }
   :global(html.tv-shell[data-tv-part="media"] #app) { display: none; }
   :global(html.tv-shell[data-tv-focus="bar"] #app :focus) { outline: none !important; }
-  .tv-bar { position: fixed; z-index: 90; inset: 0 0 auto 0; height: var(--bar); display: flex; align-items: center; justify-content: space-between; padding: 0 3.2vw;
-    font-family: var(--sans); color: #fff; background: linear-gradient(rgba(0, 0, 0, .55), rgba(0, 0, 0, 0)); pointer-events: none; }
-  .tv-side { width: 6vw; }
-  .tv-menu { position: relative; display: flex; align-items: center; gap: .3vw; }
-  .tv-glide { position: absolute; left: 0; top: 50%; height: 4.4vh; margin-top: -2.2vh; border-radius: 99vw; background: rgba(255, 255, 255, .16);
-    transition: transform .32s cubic-bezier(.22, .8, .24, 1), width .32s cubic-bezier(.22, .8, .24, 1), background .2s; }
-  .tv-glide.solid { background: #fff; }
-  .tv-pill { position: relative; }
-  .tv-pill { display: inline-flex; align-items: center; height: 4.4vh; padding: 0 1.1vw; border-radius: 99vw; font-size: 1.12vw; font-weight: 500; color: rgba(255, 255, 255, .78);
-    transition: background .15s, color .15s, transform .15s; white-space: nowrap; }
-  .tv-pill :global(svg) { width: 1.35vw; height: 1.35vw; }
-  .tv-pill.here { color: #fff; font-weight: 600; }
+  .tv-bar { position: fixed; z-index: 90; inset: 0 0 auto 0; height: var(--bar); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 var(--tv-x);
+    font-family: var(--sans); color: #fff; background: linear-gradient(rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); pointer-events: none; }
+  .tv-mark { font-size: 1.6vw; font-weight: 800; letter-spacing: -.03em; color: #fff; }
+  .tv-side { justify-self: end; font-size: var(--tv-small); font-weight: 600; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .85); }
+  .tv-menu { position: relative; display: flex; align-items: center; gap: .4vw; }
+  .tv-glide { position: absolute; left: 0; top: 50%; height: 5.4vh; margin-top: -2.7vh; border-radius: 99vw; background: rgba(255, 255, 255, .14);
+    transition: transform .32s var(--tv-ease), width .32s var(--tv-ease), background .2s; }
+  .tv-glide.solid { background: #fff; box-shadow: 0 1vh 3vh rgba(0, 0, 0, .45); }
+  .tv-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 5.4vh; padding: 0 1.4vw; border-radius: 99vw;
+    font-size: var(--tv-small); font-weight: 600; color: rgba(255, 255, 255, .72); transition: color .15s; white-space: nowrap; }
+  .tv-pill.icon { padding: 0 1.1vw; }
+  .tv-pill :global(svg) { width: 1.45vw; height: 1.45vw; stroke-width: 2.2; }
+  .tv-pill.here { color: #fff; }
   .tv-pill.on { color: #000; }
-  .tv-sep { width: 1px; height: 2.4vh; margin: 0 .6vw; background: rgba(255, 255, 255, .25); }
-  .tv-mark { font-size: 1.5vw; font-weight: 800; letter-spacing: -.03em; color: #fff; }
-  .tv-bar:not(.active) .tv-pill:not(.here) { color: rgba(255, 255, 255, .6); }
+  .tv-sep { width: 1px; height: 2.6vh; margin: 0 .7vw; background: rgba(255, 255, 255, .25); }
+  .tv-bar:not(.active) .tv-pill:not(.here) { color: rgba(255, 255, 255, .55); }
 </style>
