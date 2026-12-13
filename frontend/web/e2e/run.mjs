@@ -1049,6 +1049,10 @@ check(await ev(`(()=>{const sw=document.querySelector(".dash-sheet input.switch"
 await ev(`document.querySelector(".dash-sheet input.switch").click()`); await sleep(400);
 check(JSON.parse(readFileSync(join(state, "update-settings.json"))).auto === false, "switching automatic updates off is kept");
 await ev(`document.querySelector(".dash-sheet input.switch").click()`); await sleep(400);
+// When updates run, chosen like the backups: weekly by default, daily here, at a time from the wheel.
+check(await ev(`document.querySelector('.dash-sheet [aria-label="How often: Updates"] [aria-checked="true"]')?.textContent === "Weekly" && /Next /.test(document.querySelector(".dash-sheet .sch-row").textContent)`), "updates run weekly unless chosen otherwise, and say when next");
+await ev(`[...document.querySelectorAll('.dash-sheet [aria-label="How often: Updates"] button')].find((b)=>b.textContent==="Daily").click()`); await sleep(400);
+{ const st = JSON.parse(readFileSync(join(state, "update-settings.json"))); check(st.every === "daily" && st.auto === true, "choosing daily updates is kept, with automatic installs still on", JSON.stringify(st)); }
 await sleep(200); await shot("09c-updates");
 await click('.dash-sheet [aria-label="Close"]'); await sleep(200);
 check(await ev(`!!document.querySelector('.chart svg path')`), "temperature chart drawn");

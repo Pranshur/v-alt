@@ -411,6 +411,21 @@ func TestAutoUpdatesSetting(t *testing.T) {
 	if w := post(h, "/api/care/settings", `{}`); w.Code == 200 {
 		t.Error("an empty setting")
 	}
+	// When: daily at 3:15, and the switch stays as it was.
+	if w := post(h, "/api/care/settings", `{"every":"daily","at":3,"min":15}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"every":"daily"`) {
+		t.Errorf("schedule: %d %s", w.Code, w.Body)
+	}
+	if st := nas.LoadUpdateSettings(s.cfg.state); st.Every != "daily" || st.At != 3 || st.Min != 15 || st.Auto {
+		t.Errorf("saved: %+v", st)
+	}
+	if !strings.Contains(get(h, "/api/care").Body.String(), `"updateSchedule":{"at":3,"every":"daily","min":15,"next":`) {
+		t.Error("the NAS page doesn't get the schedule")
+	}
+	for _, bad := range []string{`{"every":"hourly"}`, `{"at":24}`, `{"min":60}`, `{"at":-1}`} {
+		if w := post(h, "/api/care/settings", bad); w.Code != 400 {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
 	if w := post(h, "/api/netdrives", `{"action":"care","job":"updates-check"}`); w.Code != 200 {
 		t.Errorf("check for updates: %d %s", w.Code, w.Body)
 	}

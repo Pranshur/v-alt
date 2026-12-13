@@ -10,6 +10,7 @@ export const nasCare = $state({
   care: null, // api/care: self-tests, updates, power
   autoUpdates: true,
   schedule: null, // the backup's
+  updateSchedule: null, // when updates run: { day (0 Sunday … 6, -1 every day), at, min, next }
   refreshing: false, // a fresh health check asked for, not in yet
 });
 
@@ -28,6 +29,7 @@ export async function loadCare() {
     nasCare.care = c.care;
     nasCare.autoUpdates = c.autoUpdates;
     nasCare.schedule = c.schedule;
+    nasCare.updateSchedule = c.updateSchedule;
   } catch {}
 }
 

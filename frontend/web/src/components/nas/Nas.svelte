@@ -10,7 +10,8 @@
   import { folderHash, goBack, openLayer } from "../../helpers/router.svelte.js";
   import { askNetDrives } from "../../helpers/netdrives.js";
   import { askConfirm, askName } from "../../helpers/actions.js";
-  import { nextLabel } from "../../helpers/schedule.js";
+  import { OFTEN, nextLabel, timeLabel } from "../../helpers/schedule.js";
+  import TimeWheel from "../common/TimeWheel.svelte";
   import { nasCare, refreshHealth, loadCare, checkNow as askCheck } from "../../helpers/nascare.svelte.js";
   import { mountDrive, powerDown } from "../../helpers/power.js";
 
@@ -52,9 +53,18 @@
   const sched = $derived(nasCare.schedule);
   const upd = $derived(care?.updates || {});
   const updWaiting = $derived(upd.available?.length || 0);
+  // When updates run: daily, weekly or monthly at a time, chosen like the backups'.
+  const updWhen = $derived(nasCare.updateSchedule || { every: "weekly", at: 5, min: 0 });
+  const whenText = $derived(`${OFTEN.find((o) => o[0] === updWhen.every)?.[1] || "Weekly"} at ${timeLabel(updWhen.at, updWhen.min)}`);
+  let pickingUpdTime = $state(false);
   async function setAuto(on) {
     nasCare.autoUpdates = on;
-    try { await post("api/care/settings", { autoUpdates: on }); toast(on ? "Updates install by themselves every Saturday" : "The NAS only checks for updates now. Install them from here."); } catch (err) { nasCare.autoUpdates = !on; failed(err); }
+    try { await post("api/care/settings", { autoUpdates: on }); toast(on ? "Updates install by themselves" : "The NAS only checks for updates now"); } catch (err) { nasCare.autoUpdates = !on; failed(err); }
+  }
+  async function setWhen(change) {
+    const before = nasCare.updateSchedule;
+    nasCare.updateSchedule = { ...updWhen, ...change };
+    try { nasCare.updateSchedule = (await post("api/care/settings", change)).updateSchedule; } catch (err) { nasCare.updateSchedule = before; failed(err); }
   }
   let careBusy = $state("");
   async function careAsk(job, done) {
@@ -396,7 +406,7 @@
     <button class="dtile" onclick={() => (detail = "updates")}>
       <span class="tile-head"><Icon name="download" />Updates</span>
       <span class="tile-big tile-mid">{upd.state === "running" ? "Installing" : upd.reboot ? "Restart" : updWaiting ? `${updWaiting} waiting` : "Up to date"}</span>
-      <span class="tile-sub">{@render dot(upd.state === "failed" || upd.reboot || updWaiting ? "warning" : "good")}{upd.state === "failed" ? "Didn't install" : upd.reboot ? "To finish updates" : upd.checked ? `Checked ${ago(Math.max(0, Date.now() / 1000 - upd.checked))}` : autoUpd ? "Automatic, Saturdays" : "Not checked yet"}</span>
+      <span class="tile-sub">{@render dot(upd.state === "failed" || upd.reboot || updWaiting ? "warning" : "good")}{upd.state === "failed" ? "Didn't install" : upd.reboot ? "To finish updates" : upd.checked ? `Checked ${ago(Math.max(0, Date.now() / 1000 - upd.checked))}` : autoUpd ? whenText : "Not checked yet"}</span>
     </button>
 
     <section class="dtile tile-wide tile-chart">
@@ -500,15 +510,34 @@
           </div>
         {:else if detail === "updates"}
           <div class="nd-group">
-            <div class="sheet-btn vs-static"><Icon name={upd.state === "failed" ? "warning" : upd.reboot || updWaiting ? "info" : "check"} /><span class="bp-name"><span>{upd.checking ? "Checking for updates…" : upd.state === "running" ? "Installing updates…" : upd.state === "failed" ? "Updates didn't install" : upd.reboot ? "Restart to finish updates" : updWaiting ? `${updWaiting} ${updWaiting === 1 ? "update" : "updates"} waiting` : "Up to date"}</span><small>{upd.state === "failed" ? upd.error : upd.error ? upd.error : [upd.checked ? `Checked ${ago(Math.max(0, Date.now() / 1000 - upd.checked))}` : "", upd.last ? `last installed ${testAgo(upd.last)}${upd.installed ? ` (${upd.installed})` : ""}` : ""].filter(Boolean).join(" · ") || "Security and bug fixes for the Pi's system"}</small></span></div>
+            <div class="sheet-btn vs-static"><Icon name={upd.state === "failed" ? "warning" : upd.reboot || updWaiting ? "info" : "check"} /><span class="bp-name"><span>{upd.checking ? "Checking for updates…" : upd.state === "running" ? "Installing updates…" : upd.state === "failed" ? "Updates didn't install" : upd.reboot ? "Restart to finish updates" : updWaiting ? `${updWaiting} ${updWaiting === 1 ? "update" : "updates"} waiting` : "Up to date"}</span><small>{upd.state === "failed" ? upd.error : upd.error ? upd.error : [upd.checked ? `Checked ${ago(Math.max(0, Date.now() / 1000 - upd.checked))}` : "", upd.last ? `last installed ${testAgo(upd.last)}${upd.installed ? ` (${upd.installed})` : ""}` : ""].filter(Boolean).join(" · ") || "V-alt and the Pi's system"}{upd.valt && upd.valt !== "dev" ? ` · V-alt ${upd.valt}` : ""}</small></span></div>
             {#if updWaiting && !upd.reboot}<div class="sheet-btn vs-static"><Icon name="list" /><span class="bp-name"><span>What's waiting</span><small>{upd.available.join(", ")}</small></span></div>{/if}
             <button class="sheet-btn" disabled={!!careBusy || upd.checking || upd.state === "running"} onclick={() => careAsk("updates-check")}><Icon name="search" /><span class="grow-name">{upd.checking || careBusy === "updates-check" ? "Checking…" : "Check for updates"}</span></button>
             {#if updWaiting}<button class="sheet-btn" disabled={!!careBusy || upd.checking || upd.state === "running"} onclick={() => careAsk("updates", "Installing updates. It takes a few minutes, and the NAS keeps working.")}><Icon name="download" /><span class="grow-name">{upd.state === "running" || careBusy === "updates" ? "Installing…" : `Install ${updWaiting} ${updWaiting === 1 ? "update" : "updates"}`}</span></button>{/if}
             {#if upd.reboot}<button class="sheet-btn" disabled={!!careBusy} onclick={restartNAS}><Icon name="refresh" /><span class="grow-name">Restart the NAS</span></button>{/if}
           </div>
           <div class="nd-group">
-            <label class="sheet-btn nd-switch-row"><Icon name="refresh" /><span class="bp-name"><span>Install automatically</span><small>{autoUpd ? "Every Saturday early morning. It never restarts by itself." : "The NAS checks every Saturday and leaves installing to you."}</small></span><input type="checkbox" role="switch" class="switch" checked={autoUpd} onchange={(ev) => setAuto(ev.currentTarget.checked)} /></label>
+            <label class="sheet-btn nd-switch-row"><Icon name="refresh" /><span class="bp-name"><span>Install automatically</span><small>{autoUpd ? "V-alt restarts by itself; the Pi never does" : "The NAS only checks; you install"}</small></span><input type="checkbox" role="switch" class="switch" checked={autoUpd} onchange={(ev) => setAuto(ev.currentTarget.checked)} /></label>
           </div>
+          <div class="nd-group bp-list sch">
+            <div class="sch-row">
+              <Icon name="clock" />
+              <div class="sch-body">
+                <span class="sch-name">Schedule</span>
+                <small>Next {nextLabel(updWhen.next)}</small>
+                <div class="sch-controls">
+                  <div class="seg small" role="radiogroup" aria-label="How often: Updates">
+                    {#each OFTEN as [k, name] (k)}<button role="radio" aria-checked={updWhen.every === k} onclick={() => setWhen({ every: k })}>{name}</button>{/each}
+                  </div>
+                  <button class="sch-time" aria-label="Time: Updates" onclick={() => (pickingUpdTime = true)}>{timeLabel(updWhen.at, updWhen.min)}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          {#if pickingUpdTime}
+            <TimeWheel title="Updates" hour={updWhen.at} minute={updWhen.min} cancel={() => (pickingUpdTime = false)}
+              done={(h, m) => { pickingUpdTime = false; setWhen({ at: h, min: m }); }} />
+          {/if}
         {:else if detail === "power"}
           <dl class="stats">
             <dt>Right now</dt><dd>{h.power.lowNow ? "Low" : "Normal"}</dd>

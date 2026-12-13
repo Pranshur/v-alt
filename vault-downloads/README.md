@@ -55,8 +55,8 @@ way; V-alt says so rather than failing silently.
 
 ## Installing the add-on
 
-It lives in this repository's `vault-downloads/` folder; V-alt's `deploy.sh` builds it, sends it to
-the Pi and runs it with `systemd/vault-downloads.service`. Then turn it on in V-alt under **NAS → Services**.
+It lives in this repository's `vault-downloads/` folder and comes with every V-alt release: the installer
+runs it with `systemd/vault-downloads.service`, and it answers only V-alt. Then turn it on in V-alt under **NAS → Services**.
 
 ## Licence
 

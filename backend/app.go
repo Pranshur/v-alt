@@ -10,8 +10,9 @@ import (
 	"vault/helpers"
 )
 
-// The Android app: Vault's pages with VLC built in. Its newest APK sits in the state folder, put there by the
-// deploy with a note of its version, for phones to download and to see when theirs is out of date.
+// The Android app: Vault's pages with VLC built in. Its newest APK sits in the state folder, fetched from V-alt's
+// GitHub release with a note of its version (nas/selfupdate.go), for phones to download and to see when theirs is
+// out of date.
 
 type appRelease struct {
 	Version int    `json:"version"` // the APK's versionCode
