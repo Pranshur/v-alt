@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="V-alt on three phones: a photo timeline, a film library with posters, and a home screen with lights and an AC">
+  <img src="docs/images/hero.jpg" alt="V-alt on three phones: a photo timeline, a film library with posters, and a home screen with lights and an AC">
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
 A library with posters, Continue watching, seasons and episodes, subtitles found for you, and casting to your TV.
 The Android app plays every file as it is, whatever its format, and keeps films for offline viewing.
 
-<p align="center"><img src="docs/images/media.png" alt="The film library, a film's page and a series' page"></p>
+<p align="center"><img src="docs/images/media.jpg" alt="The film library, a film's page and a series' page"></p>
 
 ### Your photos and files, everywhere
 
@@ -33,20 +33,20 @@ A timeline of every photo by the day it was taken, albums from your folders, and
 search, stars, a trash you can undo, resumable uploads and a PIN-locked Private folder. Share a folder with family,
 or send anyone a link that runs out when you say.
 
-<p align="center"><img src="docs/images/photos.png" alt="Files with folder previews, and the photo timeline"></p>
+<p align="center"><img src="docs/images/photos.jpg" alt="Files with folder previews, and the photo timeline"></p>
 
 ### Your home, and the box that runs it
 
 Lights with colours and scenes, your AC and other infrared remotes, and schedules. The NAS page watches the drive's
 health and temperature, the Pi's power, backups and updates, and tells your phone only when something needs you.
 
-<p align="center"><img src="docs/images/home.png" alt="The home screen, a light's controls, and the NAS dashboard"></p>
+<p align="center"><img src="docs/images/home.jpg" alt="The home screen, a light's controls, and the NAS dashboard"></p>
 
 ### And on a big screen
 
 The same app on a laptop or tablet, and a TV app for the living room.
 
-<p align="center"><img src="docs/images/desktop-library.png" alt="The film library in a desktop browser"></p>
+<p align="center"><img src="docs/images/desktop-library.jpg" alt="The film library in a desktop browser"></p>
 
 ## Private by design
 
