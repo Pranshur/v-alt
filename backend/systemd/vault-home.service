@@ -1,0 +1,41 @@
+[Unit]
+Description=Vault home controls: lights and remotes on the home network
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+Group=@USER@
+ExecStart=/usr/local/bin/vault home -state @HOME_STATE@ -addr @HOME_ADDR@
+Restart=always
+RestartSec=3
+
+# It keeps its own folder and nothing else, and talks only to this machine and the home network.
+ProtectSystem=strict
+ReadWritePaths=@HOME_STATE@
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12 255.255.255.255
+MemoryMax=80M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Do what Vault asks of its network drives
+
+[Path]
+PathExists=@STATE@/netdrive-request.json
+Unit=vault-netdrives.service
+
+[Install]
+WantedBy=multi-user.target

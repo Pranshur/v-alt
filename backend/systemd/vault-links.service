@@ -1,0 +1,45 @@
+[Unit]
+Description=Vault share links: only the files and folders people were sent links to
+After=network-online.target
+
+[Service]
+User=@USER@
+Group=@USER@
+ExecStart=/usr/local/bin/vault links -state @STATE@ -root @ROOT@ -opens @LINKS_STATE@ -addr @LINKS_ADDR@
+# Its one writable place: how many times each link was opened.
+StateDirectory=vault-links
+StateDirectoryMode=0755
+Environment=GOMEMLIMIT=40MiB
+Restart=always
+RestartSec=3
+MemoryMax=96M
+
+# Reached from the internet (through Tailscale Funnel), so it gets as little as possible: it reads the drive and its
+# list of links, writes only its count of opens, and talks to nobody but tailscaled on this machine.
+ProtectSystem=strict
+ReadOnlyPaths=@ROOT@ @STATE@
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+IPAddressAllow=localhost
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target

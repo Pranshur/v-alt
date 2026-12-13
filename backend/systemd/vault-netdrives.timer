@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep Vault's network drives connected
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=3min
+Unit=vault-netdrives.service
+
+[Install]
+WantedBy=timers.target

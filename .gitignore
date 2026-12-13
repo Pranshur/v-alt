@@ -1,0 +1,29 @@
+# Settings and secrets of one installation: never in the repository.
+deploy.env
+app/signing.properties
+app/*.jks
+# Built or fetched.
+frontend/web/node_modules/
+backend/web/
+app/.gradle/
+app/app/build/
+app/build/
+app/local.properties
+*.apk
+.DS_Store
+# Belt and braces: signing keys, passwords and local settings, wherever they end up.
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.env
+!deploy.env.example
+!backend/install/profile.env
+signing*.properties
+local.properties
+*.log
+# Compiled programs.
+/backend/vault
+/vault-downloads/vault-downloads
+/mac-helper/valt-mac

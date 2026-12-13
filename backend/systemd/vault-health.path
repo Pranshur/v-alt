@@ -1,0 +1,16 @@
+[Unit]
+Description=Run a health check when Vault asks for one
+
+[Path]
+PathChanged=@STATE@/refresh
+PathChanged=@STATE@/push-test
+# Exists, not Changed: the outbox is written whole and put in place, which a change watch misses; it's removed once sent.
+PathExists=@STATE@/push-outbox
+# Exists, not Changed: a request made while a check is running starts another once it ends.
+PathExists=@STATE@/subs-now
+# Subtitles someone asked for, one file each.
+PathExistsGlob=@STATE@/subs-want/*
+Unit=vault-health.service
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,7 @@
+[Unit]
+Description=Give each person Vault lets in their folders and their own Vault
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault users -state @STATE@ -root @ROOT@

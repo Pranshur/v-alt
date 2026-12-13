@@ -1,0 +1,14 @@
+[Unit]
+Description=Vault health check
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault health -state @STATE@ -mount @ROOT@ -subject https://@HOST@
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=180
+# Options like PrivateTmp and ProtectKernelModules create a private mount view, and a mount made inside one vanishes when
+# this service ends. This service has to mount and release the real drive for the whole system, so it must not use them.
+RestrictSUIDSGID=true
+LockPersonality=true

@@ -1,0 +1,9 @@
+[Unit]
+Description=Connect the network drives added in Vault, and check on them
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault netdrives -state @STATE@ -root @ROOT@
+TimeoutStartSec=5min

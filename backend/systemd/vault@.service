@@ -1,0 +1,48 @@
+[Unit]
+Description=Vault for %i, someone the owner let in
+After=network-online.target vault.service
+RequiresMountsFor=@ROOT@
+
+[Service]
+User=@USER@
+Group=@USER@
+EnvironmentFile=@STATE@/users/%i/env
+ExecStart=/usr/local/bin/vault -member -require-mount=false -root @ROOT@/.nas_users/%i -addr 127.0.0.1:${VAULT_PORT} -state @STATE@/users/%i -owner ${VAULT_LOGIN} -name ${VAULT_NAME} -quota ${VAULT_QUOTA} -host @HOST@
+Environment=GOMEMLIMIT=60MiB
+Restart=always
+RestartSec=10
+
+# It sees this person's folder, and the shared folders they're in, and nothing else on the drive; it only talks to this machine.
+TemporaryFileSystem=@ROOT@:ro
+BindPaths=@ROOT@/.nas_users/%i
+# Shared holds only the shared folders they're in (bound in by vault@%i.service.d/shares.conf), read-only around them.
+BindReadOnlyPaths=@ROOT@/.nas_users/%i/Shared
+ProtectSystem=strict
+ReadWritePaths=@STATE@/users/%i
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryHigh=100M
+MemoryMax=160M
+
+[Install]
+WantedBy=multi-user.target

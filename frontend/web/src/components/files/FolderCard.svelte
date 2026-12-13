@@ -1,0 +1,36 @@
+<script>
+  import Icon from "../common/Icon.svelte";
+  import Check from "../common/Check.svelte";
+  import ShareMarks from "../shared/ShareMarks.svelte";
+  import { listURL, prefetch, thumbURL } from "../../helpers/data.svelte.js";
+  import { itemMenu, openEntry } from "../../helpers/actions.js";
+  import { isSelecting, pressHandlers, selection } from "../../helpers/select.svelte.js";
+
+  let { entry, special = null } = $props();
+  const on = $derived(selection.has(entry.path));
+  const selecting = $derived(isSelecting());
+  const covers = $derived(entry.covers || []);
+  // svelte-ignore state_referenced_locally
+  const press = special ? { onclick: special } : pressHandlers(entry, () => openEntry(entry));
+</script>
+
+<div class="fcard" class:on data-path={entry.path}>
+  <button class="fcard-open" aria-label={entry.name} aria-pressed={selecting ? on : undefined} {...press} onpointerenter={() => !special && prefetch(listURL(entry.path))}>
+    <span class="mosaic n{Math.min(covers.length, 4)}">
+      {#each covers as c (c)}
+        <img src={thumbURL(c, entry.mtime)} alt="" loading="lazy" decoding="async" onerror={(ev) => ev.target.remove()} />
+      {/each}
+      {#if !covers.length}<span class="fglyph"><Icon name={entry.starredCard ? "star" : "folder"} /></span>{/if}
+    </span>
+    <span class="fcard-text">
+      <span class="fcard-name">{#if entry.star || entry.starredCard}<span class="star-mark"><Icon name="star-on" /></span>{/if}<ShareMarks path={entry.path} />{entry.name}</span>
+      <span class="fcard-meta">{entry.count || 0} {entry.count === 1 ? "item" : "items"}</span>
+    </span>
+    
+  </button>
+  {#if selecting && !special}
+    <span class="tile-check"><Check {on} /></span>
+  {:else if !special}
+    <button class="fcard-more" aria-label="Options for {entry.name}" onclick={() => itemMenu(entry)}><Icon name="more" /></button>
+  {/if}
+</div>

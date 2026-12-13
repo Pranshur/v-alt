@@ -1,0 +1,25 @@
+[Unit]
+Description=Jackett torrent search, across the providers the owner adds
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dietpi
+Group=dietpi
+Environment=XDG_CONFIG_HOME=/var/lib/jackett
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_GCHeapHardLimit=0x9000000
+ExecStart=/opt/Jackett/jackett --NoUpdates --DataFolder /var/lib/jackett --Port 9117
+Restart=on-failure
+RestartSec=10
+Nice=5
+MemoryHigh=230M
+MemoryMax=320M
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jackett
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

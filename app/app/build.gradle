@@ -1,0 +1,76 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The release key: kept beside the project and in the NAS backup, so every new APK installs over the last.
+def signing = new Properties()
+def signingFile = rootProject.file('signing.properties')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+
+android {
+    namespace 'io.github.pranshur.valt'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.pranshur.valt'
+        minSdk 26
+        targetSdk 34
+        versionCode 28
+        versionName '1.27'
+        // A V-alt address to start with, for one's own builds (build.sh passes it from deploy.env); empty in a
+        // public build, which asks, or is given it by the web app.
+        buildConfigField 'String', 'VAULT_URL', "\"${project.findProperty('valtServer') ?: ''}\""
+    }
+
+    // One APK per kind of processor, each with only its own VLC: 64-bit ARM (phones of the last several years) and
+    // 32-bit ARM (many TVs). The updater fetches the one its device needs; x86_64
+    // is for this computer's emulator.
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            universalApk false
+        }
+    }
+
+    buildFeatures { buildConfig true }
+
+    signingConfigs {
+        release {
+            if (signing['storeFile']) {
+                storeFile rootProject.file(signing['storeFile'])
+                storePassword signing['storePassword']
+                keyAlias signing['keyAlias']
+                keyPassword signing['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        // For testing on this computer's emulator, which is an x86 machine.
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.release
+        }
+    }
+
+    packaging {
+        // VLC compressed in the APK: about half the download, over Wi-Fi from the NAS.
+        jniLibs { useLegacyPackaging true }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // VLC: plays every kind of film and series file on the phone itself.
+    implementation 'org.videolan.android:libvlc-all:3.7.2'
+    // Google Cast: the TV plays the film from V-alt itself, the phone being only its remote.
+    implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
+    implementation 'androidx.mediarouter:mediarouter:1.7.0'
+}

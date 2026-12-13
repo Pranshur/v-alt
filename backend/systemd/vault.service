@@ -1,0 +1,45 @@
+[Unit]
+Description=Vault private files and photos
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=@USER@
+Group=@USER@
+ExecStart=/usr/local/bin/vault -root @ROOT@ -addr @APP_ADDR@ -state @STATE@ -owner @OWNER@ -host @HOST@
+Environment=GOMEMLIMIT=150MiB
+Restart=always
+RestartSec=3
+
+# It can write to the storage drive and nowhere else, and it can only talk to this machine.
+ProtectSystem=strict
+ReadWritePaths=@ROOT@ @STATE@
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+# Tailscale (on this Pi) brings everyone in; the home network only reaches the Mac helper's port (:8099, which
+# needs its key), for a computer at home converting films' pictures for older Chromecast devices.
+IPAddressAllow=localhost 192.168.0.0/16 10.0.0.0/8 172.16.0.0/12
+MemoryHigh=250M
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target

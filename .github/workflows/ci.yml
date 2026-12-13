@@ -1,0 +1,22 @@
+# Every change: the server's tests and the interface's build.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: backend/go.mod }
+      - run: cd frontend/web && npm ci && npm test && npx vite build --logLevel warn
+      # ffmpeg, so the tests that rewrite real videos (play everywhere, subtitles inside, the Mac's copy) run too.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      - run: cd backend && go vet ./... && go test -count=1 ./...
+      - run: cd vault-downloads && go vet ./... && go test -count=1 ./...
+      - run: cd mac-helper && go vet ./...

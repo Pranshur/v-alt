@@ -1,0 +1,24 @@
+[Unit]
+Description=Torrent downloads for Vault
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/mnt/nas
+
+[Service]
+User=dietpi
+Group=dietpi
+ExecStart=/usr/bin/transmission-daemon -f --config-dir /var/lib/vault-torrents --log-level=error
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+MemoryMax=220M
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ReadWritePaths=/mnt/nas /var/lib/vault-torrents
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

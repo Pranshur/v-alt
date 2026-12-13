@@ -1,0 +1,8 @@
+# The key V-alt's Android app is signed with. Copy this file to signing.properties (never commit that one) and fill
+# it in. Make a key once with:
+#   keytool -genkeypair -v -keystore release.jks -alias valt -keyalg RSA -keysize 4096 -validity 10000
+# Keep the key and its passwords safe: phones only take updates signed with the same key.
+storeFile=release.jks
+storePassword=
+keyAlias=valt
+keyPassword=

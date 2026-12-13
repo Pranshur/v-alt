@@ -1,0 +1,42 @@
+[Unit]
+Description=Vault Downloads add-on: a front end for your own search service and download client
+After=network-online.target vault.service
+Wants=network-online.target
+
+[Service]
+User=@USER@
+Group=@USER@
+ExecStart=/usr/local/bin/vault-downloads -root @ROOT@ -state @STATE@ -addr @DOWNLOADS_ADDR@ -vault @APP_ADDR@
+Restart=always
+RestartSec=3
+
+# It keeps to Vault's settings and the drive, and talks only to this machine: Vault, and the search service and
+# download client the owner runs here.
+ProtectSystem=strict
+ReadWritePaths=@STATE@ @ROOT@
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=60M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Set people up when the owner changes who's let in
+
+[Path]
+PathChanged=@STATE@/users.json
+PathChanged=@STATE@/tmdb.json
+Unit=vault-users.service
+
+[Install]
+WantedBy=multi-user.target

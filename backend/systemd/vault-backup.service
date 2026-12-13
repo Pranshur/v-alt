@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the NAS onto the backup drive
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault backup -state @STATE@ -root @ROOT@
+TimeoutStartSec=20h
+Nice=15
+IOSchedulingClass=idle

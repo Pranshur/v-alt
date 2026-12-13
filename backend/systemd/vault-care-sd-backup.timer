@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the Pi's system onto the backup drive, when its schedule says it's due
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+Persistent=true
+Unit=vault-care@sd-auto.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Look after the NAS: %i
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vault care -state @STATE@ -root @ROOT@ %i
+TimeoutStartSec=6h

@@ -1,0 +1,11 @@
+[Unit]
+Description=Install security updates weekly, or only look for them if automatic updates are off
+
+[Timer]
+OnCalendar=Sat *-*-* 05:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=vault-care@updates-auto.service
+
+[Install]
+WantedBy=timers.target

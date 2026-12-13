@@ -1,0 +1,11 @@
+[Unit]
+Description=Quick drive self-test, weekly
+
+[Timer]
+OnCalendar=Wed *-*-* 04:30
+RandomizedDelaySec=10min
+Persistent=true
+Unit=vault-care@drive-short.service
+
+[Install]
+WantedBy=timers.target

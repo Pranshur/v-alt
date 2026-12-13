@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- V-alt on a TV's home screen: the icon's gradient, the mark in the middle. 320 × 180, as Android TV asks. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android" android:width="320dp" android:height="180dp">
+    <item>
+        <shape>
+            <gradient android:angle="315" android:startColor="#2F7BFF" android:centerColor="#4B54F0" android:endColor="#7A3FF2" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/ic_launcher_foreground" android:width="160dp" android:height="160dp" android:gravity="center" />
+</layer-list>
