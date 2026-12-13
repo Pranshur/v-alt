@@ -10,9 +10,11 @@
   import TvPhotos from "./TvPhotos.svelte";
   import TvHouse from "./TvHouse.svelte";
   import TvNas from "./TvNas.svelte";
+  import TvAmbient from "./TvAmbient.svelte";
   import { navigate } from "../../helpers/router.svelte.js";
   import { ui } from "../../helpers/data.svelte.js";
   import "./tv.css";
+  import { restoreAfterFilm } from "../../helpers/moviemode.js";
 
   // My List is a row of Home; documents don't belong on a TV, so Files isn't here.
   const ITEMS = [
@@ -25,6 +27,15 @@
   ];
   const items = $derived(ITEMS.filter((x) => !x.owner || ui.me?.role !== "member"));
   const HOME = 1;
+
+  // Left alone for a few minutes (nothing pressed, no slideshow showing), V-alt shows your photos and the time; any
+  // button brings it back, without doing anything else.
+  const IDLE = +localStorage.getItem("valt-tv-idle") || 3 * 60 * 1000; // the wait can be set shorter, for testing
+  let ambient = $state(false);
+  let lastKey = Date.now();
+  const woke = () => { lastKey = Date.now(); };
+  // Heard before the screens' own keys (they're set up after this, and stop the key once they've used it).
+  window.addEventListener("keydown", woke, true);
 
   // The time, as a TV shows it.
   let now = $state(new Date());
@@ -72,6 +83,7 @@
   }
 
   function onKey(ev) {
+    if (ambient) { ev.preventDefault(); ev.stopImmediatePropagation(); ambient = false; return; }
     if (!onBar) return;
     const k = ev.key;
     if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
@@ -85,6 +97,8 @@
   // Back: a sheet open in a page closes; a title open closes; a page deeper than its top goes up a level; then the
   // remote goes to the menu; from the menu, Home; from Home's menu, out of V-alt.
   const pageBack = fromApp("Back", () => {
+    woke();
+    if (ambient) { ambient = false; return true; }
     if (!onBar && own(current)) {
       if (media?.back()) return true;
       toBar();
@@ -101,11 +115,17 @@
     document.documentElement.classList.add("tv", "tv-shell");
     choose(HOME);
     document.documentElement.dataset.tvFocus = "media";
-    const ticker = setInterval(() => (now = new Date()), 15000);
+    const ticker = setInterval(() => {
+      now = new Date();
+      if (!ambient && !document.hidden && Date.now() - lastKey > IDLE && !document.querySelector(".tp-viewer")) ambient = true;
+    }, Math.min(15000, IDLE));
+    window.addEventListener("vault-resumed", woke);
     window.addEventListener("keydown", onKey, true);
     const up = () => toBar();
     window.addEventListener("tv-up-edge", up);
-    return () => { clearInterval(ticker); window.removeEventListener("keydown", onKey, true); window.removeEventListener("tv-up-edge", up); };
+    // Back from the player: the lights Movie mode dimmed come back.
+    window.addEventListener("vault-resumed", restoreAfterFilm);
+    return () => { clearInterval(ticker); window.removeEventListener("keydown", onKey, true); window.removeEventListener("tv-up-edge", up); window.removeEventListener("vault-resumed", restoreAfterFilm); window.removeEventListener("keydown", woke, true); window.removeEventListener("vault-resumed", woke); };
   });
 </script>
 
@@ -123,14 +143,16 @@
   <span class="tv-side">{clock}</span>
 </header>
 
+{#if ambient}<TvAmbient />{/if}
+
 {#if current?.media}
-  <TvMedia bind:this={media} filter={current.media} active={!onBar} onEdge={toBar} />
+  <TvMedia bind:this={media} filter={current.media} active={!onBar && !ambient} onEdge={toBar} />
 {:else if current?.photos}
-  <TvPhotos bind:this={media} active={!onBar} onEdge={toBar} />
+  <TvPhotos bind:this={media} active={!onBar && !ambient} onEdge={toBar} />
 {:else if current?.house}
-  <TvHouse bind:this={media} active={!onBar} onEdge={toBar} />
+  <TvHouse bind:this={media} active={!onBar && !ambient} onEdge={toBar} />
 {:else if current?.nas}
-  <TvNas bind:this={media} active={!onBar} onEdge={toBar} />
+  <TvNas bind:this={media} active={!onBar && !ambient} onEdge={toBar} />
 {/if}
 
 <style>

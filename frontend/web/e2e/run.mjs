@@ -1756,6 +1756,13 @@ check(await ev(`/House/.test(document.querySelector(".th-head h1")?.textContent|
 await tvMenu("NAS");
 await until(`!!document.querySelector(".tn h1")?.textContent`, "the NAS board", 8000).catch(() => {});
 check(await ev(`/All good|Worth a look|Needs attention/.test(document.querySelector(".tn h1")?.textContent||"") && !!document.querySelector(".tn-board")`), "NAS: how it is in one big line, and a board of numbers");
+// Left alone, the TV shows photos and the time; any button brings V-alt back without doing anything else.
+await ev(`localStorage.setItem("valt-tv-idle", "2000")`); await cdp("Page.reload");
+await until(`!!document.querySelector(".ta")`, "the idle screen", 12000).catch(() => {});
+check(await ev(`/\\d/.test(document.querySelector(".ta-text b")?.textContent||"")`), "left alone, the TV shows the time over photos");
+await tvKey("ArrowDown", 40); await sleep(1200);
+check(await ev(`!document.querySelector(".ta") && document.documentElement.dataset.tvFocus==="media"`), "any button brings V-alt back");
+await ev(`localStorage.removeItem("valt-tv-idle")`); await cdp("Page.reload"); await until(`!!document.querySelector(".tv-hero h1")?.textContent`, "TV home again");
 await ev(`window.__played = []; window.__tvStart = undefined`);
 await fetch(BASE + "api/cast", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1" }, body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", resume: 37.5 }) });
 await until(`(window.__played||[]).some((p)=>/Orbit/.test(p))`, "Play on TV taken", 9000).catch(() => {});

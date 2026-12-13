@@ -11,6 +11,7 @@
   import { cubicOut } from "svelte/easing";
   import { get } from "../../helpers/data.svelte.js";
   import { inApp, playInApp } from "../../helpers/app.js";
+  import { dimForFilm } from "../../helpers/moviemode.js";
   import { thumbURL } from "../../helpers/data.svelte.js";
   import Icon from "../common/Icon.svelte";
 
@@ -239,7 +240,7 @@
     const i = infos[t.key];
     const queue = t.kind === "tv" ? t.items.slice(t.items.indexOf(it) + 1).map((x) => entryOf(t, x)) : [];
     const e = { ...entryOf(t, it), queue, about: i ? { title: i.title, year: i.year, overview: i.overview, rating: i.rating } : null, ...(start != null ? { start } : {}) };
-    if (inApp) playInApp(e);
+    if (inApp) { dimForFilm(); playInApp(e); }
     else window.open(new URL(`api/file?path=${encodeURIComponent(it.path)}`, location.href), "_blank");
   }
   function entryOf(t, it) {

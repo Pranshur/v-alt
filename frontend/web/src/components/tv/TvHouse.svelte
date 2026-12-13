@@ -7,6 +7,7 @@
   import Icon from "../common/Icon.svelte";
   import { every, failed, get, post } from "../../helpers/data.svelte.js";
   import { PRESETS, WHITES, stripCSS } from "../../helpers/looks.js";
+  import { movieMode, setMovieMode } from "../../helpers/moviemode.js";
 
   let { active = true, onEdge = () => {} } = $props();
 
@@ -15,6 +16,7 @@
   let r = $state(0), c = $state(0); // where the remote is: a row (of tiles, then of buttons) and a place in it
   let panel = $state(null); // { kind: "light" | "ac", id, col, ci }
   let pressed = $state("");
+  let movie = $state(movieMode()); // on this TV: films dim the lights
   const COLS = 4;
 
   async function refresh() {
@@ -26,7 +28,7 @@
   const acs = $derived((data?.acs || []).filter((a) => a.learned?.length));
   // The tiles: all off (or on), each light, each AC.
   const tiles = $derived(data ? [
-    ...(data.lights.length ? [{ kind: "all" }] : []),
+    ...(data.lights.length ? [{ kind: "all" }, { kind: "movie" }] : []),
     ...data.lights.map((l, i) => ({ kind: "light", id: l.id, l, st: stateOf(i) })),
     ...acs.map((a) => ({ kind: "ac", id: a.id, a })),
   ] : []);
@@ -99,6 +101,7 @@
 
   function open(t) {
     if (t.kind === "all") { allLights(); return; }
+    if (t.kind === "movie") { movie = !movie; setMovieMode(movie); return; }
     if (t.kind === "light") {
       const hex = (t.st.rgb || "").toLowerCase();
       panel = { kind: "light", id: t.id, col: 1, ci: Math.max(0, COLOURS.findIndex((x) => x.hex === hex)) };
@@ -188,6 +191,12 @@
           <span class="th-name">{lit ? "All off" : "All on"}</span>
           <span class="th-sub">{lit ? `${lit} on now` : "Every light"}</span>
         </div>
+      {:else if t.kind === "movie"}
+        <div class="th-tile movie" class:on={movie} class:th-focus={focus}>
+          <span class="th-icon"><Icon name="video" /></span>
+          <span class="th-name">Movie mode</span>
+          <span class="th-sub">{movie ? "Lights dim for films" : "Off"}</span>
+        </div>
       {:else if t.kind === "light"}
         <div class="th-tile" class:on={t.st.on} class:away={!t.st.reachable} class:th-focus={focus} style:--glow={glow(t)}>
           <span class="th-icon"><Icon name="bulb" /></span>
@@ -272,6 +281,7 @@
     background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick), background .3s; }
   .th-tile.on::before { content: ""; position: absolute; inset: 0; background: var(--glow); opacity: .32; }
   .th-tile.on::after { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 15% 0%, rgba(255, 255, 255, .18), transparent 60%); }
+  .th-tile.movie.on { background: linear-gradient(160deg, rgba(191, 90, 242, .34), rgba(94, 92, 230, .16)); }
   .th-tile.ac.on { background: linear-gradient(160deg, rgba(90, 200, 250, .32), rgba(10, 132, 255, .14)); }
   .th-tile.away { opacity: .45; }
   .th-tile > * { position: relative; z-index: 1; }
