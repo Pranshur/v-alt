@@ -101,7 +101,6 @@
   // Search: what's on the NAS by name first, then the film database's (those only to add to My List).
   let query = $state("");
   let found = $state([]);
-  let searchEl = $state();
   let searching;
   $effect(() => {
     const q = query.trim();
@@ -114,6 +113,50 @@
     }).catch(() => {}), 350);
     return () => { clearTimeout(searching); ctl.abort(); };
   });
+  // Search on a TV: V-alt's own keyboard on the left (the remote spells; Android's keyboard never covers the screen),
+  // and what's found as posters on the right, there as it's typed: what's on the NAS first. Before anything's typed,
+  // what's popular. A keyboard plugged in or a phone's remote app types too.
+  const KEYS = [..."abcdefghijklmnopqrstuvwxyz1234567890"].map((ch) => ({ ch, label: ch }))
+    .concat([{ ch: " ", label: "Space", wide: true }, { ch: "del", label: "Delete", wide: true }, { ch: "clear", label: "Clear", wide: true }]);
+  const KCOLS = 6;
+  // A key's place: row and the columns it covers (the last row's three keys are two columns each).
+  const keyAt = (i) => (i < 36 ? { r: Math.floor(i / KCOLS), c0: i % KCOLS, c1: i % KCOLS } : { r: 6, c0: (i - 36) * 2, c1: (i - 36) * 2 + 1 });
+  const keyFor = (r, c) => (r < 6 ? r * KCOLS + c : 36 + Math.min(2, Math.floor(c / 2)));
+  let sOn = $state("keys"); // where the remote is on Search: "keys" or "results"
+  let sKey = $state(0), sRes = $state(0);
+  let popular = $state([]);
+  $effect(() => {
+    if (filter !== "search" || popular.length) return;
+    tmdbList("trending/all/week", "").then((xs) => { for (const x of xs) if (!infos[x.id]) infos[x.id] = x; popular = xs; }).catch(() => {});
+  });
+  const SCOLS = 5;
+  const searchCards = $derived(query.trim().length >= 2
+    ? [...ownMatches.map((t) => ({ t, own: true })), ...found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: { ...extTitle(x), searched: true } }))]
+    : popular.slice(0, 20).map((x) => ({ t: asTitle(x), own: !asTitle(x).ext })));
+  $effect(() => { searchCards; untrack(() => { if (sRes >= searchCards.length) sRes = Math.max(0, searchCards.length - 1); if (!searchCards.length && sOn === "results") sOn = "keys"; }); });
+  function press(k) {
+    if (k.ch === "del") query = query.slice(0, -1);
+    else if (k.ch === "clear") query = "";
+    else if (query.length < 40) query += k.ch;
+  }
+  function searchKey(k) {
+    if (sOn === "keys") {
+      const { r, c0, c1 } = keyAt(sKey);
+      if (k === "ArrowUp") { if (r === 0) onEdge(); else sKey = keyFor(r - 1, c0); }
+      else if (k === "ArrowDown") { if (r < 6) sKey = keyFor(r + 1, c0); }
+      else if (k === "ArrowLeft") { if (c0 > 0) sKey = keyFor(r, c0 - 1); }
+      else if (k === "ArrowRight") { if (c1 < KCOLS - 1) sKey = keyFor(r, c1 + 1); else if (searchCards.length) { sOn = "results"; sRes = Math.min(searchCards.length - 1, Math.min(r, Math.ceil(searchCards.length / SCOLS) - 1) * SCOLS); } }
+      else press(KEYS[sKey]);
+      return;
+    }
+    const r = Math.floor(sRes / SCOLS), c = sRes % SCOLS, n = searchCards.length;
+    if (k === "ArrowLeft") { if (c === 0) sOn = "keys"; else sRes--; }
+    else if (k === "ArrowRight") { if (c < SCOLS - 1 && sRes < n - 1) sRes++; }
+    else if (k === "ArrowUp") { if (r === 0) onEdge(); else sRes -= SCOLS; }
+    else if (k === "ArrowDown") { if (sRes + SCOLS < n) sRes += SCOLS; else if (r < Math.ceil(n / SCOLS) - 1) sRes = n - 1; }
+    else if (searchCards[sRes]) openTitle(searchCards[sRes].t);
+  }
+  const sFocus = $derived(sOn === "results" ? searchCards[sRes] : null);
   const words = (x) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9 ]/g, "");
   const ownMatches = $derived(query.trim().length < 1 ? [] : titles.filter((t) => words(t.title).includes(words(query.trim()))));
 
@@ -161,31 +204,34 @@
   const recRows = $derived(recs.map((r) => ({ name: r.name, cards: r.items.slice(0, 20).map((x) => ({ t: asTitle(x) })) })));
   const kindOK = (t) => filter === "all" || filter === "list" || filter === "library" || t.kind === filter;
   const rows = $derived((filter === "search" ? [
-    { name: "On your NAS", cards: ownMatches.map((t) => ({ t })) },
-    { name: "More titles", cards: found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: { ...extTitle(x), searched: true } })) },
+    { name: "On your NAS", kind: "wide", cards: ownMatches.map((t) => ({ t })) },
+    { name: "More titles", kind: "wide", cards: found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: { ...extTitle(x), searched: true } })) },
   ] : filter === "list" ? [
-    { name: "My List", cards: listed.map((t) => ({ t })) },
+    { name: "My List", kind: "wide", cards: listed.map((t) => ({ t })) },
   ] : filter === "library" ? [
     // Everything on the NAS, and what's coming.
-    coming.length && { name: "Downloading", cards: coming.map((t) => ({ t })) },
-    resume.length && { name: "Continue watching", wide: true, cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
-    { name: "Films", cards: titles.filter((t) => t.kind === "movie").map((t) => ({ t })) },
-    { name: "Series", cards: titles.filter((t) => t.kind === "tv").map((t) => ({ t })) },
-    { name: "Recently added", cards: titles.slice(0, 16).map((t) => ({ t })) },
+    resume.length && { name: "Continue watching", kind: "cw", cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
+    coming.length && { name: "Downloading", kind: "wide", cards: coming.map((t) => ({ t })) },
+    { name: "Recently added", kind: "wide", cards: titles.slice(0, 16).map((t) => ({ t })) },
+    { name: "Films", kind: "poster", cards: titles.filter((t) => t.kind === "movie").map((t) => ({ t })) },
+    { name: "Series", kind: "poster", cards: titles.filter((t) => t.kind === "tv").map((t) => ({ t })) },
   ] : filter === "all" ? [
     // Home: what's under way and saved, what's out there, and one row of what's on the NAS (the Library has the rest).
-    resume.length && { name: "Continue watching", wide: true, cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
-    coming.length && { name: "Downloading", cards: coming.map((t) => ({ t })) },
-    listed.length && { name: "My List", cards: listed.map((t) => ({ t })) },
-    recRows[0],
-    { name: "On your NAS", cards: titles.slice(0, 20).map((t) => ({ t })) },
-    ...recRows.slice(1),
+    resume.length && { name: "Continue watching", kind: "cw", cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
+    coming.length && { name: "Downloading", kind: "wide", cards: coming.map((t) => ({ t })) },
+    listed.length && { name: "My List", kind: "wide", cards: listed.map((t) => ({ t })) },
+    recRows[0] && { name: "Top 10 this week", kind: "top", cards: recRows[0].cards.slice(0, 10) },
+    { name: "On your NAS", kind: "poster", cards: titles.slice(0, 20).map((t) => ({ t })) },
+    ...recRows.slice(1).map((r, k) => ({ ...r, kind: k % 2 ? "poster" : "wide" })),
   ] : [
-    resume.filter((r) => kindOK(r.t)).length && { name: "Continue watching", wide: true, cards: resume.filter((r) => kindOK(r.t)).map((r) => ({ t: r.t, it: r.it, p: r.p })) },
+    resume.filter((r) => kindOK(r.t)).length && { name: "Continue watching", kind: "cw", cards: resume.filter((r) => kindOK(r.t)).map((r) => ({ t: r.t, it: r.it, p: r.p })) },
     recRows[0],
     { name: filter === "movie" ? "Your films" : "Your series", cards: titles.filter((t) => t.kind === filter).map((t) => ({ t })) },
     ...recRows.slice(1),
-  ]).filter((r) => r && r.cards.length));
+  ]).filter((r) => r && r.cards.length).map((r) => ({ kind: "wide", ...r })));
+  // Each kind of row: its tiles' width and step (vw) and the row's height (vh). Rows sit one under another.
+  const ROW = { wide: { w: 17.2, step: 18.6, h: 34 }, cw: { w: 23.6, step: 25, h: 41 }, poster: { w: 10.4, step: 11.6, h: 42 }, top: { w: 15.2, step: 16.4, h: 42 } };
+  const rowTop = $derived(rows.reduce((a, r) => [...a, a.at(-1) + ROW[r.kind].h], [0]));
   // A different set of rows: from the top.
   $effect(() => { filter; row = -1; col = 0; heroCol = 1; page = null; });
   // What the card shows: on its buttons, the title featured (what's under way, or the newest); on a tile, that tile's.
@@ -193,10 +239,26 @@
   // left and right; where there are none, what's first in the rows.
   let rotate = $state(0);
   const billboard = $derived(filter === "search" ? [] : (recRows[0]?.cards || []).filter((c) => c.t.ext).slice(0, 10));
-  const featured = $derived(billboard.length ? billboard[rotate % billboard.length] : rows[0]?.cards[0] || null);
+  const featured = $derived(billboard.length ? billboard[rotate % billboard.length] : filter === "library" && titles[0] ? { t: titles[0] } : rows[0]?.cards[0] || null);
+  // The billboard moves on by itself while the remote rests on it.
+  $effect(() => {
+    if (!active || page || row >= 0 || billboard.length < 2) return;
+    rotate;
+    const id = setTimeout(() => { rotate = (rotate + 1) % billboard.length; }, 9000);
+    return () => clearTimeout(id);
+  });
+  // A title's own lettering for the card over the rows, once the remote rests on it.
+  let logos = $state({});
+  $effect(() => {
+    const t = shownFocus?.t, i = t && (t.ext || infos[t.key]);
+    if (!i?.id || t.key in untrack(() => logos)) return;
+    tmdbDetails(i).then((d) => { logos[t.key] = d?.logo || ""; }).catch(() => { logos[t.key] = ""; });
+  });
+  // Deep in the rows or a title's lower parts, the menu steps out of the way.
+
 
   const onCard = $derived(row < 0 && billboard.length > 0);
-  const focused = $derived(page ? { t: page } : filter === "search" && row < 0 ? null : (row < 0 || !active) && featured ? featured : rows[Math.max(0, row)]?.cards[Math.min(col, (rows[Math.max(0, row)]?.cards.length || 1) - 1)]);
+  const focused = $derived(page ? { t: page } : filter === "search" ? sFocus : (row < 0 || !active) && featured ? featured : rows[Math.max(0, row)]?.cards[Math.min(col, (rows[Math.max(0, row)]?.cards.length || 1) - 1)]);
   // The card shows the title in focus once the remote has rested on it a moment: moving quickly
   // along a row doesn't load and draw a big picture for every tile passed.
   let shownFocus = $state(null);
@@ -224,7 +286,7 @@
     if (r) for (const c of r.cards.slice(Math.max(0, col - 2), col + 8)) want(c.t);
   });
 
-  $effect(() => { if (active && filter === "search" && !page && row < 0) tick().then(() => searchEl?.focus()); });
+
 
   // ---- A title ----
   const seasonsOf = (t) => [...new Set(t.items.map((it) => it.season || 0))];
@@ -387,13 +449,13 @@
     ...(page.ext || !page.items.length ? [] : ["play"]),
     ...(seasonGet && page.items.length ? ["season"] : []),
     ...(!page.ext && next?.p?.resumeAt ? ["again"] : []),
-    ...(getsHere && (filmState === "get" || seasonGet || epCards.some((c) => c.pick && !c.dl && !c.taken)) && qualitiesHere.length > 1 ? ["quality"] : []),
+    ...(getsHere && (filmState === "get" || seasonGet) && qualitiesHere.length > 1 ? ["quality"] : []),
     ...(listItem ? ["list"] : []),
   ] : []);
   // The parts of a title page, top to bottom: the buttons, the seasons, the episodes, titles like it.
   const parts = $derived(page ? [acts.length, seasonList.length > 1 ? seasonList.length : 0, epCards.length, similar.length] : []);
   // The page slides up from its picture and buttons to the episodes, and on to titles like it; the picture stays.
-  const lift = $derived(!page || part === 0 ? 0 : part === 3 && (parts[1] || parts[2]) ? -90 : -50);
+  const lift = $derived(!page || part === 0 ? 0 : part === 3 && (parts[1] || parts[2]) ? -112 : -70);
   // The episode the line of episodes starts at: the one the remote is on, or the season's first (where it's up to).
   const railAt = $derived.by(() => {
     if (part === 2) return spot;
@@ -449,18 +511,18 @@
   // ---- The remote ----
   function onKey(ev) {
     const k = ev.key;
-    if (!active || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
-    // Typing a search: the box has the keys, but Up and Down leave it.
-    if (!page && filter === "search" && row < 0) {
-      if (k === "ArrowUp") { ev.preventDefault(); ev.stopImmediatePropagation(); searchEl?.blur(); onEdge(); return; }
-      if (k === "ArrowDown") { ev.preventDefault(); ev.stopImmediatePropagation(); if (rows.length) { searchEl?.blur(); row = 0; col = 0; } return; }
-      if (document.activeElement !== searchEl) { ev.preventDefault(); ev.stopImmediatePropagation(); searchEl?.focus(); }
+    if (!active) return;
+    if (!page && filter === "search" && !getting && (k.length === 1 || k === "Backspace")) {
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      if (k === "Backspace") query = query.slice(0, -1); else if (query.length < 40) query += k.toLowerCase();
       return;
     }
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
     if (getting) getter?.key(k);
     else if (page) titleKey(k);
+    else if (filter === "search") searchKey(k);
     else homeKey(k);
   }
   // Back: a title open closes to its rows; otherwise it's the rail's (says whether it did something).
@@ -473,8 +535,9 @@
     if (row < 0) {
       const n = billboard.length;
       if (!n) { if (k === "ArrowDown" && rows.length) row = 0; else if (k === "ArrowUp") onEdge(); return; }
-      if (k === "ArrowLeft") { if (heroCol === 1) heroCol = 0; else { rotate = (rotate - 1 + n) % n; heroCol = 1; } }
-      else if (k === "ArrowRight") { if (heroCol === 0) heroCol = 1; else { rotate = (rotate + 1) % n; heroCol = 0; } }
+      // The buttons are More info then My List; beyond them, the previous and next title.
+      if (k === "ArrowLeft") { if (heroCol === 0) heroCol = 1; else { rotate = (rotate - 1 + n) % n; heroCol = 1; } }
+      else if (k === "ArrowRight") { if (heroCol === 1) heroCol = 0; else { rotate = (rotate + 1) % n; heroCol = 1; } }
       else if (k === "ArrowUp") onEdge();
       else if (k === "ArrowDown") { if (rows.length) { row = 0; col = cols[0] ?? 0; } }
       else if (featured) {
@@ -581,9 +644,39 @@
   const meta = (t, i) => [i?.year || t.year, i?.rating ? `★ ${i.rating.toFixed(1)}` : "", t.kind === "tv" && !t.ext ? (seasonsOf(t).length > 1 ? `${seasonsOf(t).length} seasons` : `${t.items.length} ${t.items.length === 1 ? "episode" : "episodes"}`) : ""].filter(Boolean).join("  ·  ");
 </script>
 
-<div class="tv-app" class:active class:searching={filter === "search" && !page}>
+<div class="tv-app" class:active>
 
-  {#if !page}
+  {#if !page && filter === "search"}
+    {@const bg = shownFocus ? (infos[shownFocus.t.key] || shownFocus.t.ext)?.backdrop : ""}
+    <section class="ts">
+      {#key bg}<div class="ts-bg" style:background-image={bg ? `url("${bg}")` : "none"} in:fade={{ duration: 400 }} out:fade={{ duration: 400 }}></div>{/key}
+      <div class="ts-shade"></div>
+      <div class="ts-left">
+        <p class="ts-query" class:ts-ph={!query}>{query || "Search"}<i class="ts-caret"></i></p>
+        <div class="ts-keys">
+          {#each KEYS as key, ki (ki)}
+            <span class="ts-key" class:wide={key.wide} class:tv-focus={active && sOn === "keys" && sKey === ki}>{key.label}</span>
+          {/each}
+        </div>
+      </div>
+      <div class="ts-right">
+        <h2 class="ts-head">{query.trim().length >= 2 ? (searchCards.length ? "Top results" : `Nothing called “${query.trim()}”`) : "Popular now"}</h2>
+        <div class="ts-grid" style:transform="translate3d(0, {-Math.max(0, Math.floor(sRes / SCOLS) - 1) * 21.4}vw, 0)">
+          {#each searchCards as c, ci (c.t.key)}
+            {@const x = infos[c.t.key] || c.t.ext}
+            <div class="tv-card ts-card" class:tv-focus={active && sOn === "results" && sRes === ci}>
+              <div class="tv-img tall tv-sheen" style:background-image={x?.poster ? `url("${x.poster}")` : "none"}>
+                {#if !x?.poster}<span class="tv-noart">{x?.title || c.t.title}</span>{/if}
+                {#if c.own}<em class="ts-own">On your NAS</em>{/if}
+              </div>
+              <p class="tv-name">{x?.title || c.t.title}</p>
+              <p class="tv-sub">{[x?.year || c.t.year, c.t.kind === "tv" ? "Series" : "Film"].filter(Boolean).join("  ·  ")}</p>
+            </div>
+          {/each}
+        </div>
+      </div>
+    </section>
+  {:else if !page}
     {@const t = shownFocus?.t}
     <section class="tv-hero">
       {#key info?.backdrop}
@@ -591,29 +684,22 @@
       {/key}
       <div class="tv-hero-shade"></div>
       {#if billboard.length > 1 && (row < 0 || !active)}
-        <span class="tv-chev left" class:lit={onCard}>‹</span><span class="tv-chev right" class:lit={onCard}>›</span>
-        <div class="tv-dots">{#each billboard as _, i (i)}<i class:on={i === rotate % billboard.length}></i>{/each}</div>
-      {/if}
-      {#if filter === "search"}
-        <label class="tv-search" class:tv-focus={active && row < 0}>
-          <span class="tv-search-glyph"><Icon name="search" /></span>
-          <input bind:this={searchEl} bind:value={query} placeholder="Films and series" autocomplete="off" spellcheck="false" enterkeyhint="search" />
-        </label>
-        {#if query.trim().length >= 2 && !rows.length}<p class="tv-none">Nothing called “{query.trim()}”.</p>{/if}
+        <div class="tv-dots">{#each billboard as _, i (i)}<i class:on={i === rotate % billboard.length}>{#if i === rotate % billboard.length && onCard}<b></b>{/if}</i>{/each}</div>
       {/if}
       {#key t?.key}
       <div class="tv-hero-text" in:fly={{ y: 18, duration: 380, delay: 60, easing: cubicOut }}>
         {#if t}
-          <p class="tv-kind">{[t.kind === "tv" ? "Series" : "Film", t.dl ? "Downloading" : shownFocus.p ? "Continue watching" : t.ext ? "Not on your NAS" : "On your NAS"].filter(Boolean).join("  ·  ")}</p>
-          <h1>{info?.title || t.title}</h1>
+          {#if t.dl || shownFocus.p}<p class="tv-kind">{t.dl ? "Downloading" : "Continue watching"}</p>{/if}
+          {#if logos[t.key]}<img class="tv-logo home" src={logos[t.key]} alt="" />{/if}
+          <h1 class:gone={!!logos[t.key]} class:wait={!!(t.ext || info)?.id && !(t.key in logos)}>{info?.title || t.title}</h1>
           <p class="tv-meta">{[meta(t, info), shownFocus.it && t.kind === "tv" ? label(shownFocus.it) : ""].filter(Boolean).join("  ·  ")}</p>
           {#if t.dl}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{Math.max(2, t.dl.progress * 100)}%"></i></span>{dlLine(t.dl)}</p>{/if}
           {#if shownFocus.p}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{pct(shownFocus.p)}%"></i></span>{Math.max(1, Math.round((shownFocus.p.duration - shownFocus.p.position) / 60))} min left</p>{/if}
           {#if info?.overview}<p class="tv-about short">{info.overview}</p>{/if}
           {#if t.ext && (row < 0 || !active)}
             <div class="tv-actions">
-              <span class="tv-btn" class:tv-focus={onCard && heroCol === 0}>{onMyList(t.ext.id) ? "✓  On My List" : "+  My List"}</span>
-              <span class="tv-btn" class:tv-focus={onCard && heroCol === 1}>More info</span>
+              <span class="tv-btn main" class:tv-focus={onCard && heroCol === 1}><Icon name="info" />More info</span>
+              <span class="tv-btn tv-round" class:tv-focus={onCard && heroCol === 0}><Icon name={onMyList(t.ext.id) ? "check" : "plus"} /><em>{onMyList(t.ext.id) ? "On My List" : "My List"}</em></span>
             </div>
           {/if}
 
@@ -628,22 +714,30 @@
          its second place, and the tile in focus grows. Only rows and tiles near the remote are drawn (each in its own
          place, so they stay put while the list moves); the TV's graphics chip does the gliding, not its processor. -->
     <main class="tv-rows" bind:this={rowsEl}>
-      <div class="tv-track" style:transform="translate3d(0, calc({-Math.max(0, row)} * var(--row-h)), 0)">
+      <div class="tv-track" style:transform="translate3d(0, {-rowTop[Math.max(0, row)] * 0.5625}vw, 0)">
         {#each rows as r, ri (r.name)}
           {#if ri >= Math.max(0, row) - 1 && ri <= Math.max(0, row) + 2}
             {@const c0 = ri === row ? col : cols[ri] ?? 0}
-            <section class="tv-row" class:active={ri === row} style:top="calc({ri} * var(--row-h))">
+            {@const m = ROW[r.kind]}
+            <section class="tv-row k-{r.kind}" class:active={ri === row} style:top="{rowTop[ri] * 0.5625}vw" style:height="{m.h * 0.5625}vw">
               <h2>{r.name}</h2>
-              <div class="tv-strip" style:transform="translate3d(calc({-Math.max(0, c0 - 1)} * var(--tile-step)), 0, 0)">
+              <div class="tv-strip" style:transform="translate3d({-Math.max(0, c0 - 1) * m.step}vw, 0, 0)">
                 {#each r.cards as c, ci (c.t.key + (c.it?.path || ""))}
-                  {#if ci >= c0 - 3 && ci <= c0 + 7}
+                  {#if ci >= c0 - 3 && ci <= c0 + (r.kind === "poster" ? 10 : 7)}
                     {@const i = infos[c.t.key]}
-                    <div class="tv-card" class:tv-focus={ri === row && ci === col} style:left="calc({ci} * var(--tile-step))">
-                      <div class="tv-img" style:background-image={i?.backdrop ? `url("${i.backdrop.replace("/w1280/", "/w300/")}")` : i?.poster ? `url("${i.poster}")` : "none"}>
-                        <span>{i?.title || c.t.title}</span>
+                    {@const tall = r.kind === "poster" || r.kind === "top"}
+                    {@const pic = tall ? i?.poster || i?.backdrop : i?.backdrop ? i.backdrop.replace("/w1280/", r.kind === "cw" ? "/w780/" : "/w300/") : i?.poster}
+                    <div class="tv-card" class:tv-focus={ri === row && ci === col} style:left="{ci * m.step}vw" style:width="{m.w}vw">
+                      {#if r.kind === "top"}<b class="tv-rank">{ci + 1}</b>{/if}
+                      <div class="tv-img tv-sheen" class:tall style:background-image={pic ? `url("${pic}")` : "none"}>
+                        {#if !pic}<span class="tv-noart">{i?.title || c.t.title}</span>{/if}
                         {#if c.p}<div class="tv-bar"><i style:width="{pct(c.p)}%"></i></div>{/if}
                         {#if c.t.dl}<em class="tv-dl">{Math.floor(c.t.dl.progress * 100)}%</em><div class="tv-bar dl"><i style:width="{Math.max(2, c.t.dl.progress * 100)}%"></i></div>{/if}
                       </div>
+                      {#if r.kind !== "top"}
+                        <p class="tv-name">{i?.title || c.t.title}</p>
+                        {#if r.kind === "cw" && c.p}<p class="tv-sub">{[c.it && c.t.kind === "tv" ? label(c.it) : "", `${Math.max(1, Math.round((c.p.duration - c.p.position) / 60))} min left`].filter(Boolean).join("  ·  ")}</p>{/if}
+                      {/if}
                     </div>
                   {/if}
                 {/each}
@@ -665,41 +759,42 @@
     <div class="tv-page" style:transform="translate3d(0, {lift}vh, 0)">
     <section class="tv-title" class:away={part > 0} class:solo={!parts[1] && !epCards.length && !similar.length} in:scale={{ start: 0.97, duration: 320, easing: cubicOut }}>
       <div class="tv-hero-text">
-        <p class="tv-kind">{[page.kind === "tv" ? "Series" : "Film", page.ext ? "Not on your NAS" : pageDl ? (pageDl.done ? "Downloaded" : "Downloading") : ""].filter(Boolean).join("  ·  ")}</p>
+        {#if page.ext || pageDl}<p class="tv-kind">{page.ext ? "Not on your NAS" : pageDl.done ? "Downloaded" : "Downloading"}</p>{/if}
         {#if more?.logo}<img class="tv-logo" src={more.logo} alt="" />{/if}
         <h1 class:gone={!!more?.logo} class:wait={more === null}>{i?.title || page.title}</h1>
         <p class="tv-meta">{facts}</p>
         {#if i?.overview || page.ext?.overview}<p class="tv-about">{i?.overview || page.ext.overview}</p>{/if}
         {#if pageDl}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{Math.max(2, pageDl.progress * 100)}%"></i></span>{pageDl.done ? "Done. It's in Films & Series." : dlLine(pageDl)}</p>{/if}
-        {#if more?.cast?.length}<p class="tv-cast">Starring {more.cast.slice(0, 3).map((c) => c.name).join(", ")}</p>{/if}
         <div class="tv-actions">
           {#each acts as a, ai (a)}
-            {#if a === "list" || a === "again"}
+            {#if a === "quality"}
+              {@const q = page.kind === "movie" && filmPick ? filmPick.d.res : quality}
+              <span class="tv-btn tv-round q" class:tv-focus={part === 0 && spot === ai}><b>{q === "1080p" ? "FHD" : q === "720p" ? "HD" : q}</b><em>{qualityName(q)}{page.kind === "movie" && filmPick?.r.size ? ` · ${bytes(filmPick.r.size)}` : ""}</em></span>
+            {:else if a === "list" || a === "again"}
               {@const on = a === "list" && onMyList(listItem.id)}
-              <span class="tv-btn round" class:tv-focus={part === 0 && spot === ai}><Icon name={a === "again" ? "restore" : on ? "check" : "plus"} /><em>{a === "again" ? "Start over" : on ? "On My List" : "My List"}</em></span>
+              <span class="tv-btn tv-round" class:tv-focus={part === 0 && spot === ai}><Icon name={a === "again" ? "restore" : on ? "check" : "plus"} /><em>{a === "again" ? "Start over" : on ? "On My List" : "My List"}</em></span>
             {:else}
               <span class="tv-btn" class:main={ai === 0} class:going={a === "film" && filmState === "downloading"} class:tv-focus={part === 0 && spot === ai}>
                 {#if a === "get"}<Icon name="download" />Download
                 {:else if a === "film"}
-                  {#if filmState === "get"}<Icon name="download" />Download
+                  {#if filmState === "get"}<Icon name="download" />Download{#if filmPick.r.size}<small>{bytes(filmPick.r.size)}</small>{/if}
                   {:else if filmState === "looking"}<i class="tv-spin"></i>Finding it…
                   {:else if filmState === "starting"}<i class="tv-spin"></i>Starting…
                   {:else if filmState === "downloading"}<i class="tv-fill" style:width="{Math.max(3, filmDl.progress * 100)}%"></i><b>Downloading<small>{dlLine(filmDl)}</small></b>
                   {:else if filmState === "done"}<Icon name="check" />Downloaded
                   {:else}Not out yet{/if}
                 {:else if a === "season"}<Icon name="download" />{seasonGet.label}{#if seasonGet.size}<small>{bytes(seasonGet.size)}</small>{/if}
-                {:else if a === "quality"}{qualityName(page.kind === "movie" && filmPick ? filmPick.d.res : quality)}{#if page.kind === "movie" && filmPick?.r.size}<small>{bytes(filmPick.r.size)}</small>{/if}
-                {:else if a === "play"}<Icon name="play" />{[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}{/if}
+                {:else if a === "quality"}<!-- drawn round, below -->{qualityName(page.kind === "movie" && filmPick ? filmPick.d.res : quality)}{#if page.kind === "movie" && filmPick?.r.size}<small>{bytes(filmPick.r.size)}</small>{/if}
+                {:else if a === "play"}<Icon name="play" />{[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}{#if next?.p?.resumeAt}<i class="tv-btn-bar"><i style:width="{pct(next.p)}%"></i></i>{/if}{/if}
               </span>
             {/if}
           {/each}
           {#if notice}<span class="tv-left warn">{notice}</span>{/if}
-          {#if next?.p?.resumeAt}<span class="tv-left">{Math.max(1, Math.round((next.p.duration - next.p.position) / 60))} min left</span>{/if}
         </div>
       </div>
     </section>
     {#if epCards.length || similar.length}
-      <main class="tv-lower" class:no-eps={!epCards.length}>
+      <main class="tv-lower" class:no-eps={!epCards.length} class:peek={part === 0} class:eps={part === 1 || part === 2}>
         {#if epCards.length}
           <div class="tv-seasons">
             {#if parts[1]}
@@ -725,7 +820,7 @@
                     {#if !c.none}
                       <p class="tv-ep-top"><span>{firstOf ? `Season ${c.s} · ` : ""}{c.n != null ? `Episode ${c.n}` : "Extra"}</span>{#if note[0]}<em class={note[1]}>{note[0]}</em>{/if}</p>
                       <p class="tv-ep-name">{c.tm?.name || (c.it && c.n == null ? c.it.name : `Episode ${c.n}`)}</p>
-                      {#if c.tm?.overview}<p class="tv-ep-about">{c.tm.overview}</p>{/if}
+                      {#if c.tm?.overview && part === 2 && spot === ei}<p class="tv-ep-about">{c.tm.overview}</p>{/if}
                     {/if}
                   </div>
                 {/if}
@@ -734,14 +829,13 @@
           </div>
         {/if}
         {#if similar.length}
-          <h2 class="tv-lower-name">More like this</h2>
+          <h2 class="tv-lower-name tv-more">More like this</h2>
           <div class="tv-cards" class:dim={part !== 3} bind:this={simEl}>
             {#each similar as t, si (t.key)}
               {@const x = t.ext || infos[t.key]}
               <div class="tv-card" class:tv-focus={part === 3 && spot === si}>
-                <div class="tv-img" style:background-image={x?.backdrop ? `url("${x.backdrop.replace("/w1280/", "/w300/")}")` : x?.poster ? `url("${x.poster}")` : "none"}>
-                  <span>{x?.title || t.title}</span>
-                </div>
+                <div class="tv-img tv-sheen" style:background-image={x?.backdrop ? `url("${x.backdrop.replace("/w1280/", "/w300/")}")` : x?.poster ? `url("${x.poster}")` : "none"}></div>
+                <p class="tv-name">{x?.title || t.title}</p>
               </div>
             {/each}
           </div>
@@ -757,11 +851,30 @@
   /* Sizes and the look of where the remote is: tv.css. Big pictures are drawn on layers of their own, once: a tile
      changing redraws only the tile. */
   .tv-app { position: fixed; inset: 0; overflow: hidden; color: #fff; font-family: var(--sans); background: #000;
-    --row-h: 30vh; --tile-w: 17.2vw; --tile-step: 18.4vw; --text-bottom: 47vh; }
+    --row-h: 34vh; --tile-w: 17.2vw; --tile-step: 18.6vw; --text-bottom: 46vh; }
   .tv-btn small { margin-left: .7vw; font-size: .82em; font-weight: 600; opacity: .62; }
   .tv-spin { display: inline-block; width: 1em; height: 1em; margin-right: .6vw; border-radius: 50%; border: .2em solid currentColor; border-right-color: transparent; vertical-align: -.15em; animation: tv-spin .8s linear infinite; }
   @keyframes tv-spin { to { transform: rotate(360deg); } }
   .tv-left.warn { color: #ff8a80; }
+  /* Search: the keyboard on the left, under what's typed; posters on the right; the picture of the one in focus behind. */
+  .ts { position: absolute; inset: 0; background: #000; }
+  .ts-bg { position: absolute; inset: 0; background: center 20% / cover no-repeat; opacity: .32; }
+  .ts-shade { position: absolute; inset: 0; background: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, .85) 34%, rgba(0, 0, 0, .45) 100%), linear-gradient(0deg, #000, rgba(0, 0, 0, 0) 40%); }
+  .ts-left { position: absolute; left: var(--tv-x); top: calc(var(--bar) + 5vh); width: 25.4vw; }
+  .ts-query { margin: 0 0 3vh; height: 5vh; font-size: 2.3vw; font-weight: 700; letter-spacing: -.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; }
+  .ts-query.ts-ph { color: rgba(255, 255, 255, .35); }
+  .ts-caret { width: .18vw; height: 4.4vh; margin-left: .25vw; background: #0a84ff; border-radius: 1px; animation: ts-blink 1.1s steps(1) infinite; }
+  @keyframes ts-blink { 50% { opacity: 0; } }
+  .ts-keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5vw; }
+  .ts-key { display: grid; place-items: center; aspect-ratio: 1; border-radius: .6vw; font-size: 1.35vw; font-weight: 600; text-transform: uppercase; color: rgba(255, 255, 255, .78);
+    background: rgba(255, 255, 255, .07); transition: transform var(--tv-quick) var(--tv-ease), background .15s, color .15s, box-shadow var(--tv-quick); }
+  .ts-key.wide { grid-column: span 2; aspect-ratio: auto; height: 100%; min-height: 3.6vw; font-size: var(--tv-small); text-transform: none; }
+  .active .ts-key.tv-focus { background: #fff; color: #000; transform: scale(1.14); box-shadow: var(--tv-lift); position: relative; z-index: 1; }
+  .ts-right { position: absolute; left: 34.4vw; right: 0; top: calc(var(--bar) + 4.4vh); bottom: 0; overflow: hidden; }
+  .ts-head { margin: 0 0 2.4vh; font-size: var(--tv-h2); font-weight: 700; letter-spacing: -.01em; }
+  .ts-grid { display: grid; grid-template-columns: repeat(5, 10.6vw); column-gap: 1.6vw; row-gap: 3.4vh; transition: transform .36s var(--tv-ease); }
+  .ts-grid .ts-card { position: relative; top: auto; width: 10.6vw; }
+  .ts-own { position: absolute; left: .6vw; bottom: .8vh; z-index: 3; font-style: normal; font-size: .8vw; font-weight: 700; padding: .4vh .6vw; border-radius: 99vw; background: rgba(0, 0, 0, .62); color: #fff; }
   /* A title page. The picture stays put and darkens as the page slides up over it. */
   .tv-backdrop { position: absolute; inset: 0; z-index: 0; background: #000 center 20% / cover no-repeat; }
   .tv-page { z-index: 1; }
@@ -770,12 +883,23 @@
     background: linear-gradient(#000 0, #000 11vh, rgba(0, 0, 0, 0)); }
   .tv-topfade.on { opacity: 1; }
   .tv-backdrop::after { content: ""; position: absolute; inset: 0; background:
-    linear-gradient(rgba(0, 0, 0, .5), rgba(0, 0, 0, 0) 20%),
+    linear-gradient(rgba(0, 0, 0, .28), rgba(0, 0, 0, 0) 16%),
     linear-gradient(90deg, rgba(0, 0, 0, .86) 0%, rgba(0, 0, 0, .5) 36%, rgba(0, 0, 0, 0) 64%),
     linear-gradient(0deg, rgba(0, 0, 0, .96) 0%, rgba(0, 0, 0, .7) 28%, rgba(0, 0, 0, 0) 56%); }
   .tv-backdrop i { position: absolute; inset: 0; z-index: 1; background: rgba(0, 0, 0, .74); opacity: 0; transition: opacity .45s var(--tv-ease); }
   .tv-backdrop i.on { opacity: 1; }
-  .tv-title { position: absolute; inset: 0; --text-bottom: 35vh; }
+  .tv-title { position: absolute; inset: 0; --text-bottom: 19vh; }
+  .tv-title .tv-hero-text { max-width: 40vw; }
+  .tv-title .tv-about { -webkit-line-clamp: 2; color: rgba(255, 255, 255, .78); }
+  /* Opened, a title shows only its picture, name and buttons; a strip of what's under them peeks at the bottom. */
+  .tv-lower.peek .tv-seasons, .tv-lower.peek .tv-ep-top, .tv-lower.peek .tv-ep-name, .tv-lower.peek .tv-lower-name { opacity: 0; }
+  .tv-lower.peek .tv-rail, .tv-lower.peek .tv-cards { opacity: .55; }
+  .tv-lower.eps .tv-more, .tv-lower.eps .tv-cards { opacity: 0; }
+  .tv-seasons, .tv-ep-top, .tv-ep-name, .tv-lower-name, .tv-rail, .tv-lower .tv-cards { transition: opacity .3s var(--tv-ease); }
+  .tv-btn-bar { position: absolute; left: 1.6vw; right: 1.6vw; bottom: .9vh; height: .4vh; border-radius: 1vh; background: rgba(0, 0, 0, .18); overflow: hidden; }
+  .tv-btn-bar i { display: block; height: 100%; background: currentColor; }
+  .tv-btn.main { position: relative; }
+  .tv-btn.tv-round.q b { font-size: var(--tv-label); font-weight: 800; letter-spacing: .04em; }
   .tv-title.solo { --text-bottom: 14vh; }
   .tv-title .tv-hero-text { transition: opacity .35s var(--tv-ease); }
   .tv-title.away .tv-hero-text { opacity: 0; }
@@ -785,18 +909,18 @@
   /* Buttons: the first is the wide one; My List and Start over are round, their name showing under them on the remote. */
   .tv-btn :global(svg) { width: 1.45vw; height: 1.45vw; stroke-width: 2.4; margin-right: .6vw; flex: none; }
   .tv-btn.main { min-width: 14vw; justify-content: center; }
-  .tv-btn.round { position: relative; width: 6.6vh; padding: 0; justify-content: center; }
-  .tv-btn.round :global(svg) { margin: 0; width: 1.6vw; height: 1.6vw; }
-  .tv-btn.round em { position: absolute; top: calc(100% + 1.3vh); left: 50%; transform: translateX(-50%); font-style: normal; font-size: var(--tv-label); font-weight: 700;
+  .tv-btn.tv-round { position: relative; width: 6.6vh; padding: 0; justify-content: center; }
+  .tv-btn.tv-round :global(svg) { margin: 0; width: 1.6vw; height: 1.6vw; }
+  .tv-btn.tv-round em { position: absolute; top: calc(100% + 1.3vh); left: 50%; transform: translateX(-50%); font-style: normal; font-size: var(--tv-label); font-weight: 700;
     color: #fff; white-space: nowrap; opacity: 0; transition: opacity .15s; }
-  .active .tv-btn.round.tv-focus em { opacity: 1; }
+  .active .tv-btn.tv-round.tv-focus em { opacity: 1; }
   .tv-btn.going { position: relative; overflow: hidden; min-width: 24vw; justify-content: flex-start; }
   .tv-btn.going b { position: relative; font-weight: 650; }
   .tv-fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(126, 226, 160, .42); transition: width .6s var(--tv-ease); }
   .active .tv-btn.going.tv-focus { background: rgba(255, 255, 255, .26); color: #fff; box-shadow: var(--tv-ring), var(--tv-lift); }
   /* Episodes: one line through every season, the one the remote is on at its start. */
   .tv-lower { --ep-w: 22vw; --ep-step: 23.4vw; }
-  .tv-lower.no-eps { top: 70vh; }
+  .tv-lower.no-eps { top: 87vh; }
   .tv-rail { position: relative; height: calc(var(--ep-w) * 9 / 16 + 15vh); }
   .tv-rail-strip { position: absolute; left: var(--tv-x); top: 0; bottom: 0; width: 1px; transition: transform .34s var(--tv-ease); will-change: transform; }
   .tv-ep { position: absolute; top: 1.4vh; width: var(--ep-w); transition: opacity .25s; }
@@ -825,18 +949,21 @@
   .tv-hero-img { position: absolute; inset: 0; background: #000 center 20% / cover no-repeat; }
   /* The artwork fades into black under the menu, behind the words and under the rows. */
   .tv-hero-shade { position: absolute; inset: 0; background:
-    linear-gradient(rgba(0, 0, 0, .55), rgba(0, 0, 0, 0) 22%),
+    linear-gradient(rgba(0, 0, 0, .28), rgba(0, 0, 0, 0) 16%),
     linear-gradient(90deg, rgba(0, 0, 0, .88) 0%, rgba(0, 0, 0, .55) 34%, rgba(0, 0, 0, 0) 62%),
     linear-gradient(0deg, #000 0%, #000 30%, rgba(0, 0, 0, .7) 45%, rgba(0, 0, 0, 0) 68%); }
   .tv-hero-text { position: absolute; z-index: 1; left: var(--tv-x); bottom: var(--text-bottom); max-width: 44vw; }
   .tv-hero.solo { --text-bottom: 14vh; }
-  .tv-chev { position: absolute; z-index: 1; top: 32vh; transform: translateY(-50%); font-size: 3.4vw; line-height: 1; color: rgba(255, 255, 255, .3); }
-  .tv-chev.left { left: 1.2vw; }
-  .tv-chev.right { right: 1.2vw; }
-  .tv-chev.lit { color: rgba(255, 255, 255, .85); }
-  .tv-dots { position: absolute; z-index: 1; right: var(--tv-x); bottom: var(--text-bottom); display: flex; gap: .45vw; }
-  .tv-dots i { width: .5vw; height: .5vw; border-radius: 50%; background: rgba(255, 255, 255, .35); transition: width .3s var(--tv-ease); }
-  .tv-dots i.on { width: 1.4vw; border-radius: .5vw; background: #fff; }
+  /* The billboard's place among its titles: thin lines, the one shown filling as it waits to move on. */
+  .tv-dots { position: absolute; z-index: 1; right: var(--tv-x); bottom: var(--text-bottom); display: flex; gap: .4vw; }
+  .tv-dots i { position: relative; width: .9vw; height: .45vh; border-radius: 1vh; background: rgba(255, 255, 255, .3); overflow: hidden; transition: width .4s var(--tv-ease); }
+  .tv-dots i.on { width: 2.6vw; background: rgba(255, 255, 255, .45); }
+  .tv-dots b { position: absolute; inset: 0; background: #fff; transform-origin: left; animation: tv-fill 9s linear forwards; }
+  @keyframes tv-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  /* The picture drifts, slowly, as a film still would on Apple TV. */
+  .tv-hero .tv-hero-img { animation: tv-drift 26s ease-in-out infinite alternate; transform-origin: 70% 30%; }
+  @keyframes tv-drift { from { transform: scale(1.02); } to { transform: scale(1.09) translate3d(-1vw, .6vh, 0); } }
+  .tv-logo.home { width: 24vw; height: 11vh; margin-bottom: 1.6vh; }
   .tv-kind { margin: 0 0 1vh; font-size: var(--tv-label); font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: rgba(255, 255, 255, .75); }
   h1 { margin: 0; font-size: var(--tv-display); font-weight: 800; letter-spacing: -.03em; line-height: 1.02; text-wrap: balance; }
   .tv-meta { margin: 1.3vh 0 0; font-size: var(--tv-small); font-weight: 600; color: rgba(255, 255, 255, .85); }
@@ -847,54 +974,55 @@
   .tv-about.short { -webkit-line-clamp: 2; }
   .tv-about.long { -webkit-line-clamp: 4; }
   /* Buttons: see-through until the remote is on one; then it's white, grows and lifts. */
-  .tv-actions { display: flex; align-items: center; gap: 1vw; margin-top: 3vh; width: max-content; max-width: 92vw; }
+  .tv-actions { display: flex; align-items: center; gap: 1.4vw; margin-top: 3vh; width: max-content; max-width: 92vw; }
   .tv-actions > * { flex: none; white-space: nowrap; }
   .tv-btn { display: inline-flex; align-items: center; height: 6.6vh; padding: 0 2.1vw; border-radius: 99vw; font-size: var(--tv-body); font-weight: 650;
     background: rgba(255, 255, 255, .18); color: #fff; backdrop-filter: blur(12px); transition: transform var(--tv-quick) var(--tv-ease), background .15s, color .15s, box-shadow var(--tv-quick); }
   .active .tv-btn.tv-focus { transform: scale(var(--tv-grow)); background: #fff; color: #000; box-shadow: var(--tv-lift); }
+  /* A wide button grows less, so it never reaches the one beside it. */
+  .active .tv-btn.main.tv-focus, .active .tv-btn.going.tv-focus { transform: scale(1.045); }
   .tv-left { font-size: var(--tv-small); color: rgba(255, 255, 255, .75); }
-  /* Search: one big box where the featured title would be. */
-  .tv-search { position: absolute; z-index: 2; left: var(--tv-x); right: var(--tv-x); top: calc(var(--bar) + 6vh); display: flex; align-items: center; gap: 1.2vw;
-    height: 10vh; padding: 0 2vw; border-radius: 1.2vw; background: rgba(255, 255, 255, .1); transition: background .15s, box-shadow var(--tv-quick), transform var(--tv-quick) var(--tv-ease); }
-  .tv-search.tv-focus { background: rgba(255, 255, 255, .16); box-shadow: var(--tv-ring), var(--tv-lift); }
-  .tv-search-glyph { display: grid; color: rgba(255, 255, 255, .6); }
-  .tv-search-glyph :global(svg) { width: 2.2vw; height: 2.2vw; stroke-width: 2.2; }
-  .tv-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: #fff; font: 700 2.4vw/1 var(--sans); letter-spacing: -.02em; }
-  .tv-search input::placeholder { color: rgba(255, 255, 255, .35); }
-  .tv-none { position: absolute; z-index: 1; left: var(--tv-x); top: calc(var(--bar) + 19vh); margin: 0; font-size: var(--tv-body); color: rgba(255, 255, 255, .65); }
-  /* Searching, the results come up under the box, the title in focus dimly behind them. */
-  .searching .tv-hero-text { display: none; }
-  .searching .tv-hero-img { opacity: .45; }
-  /* Android's keyboard halves the screen while it's up: rows keep their height in screen widths, so they don't overlap. */
-  .searching .tv-rows { top: 34vh; }
-  .searching { --row-h: max(30vh, 13.4vw); }
   /* The rows: the list glides up and down, each row along; the tile in focus grows, lifts and takes the ring. */
-  .tv-rows { position: absolute; left: 0; right: 0; top: 58vh; bottom: 0; overflow: hidden; contain: strict; will-change: transform; }
+  .tv-rows { position: absolute; left: 0; right: 0; top: 60vh; bottom: 0; overflow: hidden; contain: strict; will-change: transform; }
+  /* What runs off the bottom of the screen fades out rather than being cut. */
+  .tv-rows::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4vh; pointer-events: none; z-index: 3;
+    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, .9)); }
   /* A title page: the picture and words, then its seasons, episodes and titles like it under them; the whole page
      slides up to reach the last. */
   .tv-page { position: absolute; inset: 0; transition: transform .45s var(--tv-ease); will-change: transform; }
-  .tv-lower { position: absolute; left: 0; right: 0; top: 67vh; }
+  .tv-lower { position: absolute; left: 0; right: 0; top: 87vh; }
   .tv-lower-name { margin: 2vh var(--tv-x) 0; font-size: var(--tv-h2); font-weight: 700; }
   .tv-cards.dim { opacity: .55; }
   .tv-cast { margin: 1.2vh 0 0; font-size: var(--tv-small); color: rgba(255, 255, 255, .6); }
   .tv-track { position: absolute; inset: 0; transition: transform .38s var(--tv-ease); will-change: transform; }
   .tv-row { position: absolute; left: 0; right: 0; height: var(--row-h); transition: opacity .3s; }
-  .tv-strip { position: absolute; left: var(--tv-x); top: 5.6vh; height: calc(var(--tile-w) * 9 / 16 + 3vh); width: 1px; transition: transform .32s var(--tv-ease); will-change: transform; }
+  .tv-strip { position: absolute; left: var(--tv-x); top: 3.4vw; bottom: 0; width: 1px; transition: transform .32s var(--tv-ease); will-change: transform; }
   .tv-row h2 { margin: 0 var(--tv-x); font-size: var(--tv-h2); font-weight: 700; letter-spacing: -.01em; color: rgba(255, 255, 255, .92); }
   .tv-cards { display: flex; gap: 1.2vw; padding: 1.6vh var(--tv-x) 3vh; overflow: hidden; scroll-padding: 0 var(--tv-x); }
   .tv-card { position: absolute; top: 0; width: var(--tile-w); transition: transform var(--tv-quick) var(--tv-ease); transform-origin: center; }
   .tv-cards .tv-card { position: relative; flex: none; }
   .tv-img { position: relative; aspect-ratio: 16 / 9; border-radius: .9vw; background: #1c1c1e center / cover no-repeat; overflow: hidden; display: flex; align-items: flex-end;
     transition: box-shadow var(--tv-quick); }
-  .tv-img::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, .72), rgba(0, 0, 0, 0) 55%); }
-  .tv-img span { position: relative; z-index: 1; padding: .8vw .9vw; font-size: var(--tv-small); font-weight: 700; line-height: 1.2;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .tv-img::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); border-radius: inherit; }
+  .tv-img:has(.tv-bar)::after { background: linear-gradient(0deg, rgba(0, 0, 0, .55), rgba(0, 0, 0, 0) 30%); }
+  .tv-img.tall { aspect-ratio: 2 / 3; }
+  .tv-noart { position: absolute; inset: 0; display: grid; place-items: center; padding: 1vw; text-align: center; font-size: var(--tv-small); font-weight: 700; color: rgba(255, 255, 255, .7); }
+  /* A tile's name under it, quiet until the remote is on it. */
+  .tv-name { margin: 1.7vh .2vw 0; font-size: var(--tv-small); font-weight: 600; color: rgba(255, 255, 255, .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s, transform var(--tv-quick) var(--tv-ease); }
+  .tv-sub { margin: .4vh .2vw 0; font-size: var(--tv-label); font-weight: 600; color: rgba(255, 255, 255, .45); }
+  .active .tv-card.tv-focus .tv-name { color: #fff; transform: translate3d(0, .9vh, 0); }
+  /* Top 10: big outlined numbers, the poster leaning on each. */
+  .tv-rank { position: absolute; left: -.6vw; bottom: -1.2vh; z-index: 0; font-size: 15vw; font-weight: 800; line-height: .8; letter-spacing: -.08em;
+    color: #000; -webkit-text-stroke: .16vw rgba(255, 255, 255, .5); font-variant-numeric: tabular-nums; }
+  .k-top .tv-img { position: relative; z-index: 1; width: 10.4vw; margin-left: auto; }
+
   .tv-bar { position: absolute; z-index: 1; left: .9vw; right: .9vw; bottom: .8vh; height: .5vh; border-radius: 1vh; background: rgba(255, 255, 255, .3); overflow: hidden; }
   .tv-bar i { display: block; height: 100%; background: #fff; }
-  .tv-img:has(.tv-bar) span { padding-bottom: 2vh; }
-  .active .tv-card.tv-focus { transform: scale(var(--tv-grow)); z-index: 1; }
-  .active .tv-card.tv-focus .tv-img { box-shadow: var(--tv-ring), var(--tv-lift); }
-  .tv-row:not(.active) { opacity: .6; }
+
+  .tv-card .tv-img { transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick); }
+  .active .tv-card.tv-focus { z-index: 1; }
+  .active .tv-card.tv-focus .tv-img { transform: scale(var(--tv-grow)); box-shadow: var(--tv-ring), var(--tv-lift); }
+  .tv-row:not(.active) { opacity: .72; }
   .tv-seasons { display: flex; gap: .7vw; margin: 0 calc(var(--tv-x) - 1.5vw) .4vh; }
   .tv-pill { padding: 1.1vh 1.5vw; border-radius: 99vw; font-size: var(--tv-small); font-weight: 650; color: rgba(255, 255, 255, .7); transition: background .15s, color .15s, transform var(--tv-quick) var(--tv-ease); }
   .tv-pill.on { color: #fff; background: rgba(255, 255, 255, .16); }

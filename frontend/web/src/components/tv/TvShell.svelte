@@ -73,14 +73,19 @@
     document.activeElement?.blur?.();
   }
 
+  let follow;
   function onKey(ev) {
     if (!onBar) return;
     const k = ev.key;
     if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    if (k === "ArrowLeft") barAt = Math.max(0, barAt - 1);
-    else if (k === "ArrowRight") barAt = Math.min(items.length - 1, barAt + 1);
+    if (k === "ArrowLeft" || k === "ArrowRight") {
+      barAt = Math.max(0, Math.min(items.length - 1, barAt + (k === "ArrowLeft" ? -1 : 1)));
+      // The screen follows the menu as the remote moves along it (a moment's pause, so flicking past doesn't load each).
+      clearTimeout(follow);
+      follow = setTimeout(() => { if (onBar && barAt !== at) choose(barAt); }, 280);
+    }
     else if (k === "ArrowDown" || k === "Enter" || k === " ") enter();
   }
 
@@ -147,20 +152,24 @@
   :global(html.tv-shell .nav) { display: none !important; }
   :global(html.tv-shell[data-tv-part="media"] #app) { display: none; }
   :global(html.tv-shell[data-tv-focus="bar"] #app :focus) { outline: none !important; }
+  /* The menu: a capsule of frosted glass floating over the picture, the part shown lit inside it; with the remote on
+     it, a white light slides to the part it's on. V-alt's mark on the left, the time on the right. */
   .tv-bar { position: fixed; z-index: 90; inset: 0 0 auto 0; height: var(--bar); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 var(--tv-x);
-    font-family: var(--sans); color: #fff; background: linear-gradient(rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); pointer-events: none; }
-  .tv-mark { font-size: 1.6vw; font-weight: 800; letter-spacing: -.03em; color: #fff; }
-  .tv-side { justify-self: end; font-size: var(--tv-small); font-weight: 600; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .85); }
-  .tv-menu { position: relative; display: flex; align-items: center; gap: .4vw; }
-  .tv-glide { position: absolute; left: 0; top: 50%; height: 5.4vh; margin-top: -2.7vh; border-radius: 99vw; background: rgba(255, 255, 255, .14);
-    transition: transform .32s var(--tv-ease), width .32s var(--tv-ease), background .2s; }
-  .tv-glide.solid { background: #fff; box-shadow: 0 1vh 3vh rgba(0, 0, 0, .45); }
-  .tv-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 5.4vh; padding: 0 1.4vw; border-radius: 99vw;
-    font-size: var(--tv-small); font-weight: 600; color: rgba(255, 255, 255, .72); transition: color .15s; white-space: nowrap; }
-  .tv-pill.icon { padding: 0 1.1vw; }
-  .tv-pill :global(svg) { width: 1.45vw; height: 1.45vw; stroke-width: 2.2; }
+    font-family: var(--sans); color: #fff; pointer-events: none;
+    transition: opacity .4s var(--tv-ease), transform .4s var(--tv-ease); }
+  .tv-mark { font-size: 1.6vw; font-weight: 800; letter-spacing: -.04em; color: #fff; text-shadow: 0 .2vh 1.2vh rgba(0, 0, 0, .45); }
+  .tv-side { justify-self: end; font-size: 1.25vw; font-weight: 500; letter-spacing: -.01em; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .9); text-shadow: 0 .2vh 1.2vh rgba(0, 0, 0, .45); }
+  .tv-menu { position: relative; display: flex; align-items: center; gap: .2vw; padding: .7vh .45vw; border-radius: 99vw;
+    background: var(--tv-glass); backdrop-filter: blur(22px) saturate(1.7); -webkit-backdrop-filter: blur(22px) saturate(1.7);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09), inset 0 1px 0 rgba(255, 255, 255, .12), 0 1.4vh 4vh rgba(0, 0, 0, .4); }
+  .tv-glide { position: absolute; left: 0; top: 50%; height: 5.6vh; margin-top: -2.8vh; border-radius: 99vw; background: rgba(255, 255, 255, .16);
+    transition: transform .36s var(--tv-ease), width .36s var(--tv-ease), background .2s, box-shadow .2s; }
+  .tv-glide.solid { background: #fff; box-shadow: 0 .8vh 2.4vh rgba(0, 0, 0, .35); }
+  .tv-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 5.6vh; padding: 0 1.5vw; border-radius: 99vw;
+    font-size: 1.2vw; font-weight: 600; letter-spacing: -.01em; color: rgba(255, 255, 255, .62); transition: color .2s; white-space: nowrap; }
+  .tv-pill.icon { padding: 0 1.15vw; }
+  .tv-pill :global(svg) { width: 1.4vw; height: 1.4vw; stroke-width: 2.3; }
   .tv-pill.here { color: #fff; }
   .tv-pill.on { color: #000; }
-  .tv-sep { width: 1px; height: 2.6vh; margin: 0 .7vw; background: rgba(255, 255, 255, .25); }
-  .tv-bar:not(.active) .tv-pill:not(.here) { color: rgba(255, 255, 255, .55); }
+  .tv-sep { width: 1px; height: 2.4vh; margin: 0 .5vw; background: rgba(255, 255, 255, .18); }
 </style>

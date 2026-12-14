@@ -172,7 +172,8 @@
   const glow = (t) => (t.kind === "light" && t.st.on ? (t.st.look ? stripCSS(t.st.look) : t.st.rgb || "#ffd9a0") : "");
 </script>
 
-<div class="th" class:active bind:this={el}>
+<div class="th" class:active bind:this={el} style:--room={tiles.map(glow).find(Boolean) || "transparent"}>
+  <div class="th-room"></div>
   <header class="th-head">
     <h1>House</h1>
     <p>{problem || summary || "Looking for devices…"}</p>
@@ -200,12 +201,13 @@
       {:else if t.kind === "light"}
         <div class="th-tile" class:on={t.st.on} class:away={!t.st.reachable} class:th-focus={focus} style:--glow={glow(t)}>
           <span class="th-icon"><Icon name="bulb" /></span>
+          {#if t.st.on}<span class="th-temp">{t.st.brightness}<small>%</small></span>{/if}
           <span class="th-name">{t.l.name}</span>
-          <span class="th-sub">{!t.st.reachable ? "Not answering" : t.st.on ? `${t.st.brightness}%` : "Off"}</span>
+          <span class="th-sub">{!t.st.reachable ? "Not answering" : t.st.on ? "On" : "Off"}</span>
           {#if t.st.on}<span class="th-level"><i style:width="{t.st.brightness}%"></i></span>{/if}
         </div>
       {:else}
-        <div class="th-tile ac" class:on={t.a.state.power} class:th-focus={focus}>
+        <div class="th-tile th-ac" class:on={t.a.state.power} class:th-focus={focus}>
           <span class="th-icon"><Icon name="snow" /></span>
           {#if t.a.state.power && t.a.state.mode !== "fan"}<span class="th-temp">{t.a.state.temp}°</span>{/if}
           <span class="th-name">{t.a.name}</span>
@@ -270,31 +272,35 @@
 {/if}
 
 <style>
-  .th { position: fixed; inset: 0; padding: calc(var(--bar) + 2vh) var(--tv-x) 8vh; overflow: hidden; color: #fff; font-family: var(--sans);
-    background: radial-gradient(80% 60% at 80% 0%, rgba(255, 190, 110, .1), #000 70%); }
-  .th-head h1 { margin: 0; font-size: var(--tv-h1); font-weight: 800; letter-spacing: -.02em; }
-  .th-head p { margin: .8vh 0 0; font-size: var(--tv-body); color: rgba(255, 255, 255, .7); }
+  /* The room: dark, washed from above by the colour of a light that's on. */
+  .th { position: fixed; inset: 0; padding: calc(var(--bar) + 4vh) var(--tv-x) 8vh; overflow: hidden; color: #fff; font-family: var(--sans); background: #000; }
+  .th-room { position: absolute; left: 20%; right: 20%; top: -45%; height: 70%; border-radius: 50%; background: var(--room); opacity: .26; filter: blur(7vw); pointer-events: none; }
+  .th > *:not(.th-room) { position: relative; }
+  .th-head h1 { margin: 0; font-size: 2.9vw; font-weight: 800; letter-spacing: -.035em; }
+  .th-head p { margin: 1vh 0 0; font-size: var(--tv-body); color: rgba(255, 255, 255, .65); }
   .th-empty { font-size: var(--tv-body); color: rgba(255, 255, 255, .6); }
-  .th-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.4vw; margin-top: 3.4vh; }
-  /* A tile: glass when off; lit from inside in the light's colour when on. */
-  .th-tile { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: .5vh; height: 22vh; padding: 2.2vh 1.4vw; border-radius: 1.3vw; overflow: hidden;
-    background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick), background .3s; }
-  .th-tile.on::before { content: ""; position: absolute; inset: 0; background: var(--glow); opacity: .32; }
-  .th-tile.on::after { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 15% 0%, rgba(255, 255, 255, .18), transparent 60%); }
-  .th-tile.movie.on { background: linear-gradient(160deg, rgba(191, 90, 242, .34), rgba(94, 92, 230, .16)); }
-  .th-tile.ac.on { background: linear-gradient(160deg, rgba(90, 200, 250, .32), rgba(10, 132, 255, .14)); }
+  .th-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.6vw; margin-top: 7vh; }
+  /* A tile: frosted glass when off; when on, the light's own colour glows softly through it. */
+  .th-tile { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: .6vh; height: 42vh; padding: 3.4vh 1.8vw; border-radius: 1.6vw; overflow: hidden;
+    background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08), inset 0 1px 0 rgba(255, 255, 255, .1);
+    transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick), background .3s; }
+  .th-tile.on::before { content: ""; position: absolute; inset: -35%; background: var(--glow); opacity: .62; filter: blur(3vw); }
+  .th-tile.on::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, .45), rgba(0, 0, 0, 0) 55%), radial-gradient(120% 80% at 15% 0%, rgba(255, 255, 255, .16), transparent 60%); }
+  .th-tile.movie.on { background: linear-gradient(160deg, rgba(191, 90, 242, .4), rgba(94, 92, 230, .18)); }
+  .th-tile.th-ac.on { background: linear-gradient(160deg, rgba(90, 200, 250, .36), rgba(10, 132, 255, .16)); }
   .th-tile.away { opacity: .45; }
   .th-tile > * { position: relative; z-index: 1; }
-  .th-icon { position: absolute; top: 2.2vh; left: 1.4vw; display: grid; place-items: center; width: 3.6vw; height: 3.6vw; border-radius: 50%; background: rgba(255, 255, 255, .12); }
+  .th-icon { position: absolute; top: 3vh; left: 1.8vw; display: grid; place-items: center; width: 4vw; height: 4vw; border-radius: 50%; background: rgba(255, 255, 255, .12); transition: background .2s, color .2s; }
   .th-tile.on .th-icon { background: #fff; color: #000; }
   .th-tile.all .th-icon { background: rgba(255, 255, 255, .9); color: #000; }
-  .th-icon :global(svg) { width: 1.9vw; height: 1.9vw; }
-  .th-temp { position: absolute; top: 2vh; right: 1.4vw; font-size: 3vw; font-weight: 300; letter-spacing: -.03em; }
-  .th-name { font-size: var(--tv-body); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .th-icon :global(svg) { width: 2vw; height: 2vw; stroke-width: 1.9; }
+  .th-temp { position: absolute; top: 2.4vh; right: 1.8vw; font-size: 3.4vw; font-weight: 250; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+  .th-temp small { font-size: .45em; font-weight: 400; margin-left: .1em; opacity: .8; }
+  .th-name { font-size: 1.55vw; font-weight: 700; letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .th-sub { font-size: var(--tv-small); color: rgba(255, 255, 255, .72); }
-  .th-level { height: .6vh; margin-top: .8vh; border-radius: 1vh; background: rgba(255, 255, 255, .2); overflow: hidden; }
+  .th-level { height: .6vh; margin-top: 1vh; border-radius: 1vh; background: rgba(255, 255, 255, .22); overflow: hidden; }
   .th-level i { display: block; height: 100%; background: #fff; }
-  .active .th-tile.th-focus { transform: scale(var(--tv-grow)); box-shadow: var(--tv-ring), var(--tv-lift); z-index: 2; }
+  .active .th-tile.th-focus { transform: scale(1.06); box-shadow: var(--tv-ring), var(--tv-lift); z-index: 2; }
   .th-remote { margin-top: 4vh; }
   .th-remote h2 { margin: 0 0 1.6vh; font-size: var(--tv-h2); font-weight: 700; }
   .th-keys { display: flex; flex-wrap: wrap; gap: 1vw; }
@@ -308,7 +314,7 @@
   .th-panel { position: relative; width: 62vw; padding: 5vh 3vw 4vh; border-radius: 2vw; background: rgba(30, 30, 32, .92); box-shadow: 0 4vh 10vh rgba(0, 0, 0, .6); overflow: hidden;
     animation: th-up .32s var(--tv-ease); color: #fff; font-family: var(--sans); }
   @keyframes th-up { from { transform: translateY(4vh) scale(.97); opacity: 0; } }
-  .th-panel.on::before { content: ""; position: absolute; inset: 0; background: var(--glow, transparent); opacity: .18; pointer-events: none; }
+  .th-panel.on::before { content: ""; position: absolute; inset: -30%; background: var(--glow, transparent); opacity: .3; filter: blur(5vw); pointer-events: none; }
   .th-panel > * { position: relative; }
   .th-panel-head h2 { margin: 0; font-size: var(--tv-h1); font-weight: 800; letter-spacing: -.02em; }
   .th-panel-head p { margin: .6vh 0 0; font-size: var(--tv-body); color: rgba(255, 255, 255, .7); }

@@ -1734,12 +1734,17 @@ check(await ev(`!!document.querySelector(".tv-title") || (window.__played||[]).l
 // Search: Left from Home in the menu; typing finds what's on the NAS by name.
 await ev(`window.vaultBack()`); await sleep(300); await ev(`window.vaultBack()`); await sleep(300);
 await tvKey("ArrowLeft", 37); await tvKey("ArrowLeft", 37); await tvKey("ArrowDown", 40); await sleep(400);
-check(await ev(`document.activeElement?.closest(".tv-search") !== null && document.querySelector(".tv-pill.here")?.getAttribute("aria-label")==="Search"`), "Search opens with the box ready to type in");
-await cdp("Input.insertText", { text: "orbit" });
-await until(`[...document.querySelectorAll(".tv-row .tv-card")].some((c)=>/Orbit/.test(c.textContent))`, "a search finds the film on the NAS", 5000).catch(() => {});
-check(await ev(`[...document.querySelectorAll(".tv-row .tv-card")].some((c)=>/Orbit/.test(c.textContent))`), "a search finds the film on the NAS");
-await tvKey("ArrowDown", 40);
-check(await ev(`!!document.querySelector(".tv-row.active .tv-card.tv-focus") && document.activeElement?.tagName!=="INPUT"`), "down leaves the box for the results");
+check(await ev(`!!document.querySelector(".ts-key.tv-focus") && document.querySelector(".tv-pill.here")?.getAttribute("aria-label")==="Search" && /Popular now/.test(document.querySelector(".ts-head")?.textContent||"")`), "Search opens on its keyboard, with what's popular beside it");
+// The on-screen keys type: down to O... is long; a plugged-in keyboard (or a phone's remote) types the same way.
+const tvType = async (text) => { for (const ch of text) await tvKey(ch, ch === " " ? 32 : ch.toUpperCase().charCodeAt(0)); };
+await tvKey("Enter", 13);
+check(await ev(`/^[a-z0-9 ]$/.test(document.querySelector(".ts-query")?.textContent||"")`), "OK on a key types its letter", await ev(`document.querySelector(".ts-query")?.textContent`));
+await tvKey("Backspace", 8);
+await tvType("orbit");
+await until(`[...document.querySelectorAll(".ts-card")].some((c)=>/Orbit/.test(c.textContent))`, "a search finds the film on the NAS", 5000).catch(() => {});
+check(await ev(`[...document.querySelectorAll(".ts-card")].some((c)=>/Orbit/.test(c.textContent) && c.querySelector(".ts-own")) && /Top results/.test(document.querySelector(".ts-head").textContent)`), "a search finds the film on the NAS, marked as on it");
+for (let n = 0; n < 6; n++) await tvKey("ArrowRight", 39);
+check(await ev(`!!document.querySelector(".ts-card.tv-focus") && !document.querySelector(".ts-key.tv-focus")`), "right from the keys reaches the results");
 // Photos, House and NAS: the TV's own screens, each reached from the menu.
 const tvMenu = async (label) => {
   await ev(`window.vaultBack()`); await sleep(200); await ev(`window.vaultBack()`); await sleep(200); await ev(`window.vaultBack()`); await sleep(200);
@@ -1751,20 +1756,32 @@ const tvMenu = async (label) => {
 // Get, with the remote alone, on the title's own page: what can come is found as the page opens.
 const tvSearch = async (text) => {
   await tvMenu("Search");
-  await ev(`(()=>{const i=document.querySelector(".tv-search input"); i.value=""; i.dispatchEvent(new Event("input",{bubbles:true}));})()`);
-  await cdp("Input.insertText", { text });
-  await until(`[...document.querySelectorAll(".tv-row .tv-card")].length>0`, "search results for " + text, 6000).catch(() => {});
+  for (let n = await ev(`document.querySelector(".ts-query.ts-ph") ? 0 : document.querySelector(".ts-query").textContent.length`); n > 0; n--) await tvKey("Backspace", 8);
+  await tvType(text);
+  await until(`/Top results/.test(document.querySelector(".ts-head")?.textContent||"")`, "search results for " + text, 6000).catch(() => {});
+};
+// Moves the remote onto the first result not on the NAS (what can be got), then presses OK.
+const tvOpenFound = async () => {
+  for (let n = 0; n < 6 && !(await ev(`!!document.querySelector(".ts-card.tv-focus")`)); n++) await tvKey("ArrowRight", 39);
+  const cards = `[...document.querySelectorAll(".ts-card")]`;
+  const want = await ev(`${cards}.findIndex((c)=>!c.querySelector(".ts-own"))`);
+  for (let n = 0; n < 12; n++) {
+    const at = await ev(`${cards}.findIndex((c)=>c.classList.contains("tv-focus"))`);
+    if (at === want) break;
+    if (Math.floor(at / 5) > Math.floor(want / 5)) await tvKey("ArrowUp", 38);
+    else if (Math.floor(at / 5) < Math.floor(want / 5)) await tvKey("ArrowDown", 40);
+    else await tvKey(at < want ? "ArrowRight" : "ArrowLeft", at < want ? 39 : 37);
+  }
+  await tvKey("Enter", 13);
 };
 const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.replace(/\\s+/g," ").trim())`);
 await tvSearch("glasswing");
-const moreRow = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex((h)=>h.textContent==="More titles")`);
-for (let n = 0; n <= moreRow; n++) await tvKey("ArrowDown", 40);
-await tvKey("Enter", 13);
+await tvOpenFound();
 await until(`/Get/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film's Get button", 30000).catch(() => {});
-check((await btns())[0] === "Download" && /^Full HD\s*[\d.]+ (GB|MB)$/.test((await btns())[1] || ""), "a film searched for opens on Download, and beside it the quality and its size, found as the page opened", JSON.stringify(await btns()));
-check(/^Full HD/.test((await btns())[1]) && !(await ev(`!!document.querySelector(".tg")`)), "the quality is a button beside it, and there's no panel of downloads to pick from");
+check(/^Download\s*[\d.]+ (GB|MB)$/.test((await btns())[0]) && /^FHD\s*Full HD · [\d.]+ (GB|MB)$/.test((await btns())[1] || ""), "a film searched for opens on Download, and beside it the quality and its size, found as the page opened", JSON.stringify(await btns()));
+check(/^FHD/.test((await btns())[1]) && !(await ev(`!!document.querySelector(".tg")`)), "the quality is a button beside it, and there's no panel of downloads to pick from");
 await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(300);
-check((await btns())[0] === "Download" && /^HD\s*[\d.]+ (GB|MB)$/.test((await btns())[1]), "OK on quality changes it, and the size with it", JSON.stringify(await btns()));
+check(/^Download/.test((await btns())[0]) && /^HD\s*HD · [\d.]+ (GB|MB)$/.test((await btns())[1]), "OK on quality changes it, and the size with it", JSON.stringify(await btns()));
 await tvKey("Enter", 13); await tvKey("Enter", 13); await sleep(300); // round to Full HD again
 await tvKey("ArrowLeft", 37);
 const addsBefore = torrentAdds.length;
@@ -1783,9 +1800,7 @@ await ev(`window.vaultBack()`); await sleep(500);
 check(await ev(`/Glasswing/.test(document.querySelector(".tv-title h1")?.textContent||"")`), "Back returns to the searched film");
 // A series: its real seasons and episodes, each saying what it is; a season at once, or an episode at a time.
 await tvSearch("fake western");
-const moreRow2 = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex((h)=>h.textContent==="More titles")`);
-for (let n = 0; n <= moreRow2; n++) await tvKey("ArrowDown", 40);
-await tvKey("Enter", 13);
+await tvOpenFound();
 await until(`!!document.querySelector(".tv-ep .tv-ep-top em.get")`, "episodes with Get on them", 30000).catch(() => {});
 check(await ev(`[...document.querySelectorAll(".tv-seasons .tv-pill")].map((p)=>p.textContent).join(",")==="Season 1,Season 2" && /^Full HD/.test(document.querySelector('.tv-ep[data-key="s1e3"] em.get')?.textContent||"")`), "a series shows its seasons, and on each episode whether it can come", await ev(`document.querySelector(".tv-lower")?.innerText`));
 await tvKey("ArrowDown", 40); await tvKey("ArrowRight", 39); await sleep(800);
@@ -1820,22 +1835,27 @@ check(await ev(`!!document.querySelector(".tv-title") && /42%/.test(document.que
 fakeTorrents.pop();
 await ev(`window.vaultBack()`); await sleep(300); await ev(`window.vaultBack()`); await sleep(300);
 await tvMenu("Photos");
-await until(`!!document.querySelector(".tp-row")`, "photos in rows by month", 6000).catch(() => {});
-check(await ev(`!!document.querySelector(".tp-row h2") && !!document.querySelector(".tp-btn")`), "Photos: rows under a Slideshow button");
-await tvKey("ArrowDown", 40); await tvKey("Enter", 13); await sleep(500);
+await until(`!!document.querySelector(".tp-album")`, "photo albums", 6000).catch(() => {});
+check(await ev(`document.querySelector(".tp-head h1")?.textContent==="Albums" && !!document.querySelector(".tp-album .tp-cover img") && /\\d+ photos?/.test(document.querySelector(".tp-count")?.textContent||"") && [...document.querySelectorAll(".tp-btn")].map((b)=>b.textContent.trim()).join(",")==="Slideshow,Shuffle,By date"`), "Photos opens on albums, each a cover, a name and a count, under Slideshow, Shuffle and By date");
+await tvKey("ArrowDown", 40); await sleep(200);
+check(await ev(`document.querySelector(".tp-album.tv-focus")===document.querySelector(".tp-album")`), "down reaches the first album");
+await tvKey("Enter", 13); await sleep(600);
+check(await ev(`!!document.querySelector(".tp-photo.tv-focus img") && document.querySelector(".tp-head h1")?.textContent!=="Albums"`), "OK opens the album: its photos, the first in focus");
+await tvKey("Enter", 13); await sleep(500);
 check(await ev(`!!document.querySelector(".tp-viewer img")`), "OK shows a photo full screen");
 await ev(`window.vaultBack()`); await sleep(300);
-check(await ev(`!document.querySelector(".tp-viewer") && !!document.querySelector(".tp-row")`), "Back closes the photo");
-check(await ev(`/album/i.test(document.querySelector(".tp-kind")?.textContent||"") && [...document.querySelectorAll(".tp-btn")].some((b)=>b.textContent.trim()==="By date")`), "Photos opens on albums (folders), with By date to switch");
-await tvKey("ArrowUp", 38); await tvKey("ArrowRight", 39); await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(400);
-check(await ev(`[...document.querySelectorAll(".tp-btn")].some((b)=>b.textContent.trim()==="By album") && !!document.querySelector(".tp-row h2")`), "By date shows months; the button switches back");
+check(await ev(`!document.querySelector(".tp-viewer") && !!document.querySelector(".tp-photo")`), "Back closes the photo, onto the album");
+await ev(`window.vaultBack()`); await sleep(500);
+check(await ev(`document.querySelector(".tp-head h1")?.textContent==="Albums" && !!document.querySelector(".tp-album.tv-focus")`), "Back again returns to the albums, on the same one");
+await tvKey("ArrowUp", 38); await tvKey("ArrowRight", 39); await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(500);
+check(await ev(`[...document.querySelectorAll(".tp-btn")].some((b)=>b.textContent.trim()==="By album") && document.querySelector(".tp-head h1")?.textContent==="By date" && !!document.querySelector(".tp-album")`), "By date shows months; the button switches back");
 await tvKey("Enter", 13); await sleep(300);
 await tvMenu("House");
 await until(`/House/.test(document.querySelector(".th-head h1")?.textContent||"")`, "the house on the TV", 6000).catch(() => {});
 check(await ev(`/House/.test(document.querySelector(".th-head h1")?.textContent||"") && getComputedStyle(document.querySelector("#app")).display==="none"`), "House is the TV's own screen, not the phone page");
 await tvMenu("NAS");
 await until(`!!document.querySelector(".tn h1")?.textContent`, "the NAS board", 8000).catch(() => {});
-check(await ev(`/All good|Worth a look|Needs attention/.test(document.querySelector(".tn h1")?.textContent||"") && !!document.querySelector(".tn-board")`), "NAS: how it is in one big line, and a board of numbers");
+check(await ev(`/All good|Worth a look|Needs attention/.test(document.querySelector(".tn h1")?.textContent||"") && !!document.querySelector(".tn-ring") && document.querySelectorAll(".tn-card").length===4 && !!document.querySelector(".tn-chart")`), "NAS: how it is in one big line, storage as a ring, four numbers and the temperature");
 await ev(`window.__played = []; window.__tvStart = undefined`);
 await fetch(BASE + "api/cast", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1" }, body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", resume: 37.5 }) });
 await until(`(window.__played||[]).some((p)=>/Orbit/.test(p))`, "Play on TV taken", 9000).catch(() => {});

@@ -433,7 +433,8 @@ func Version(p string) string {
 	if media.IsVideo(p) {
 		return "v2"
 	}
-	return "v1"
+	// v2: pictures made before they were turned upright by their camera's orientation are drawn again.
+	return "v2p"
 }
 
 // ErrNoPreview: this file has no preview, and won't have one.
