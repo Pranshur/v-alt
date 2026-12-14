@@ -45,7 +45,7 @@ const details = new Map();
 export function tmdbDetails(item) {
   if (!details.has(item.id)) {
     const [kind, id] = item.id.split(":");
-    details.set(item.id, tmdb(`${kind}/${id}`, { language: "en-US", append_to_response: "credits,videos,recommendations" }).then((d) => {
+    details.set(item.id, tmdb(`${kind}/${id}`, { language: "en-US", append_to_response: "credits,videos,recommendations,images", include_image_language: "en,null" }).then((d) => {
       if (!d) {
         details.delete(item.id);
         return null;
@@ -56,6 +56,8 @@ export function tmdbDetails(item) {
         seasons: d.number_of_seasons || 0, airing: d.in_production === true || d.status === "Returning Series",
         genres: (d.genres || []).map((g) => g.name).slice(0, 3),
         tagline: d.tagline || "",
+        // The title's own lettering (a see-through picture), English first: a title page shows it instead of plain type.
+        logo: img("w500", ((d.images?.logos || []).find((l) => l.iso_639_1 === "en") || (d.images?.logos || [])[0])?.file_path),
         cast: (d.credits?.cast || []).slice(0, 12).map((c) => ({ name: c.name, role: c.character || "", photo: img("w185", c.profile_path) })),
         trailer: video ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.key)}` : "",
         similar: (d.recommendations?.results || []).filter((x) => x.poster_path).slice(0, 15).map((x) => ({

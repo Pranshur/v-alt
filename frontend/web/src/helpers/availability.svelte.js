@@ -30,7 +30,14 @@ export const qualityName = (r) => ({ "4K": "4K", "1080p": "Full HD", "720p": "HD
 export function pickAt(list, res) {
   if (!list?.length) return null;
   const qs = qualitiesOf(list);
-  const at = (r) => qs.find((q) => q.res === r)?.list[0];
+  // Within a quality, the best of a sensible size: not a 13 GB copy of one episode when most are 2 GB.
+  const sane = (l) => {
+    const sz = l.map((v) => v.r.size || 0).filter(Boolean).sort((a, b) => a - b);
+    if (sz.length < 3) return l;
+    const ok = l.filter((v) => !v.r.size || v.r.size <= sz[sz.length >> 1] * 2);
+    return ok.length ? ok : l;
+  };
+  const at = (r) => { const l = qs.find((q) => q.res === r)?.list; return l?.length ? sane(l)[0] : undefined; };
   const i = QUALITIES.indexOf(res);
   const order = [...QUALITIES.slice(i), ...QUALITIES.slice(0, i).reverse()];
   for (const r of order) { const v = at(r); if (v) return v; }

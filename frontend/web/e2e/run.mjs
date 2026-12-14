@@ -1730,7 +1730,7 @@ check(await ev(`document.documentElement.dataset.tvFocus==="bar" && !!document.q
 await tvKey("ArrowRight", 39); await tvKey("ArrowDown", 40); await sleep(500);
 check(await ev(`document.querySelector(".tv-pill.here")?.getAttribute("aria-label")==="Films & Series" && document.documentElement.dataset.tvFocus==="media"`), "the menu opens Films & Series");
 await tvKey("ArrowDown", 40); await tvKey("Enter", 13); await sleep(600);
-check(await ev(`!!document.querySelector(".tv-hero.tv-title") || (window.__played||[]).length>0`), "OK on a tile opens the title (or plays what's under way)");
+check(await ev(`!!document.querySelector(".tv-title") || (window.__played||[]).length>0`), "OK on a tile opens the title (or plays what's under way)");
 // Search: Left from Home in the menu; typing finds what's on the NAS by name.
 await ev(`window.vaultBack()`); await sleep(300); await ev(`window.vaultBack()`); await sleep(300);
 await tvKey("ArrowLeft", 37); await tvKey("ArrowLeft", 37); await tvKey("ArrowDown", 40); await sleep(400);
@@ -1761,10 +1761,10 @@ const moreRow = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex
 for (let n = 0; n <= moreRow; n++) await tvKey("ArrowDown", 40);
 await tvKey("Enter", 13);
 await until(`/Get/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film's Get button", 30000).catch(() => {});
-check(/^↓ Get\s*Full HD · [\d.]+ (GB|MB)$/.test((await btns())[0] || ""), "a film searched for opens on one Get button: Full HD and its size, found as the page opened", JSON.stringify(await btns()));
-check((await btns()).some((b) => /quality/.test(b)) && !(await ev(`!!document.querySelector(".tg")`)), "a quality button beside it, and no panel of downloads to pick from");
+check((await btns())[0] === "Download" && /^Full HD\s*[\d.]+ (GB|MB)$/.test((await btns())[1] || ""), "a film searched for opens on Download, and beside it the quality and its size, found as the page opened", JSON.stringify(await btns()));
+check(/^Full HD/.test((await btns())[1]) && !(await ev(`!!document.querySelector(".tg")`)), "the quality is a button beside it, and there's no panel of downloads to pick from");
 await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(300);
-check(/Get\s*HD/.test((await btns())[0]) && /^HD/.test((await btns())[1]), "OK on quality changes it, and Get follows", JSON.stringify(await btns()));
+check((await btns())[0] === "Download" && /^HD\s*[\d.]+ (GB|MB)$/.test((await btns())[1]), "OK on quality changes it, and the size with it", JSON.stringify(await btns()));
 await tvKey("Enter", 13); await tvKey("Enter", 13); await sleep(300); // round to Full HD again
 await tvKey("ArrowLeft", 37);
 const addsBefore = torrentAdds.length;
@@ -1786,21 +1786,23 @@ await tvSearch("fake western");
 const moreRow2 = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex((h)=>h.textContent==="More titles")`);
 for (let n = 0; n <= moreRow2; n++) await tvKey("ArrowDown", 40);
 await tvKey("Enter", 13);
-await until(`!!document.querySelector(".tv-chip.get")`, "episodes with Get on them", 30000).catch(() => {});
-check(await ev(`[...document.querySelectorAll(".tv-seasons .tv-pill")].map((p)=>p.textContent).join(",")==="Season 1,Season 2" && /E3/.test(document.querySelector(".tv-card.ep .tv-chip.get")?.closest(".tv-card").textContent||"")`), "a series shows its seasons, and on each episode whether it can come", await ev(`document.querySelector(".tv-lower")?.innerText`));
+await until(`!!document.querySelector(".tv-ep .tv-ep-top em.get")`, "episodes with Get on them", 30000).catch(() => {});
+check(await ev(`[...document.querySelectorAll(".tv-seasons .tv-pill")].map((p)=>p.textContent).join(",")==="Season 1,Season 2" && /^Full HD/.test(document.querySelector('.tv-ep[data-key="s1e3"] em.get')?.textContent||"")`), "a series shows its seasons, and on each episode whether it can come", await ev(`document.querySelector(".tv-lower")?.innerText`));
 await tvKey("ArrowDown", 40); await tvKey("ArrowRight", 39); await sleep(800);
-check(await ev(`document.querySelectorAll(".tv-card.ep").length===6 && /Western 1/.test(document.querySelector(".tv-card.ep").textContent) && /Out|Not out/.test(document.querySelectorAll(".tv-card.ep")[5].textContent)`), "season 2: every episode by name from the film database, the one not out yet saying so", await ev(`document.querySelector(".tv-lower")?.innerText`));
-check((await btns()).some((b) => /Get season 2/.test(b)), "and a button for the whole season", JSON.stringify(await btns()));
+check(await ev(`(()=>{const e=(k)=>document.querySelector('.tv-ep[data-key="'+k+'"]'); return [1,2,3,4,5,6].every((n)=>e("s2e"+n)) && /Western 1/.test(e("s2e1").textContent) && /Out|Coming/.test(e("s2e6").textContent) && /^Season 2 · Episode 1/.test(e("s2e1").querySelector(".tv-ep-top").textContent);})()`), "season 2 follows season 1 in one line: every episode by name, the one not out yet saying so", await ev(`document.querySelector(".tv-lower")?.innerText`));
+check((await btns()).some((b) => /Download season 2/.test(b)), "and a button for the whole season", JSON.stringify(await btns()));
 await tvKey("ArrowDown", 40); await sleep(200);
 const adds2 = torrentAdds.length;
+check(await ev(`document.querySelector(".tv-ep.tv-focus")?.dataset.key==="s2e1"`), "down from season 2 lands on its first episode");
+for (let n = 0; n < 3; n++) await tvKey("ArrowRight", 39);
 await tvKey("Enter", 13);
-await until(`/Starting/.test(document.querySelector(".tv-card.ep.tv-focus")?.textContent||"")`, "an episode on its way", 8000).catch(() => {});
-check(torrentAdds.length === adds2 + 1 && await ev(`/Starting|Downloading/.test(document.querySelector(".tv-card.ep.tv-focus").textContent)`), "OK on an episode gets just it, and it says so", await ev(`document.querySelector(".tv-card.ep.tv-focus")?.textContent`));
+await until(`/Starting/.test(document.querySelector(".tv-ep.tv-focus")?.textContent||"")`, "an episode on its way", 8000).catch(() => {});
+check(torrentAdds.length === adds2 + 1 && await ev(`/s2e4/.test(document.querySelector(".tv-ep.tv-focus").dataset.key) && /Starting|Downloading/.test(document.querySelector(".tv-ep.tv-focus").textContent)`), "OK on an episode gets just it, and it says so", await ev(`document.querySelector(".tv-ep.tv-focus")?.textContent`));
 await tvKey("ArrowUp", 38); await tvKey("ArrowUp", 38); await sleep(200);
-const seasonAt = await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].findIndex((b)=>/Get season 2|Get the rest/.test(b.textContent))`);
+const seasonAt = await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].findIndex((b)=>/Download season 2|Get the rest/.test(b.textContent))`);
 for (let n = 0; n < seasonAt; n++) await tvKey("ArrowRight", 39);
 await tvKey("Enter", 13); await sleep(600);
-check(torrentAdds.length === adds2 + 2 && await ev(`[...document.querySelectorAll(".tv-card.ep")].slice(0,5).every((c)=>/Starting|Downloading/.test(c.textContent))`), "Get season takes the season's download, and every episode in it says so", await ev(`document.querySelector(".tv-lower")?.innerText`));
+check(torrentAdds.length === adds2 + 2 && await ev(`[1,2,3,4,5].every((n)=>/Starting|Downloading/.test(document.querySelector('.tv-ep[data-key="s2e'+n+'"]')?.textContent||""))`), "Download season takes the season's download, and every episode in it says so", await ev(`document.querySelector(".tv-lower")?.innerText`));
 // What's on its way shows on Home, with how far it's got; OK opens its page.
 fakeTorrents.push({ ...fakeTorrents[0], id: 77, hashString: "g77", name: "Glasswing.2023.1080p.WEB-DL.x264", files: [{ name: "Glasswing.2023.1080p.WEB-DL.x264.mkv", length: 3e9 }], fileStats: [{ wanted: true }],
   status: 4, percentDone: 0.42, eta: 900, rateDownload: 2e6, totalSize: 3e9, sizeWhenDone: 3e9, addedDate: 9 });
