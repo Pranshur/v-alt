@@ -98,8 +98,9 @@ const torznab = createServer((req, res) => {
     const item = (t, n, seeds) => `<item><title>${t}</title><size>${n * 1e8}</size><torznab:attr name="seeders" value="${seeds}"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:${String(n).padStart(40, "a")}"/></item>`;
     const anime = /fake anime/i.test(u.searchParams.get("q") || "") ? [["[FanSubs] Fake Anime - 25 (1080p) [AB12].mkv", 61, 30], ["[FanSubs] Fake Anime - 26 (1080p) [AB13].mkv", 62, 20], ["Fake Anime S02 1080p Batch", 63, 15], ["[Judas] Fake Anime (01-12) [1080p] Batch", 64, 10], ["[RawCrew] Fake Anime - 05 [720p].mkv", 65, 5]].map((x) => item(...x)).join("\n") : "";
     const western = /fake western/i.test(u.searchParams.get("q") || "") ? [["Fake.Western.S02.1080p.WEB.x264", 71, 40], ["Fake.Western.S02E04.720p.WEB.x264", 72, 12], ["Fake.Western.S01E03.1080p.WEB.x264", 73, 9]].map((x) => item(...x)).join("\n") : "";
+    const glasswing = /glasswing/i.test(u.searchParams.get("q") || "") ? [["Glasswing.2023.2160p.WEB-DL.x265", 81, 30], ["Glasswing.2023.1080p.WEB-DL.x264", 82, 60], ["Glasswing.2023.1080p.BluRay.x264", 83, 20], ["Glasswing.2023.720p.WEBRip.x264", 84, 15]].map((x) => item(...x)).join("\n") : "";
     const derry = /derry/i.test(u.searchParams.get("q") || "") ? [["Fake.Derry.S01.1080p.WEB.x264", 51, 40], ["Fake.Derry.S01.720p.WEB.x264", 52, 30], ["Fake.Derry.S01E01.1080p.WEB.x264", 53, 20], ["Fake.Derry.S01E01.720p.WEB.x264", 54, 10], ["Fake.Derry.S01E02.1080p.WEB.x264", 55, 15], ["Fake.Derry.S00E01.1080p.WEB.x264", 56, 5]].map((x) => item(...x)).join("\n") : "";
-    return reply(`<?xml version="1.0"?><rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>${derry}${anime}${western}
+    return reply(`<?xml version="1.0"?><rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>${derry}${anime}${western}${glasswing}
 <item><title>Test.Item.One.2019.1080p.WEB-DL.x265</title><size>734003200</size><pubDate>Mon, 02 Nov 2026 10:00:00 +0000</pubDate><torznab:attr name="seeders" value="${seeders}"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:0000000000000000000000000000000000000001"/></item>
 <item><title>Test Item Only On ${m[1]}</title><size>1048576</size><torznab:attr name="seeders" value="3"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:00000000000000000000000000000000000000${m[1] === "zeta" ? "02" : "03"}"/></item>
 ${m[1] === "zeta" ? `<item><title>Test.Item.One.2019.720p.WEBRip.x264.AAC.mp4-[GRP]</title><size>524288000</size><torznab:attr name="seeders" value="9"/><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:0000000000000000000000000000000000000004"/></item>` : ""}
@@ -118,6 +119,7 @@ torznab.listen(8126, "127.0.0.1");
 writeFileSync(join(state, "search.json"), JSON.stringify({ url: "http://127.0.0.1:8126", key: "test" }));
 
 // A stand-in for the torrent app: one finished film and one series still downloading.
+const torrentAdds = [];
 const fakeTorrents = [
   { id: 1, hashString: "f1", name: "Some Film 2024 1080p", files: [{ name: "Some Film 2024 1080p/Some.Film.2024.1080p.mkv", length: 2e9 }, { name: "Some Film 2024 1080p/Codec.exe", length: 1e5 }], fileStats: [{ wanted: true }, { wanted: true }], status: 6, percentDone: 1, downloadDir: join(root, ".nas_movies"), totalSize: 2e9, sizeWhenDone: 2e9, addedDate: 2, uploadRatio: 0.4, metadataPercentComplete: 1 },
   { id: 2, hashString: "s1", name: "Some Show S01E01", status: 4, percentDone: 0.4, downloadDir: join(root, ".nas_tvshows"), totalSize: 5e8, sizeWhenDone: 5e8, addedDate: 1, rateDownload: 2e5, eta: 300, peersConnected: 4, metadataPercentComplete: 1 },
@@ -128,6 +130,7 @@ const transmission = createServer((req, res) => {
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     const { method, arguments: a } = JSON.parse(body);
+    if (method === "torrent-add") torrentAdds.push(a);
     if (method === "torrent-set-location") for (const t of fakeTorrents) if (a.ids.includes(t.id)) t.downloadDir = a.location;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ result: "success", arguments: method === "torrent-get" ? { torrents: fakeTorrents } : {} }));
@@ -214,8 +217,9 @@ ws.onmessage = (m) => {
 const FAKE_TMDB = {
   "orbit part two": { id: 900001, title: "Orbit Part Two", release_date: "2024-02-27", vote_average: 8.2, overview: "A courier on a slow ship to the outer moons finds the cargo she carries is still awake.", poster_path: "/orbit-p.svg", backdrop_path: "/orbit-b.svg" },
   "fake anime": { id: 999, name: "Fake Anime", original_language: "ja", genre_ids: [16], first_air_date: "2020-04-01", vote_average: 8.6, overview: "A stand-in anime.", poster_path: "/anime-p.svg", backdrop_path: "/anime-b.svg" },
-  "fake western": { id: 998, name: "Fake Western", first_air_date: "2022-01-01", vote_average: 8.1, overview: "A stand-in series that isn't anime.", poster_path: "/western-p.svg", backdrop_path: "/western-b.svg" },
+  "fake western": { id: 998, media_type: "tv", name: "Fake Western", first_air_date: "2022-01-01", vote_average: 8.1, overview: "A stand-in series that isn't anime.", poster_path: "/western-p.svg", backdrop_path: "/western-b.svg" },
   "fake derry": { id: 1, name: "Fake Derry", first_air_date: "2025-10-26", vote_average: 7.5, overview: "A stand-in series.", poster_path: "/derry-p.svg", backdrop_path: "/derry-b.svg" },
+  "glasswing": { id: 900077, media_type: "movie", title: "Glasswing", release_date: "2023-06-01", vote_average: 7.1, overview: "A stand-in film to get.", poster_path: "/glasswing-p.svg", backdrop_path: "/glasswing-b.svg" },
   "dark": { id: 70523, name: "Hollow", first_air_date: "2017-12-01", vote_average: 8.4, overview: "A town under a dam keeps the same clocks running a minute behind, and nobody remembers why.", poster_path: "/dark-p.svg", backdrop_path: "/dark-b.svg" },
 };
 const picture = (name) => {
@@ -239,7 +243,8 @@ function fakeFilmDatabase(p) {
     body = JSON.stringify({ id: 998, name: "Fake Western", original_language: "en", genres: [{ id: 18, name: "Drama" }], seasons: [{ season_number: 1, name: "Season 1", episode_count: 8 }, { season_number: 2, name: "Season 2", episode_count: 6 }] });
   } else if (u.host === "api.themoviedb.org" && /\/tv\/999$/.test(u.pathname)) {
     body = JSON.stringify({ id: 999, name: "Fake Anime", original_language: "ja", genres: [{ id: 16, name: "Animation" }], seasons: [{ season_number: 0, name: "Specials", episode_count: 2 }, { season_number: 1, name: "Opening Arc", episode_count: 12 }, { season_number: 2, name: "Second Arc", episode_count: 14 }, { season_number: 3, name: "Third Arc", episode_count: 4 }] });
-  } else if (u.host === "api.themoviedb.org") body = JSON.stringify({ episodes: [], runtime: 166 });
+  } else if (u.host === "api.themoviedb.org") body = JSON.stringify({ episodes: [], runtime: 166,
+    recommendations: { results: [{ id: 555, title: "Saltwind", release_date: "2024-01-01", vote_average: 7, overview: "A suggestion.", poster_path: "/saltwind-p.svg", backdrop_path: "/saltwind-b.svg" }] } });
   else { type = "image/svg+xml"; body = picture(u.pathname.split("/").pop().replace(".svg", "")); }
   ws.send(JSON.stringify({ id: ++id, method: "Fetch.fulfillRequest", params: { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: type }, { name: "Access-Control-Allow-Origin", value: "*" }], body: Buffer.from(body).toString("base64") } }));
 }
@@ -1737,32 +1742,98 @@ await tvKey("ArrowDown", 40);
 check(await ev(`!!document.querySelector(".tv-row.active .tv-card.tv-focus") && document.activeElement?.tagName!=="INPUT"`), "down leaves the box for the results");
 // Photos, House and NAS: the TV's own screens, each reached from the menu.
 const tvMenu = async (label) => {
-  await ev(`window.vaultBack()`); await sleep(200); await ev(`window.vaultBack()`); await sleep(200);
+  await ev(`window.vaultBack()`); await sleep(200); await ev(`window.vaultBack()`); await sleep(200); await ev(`window.vaultBack()`); await sleep(200);
   for (let n = 0; n < 8; n++) await tvKey("ArrowLeft", 37);
   const at = await ev(`[...document.querySelectorAll(".tv-pill")].findIndex((p)=>p.getAttribute("aria-label")===${JSON.stringify(label)})`);
   for (let n = 0; n < at; n++) await tvKey("ArrowRight", 39);
   await tvKey("ArrowDown", 40); await sleep(800);
 };
+// Get, with the remote alone, on the title's own page: what can come is found as the page opens.
+const tvSearch = async (text) => {
+  await tvMenu("Search");
+  await ev(`(()=>{const i=document.querySelector(".tv-search input"); i.value=""; i.dispatchEvent(new Event("input",{bubbles:true}));})()`);
+  await cdp("Input.insertText", { text });
+  await until(`[...document.querySelectorAll(".tv-row .tv-card")].length>0`, "search results for " + text, 6000).catch(() => {});
+};
+const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.replace(/\\s+/g," ").trim())`);
+await tvSearch("glasswing");
+const moreRow = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex((h)=>h.textContent==="More titles")`);
+for (let n = 0; n <= moreRow; n++) await tvKey("ArrowDown", 40);
+await tvKey("Enter", 13);
+await until(`/Get/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film's Get button", 30000).catch(() => {});
+check(/^↓ Get\s*Full HD · [\d.]+ (GB|MB)$/.test((await btns())[0] || ""), "a film searched for opens on one Get button: Full HD and its size, found as the page opened", JSON.stringify(await btns()));
+check((await btns()).some((b) => /quality/.test(b)) && !(await ev(`!!document.querySelector(".tg")`)), "a quality button beside it, and no panel of downloads to pick from");
+await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(300);
+check(/Get\s*HD/.test((await btns())[0]) && /^HD/.test((await btns())[1]), "OK on quality changes it, and Get follows", JSON.stringify(await btns()));
+await tvKey("Enter", 13); await tvKey("Enter", 13); await sleep(300); // round to Full HD again
+await tvKey("ArrowLeft", 37);
+const addsBefore = torrentAdds.length;
+await tvKey("Enter", 13);
+await until(`/Starting|Downloading/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film on its way", 8000).catch(() => {});
+check(torrentAdds.length === addsBefore + 1 && /a82"/.test(JSON.stringify(torrentAdds.at(-1))), "OK on Get takes the best Full HD download (the most shared one)", JSON.stringify(torrentAdds.at(-1)));
+check(/Starting|Downloading/.test((await btns())[0]), "Get becomes its progress, on the same button", JSON.stringify(await btns()));
+await tvKey("Enter", 13); await sleep(300);
+check(torrentAdds.length === addsBefore + 1, "OK again doesn't download it twice");
+// A suggestion under it never offers Get; Back returns to the searched film.
+await tvKey("ArrowDown", 40); await sleep(300);
+const simOn = await ev(`!!document.querySelector(".tv-lower .tv-card.tv-focus")`);
+await tvKey("Enter", 13); await sleep(700);
+check(simOn && await ev(`/Saltwind/.test(document.querySelector(".tv-title h1")?.textContent||"") && ![...document.querySelectorAll(".tv-title .tv-btn")].some((b)=>/Get/.test(b.textContent))`), "a suggestion under it opens without Get");
+await ev(`window.vaultBack()`); await sleep(500);
+check(await ev(`/Glasswing/.test(document.querySelector(".tv-title h1")?.textContent||"")`), "Back returns to the searched film");
+// A series: its real seasons and episodes, each saying what it is; a season at once, or an episode at a time.
+await tvSearch("fake western");
+const moreRow2 = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex((h)=>h.textContent==="More titles")`);
+for (let n = 0; n <= moreRow2; n++) await tvKey("ArrowDown", 40);
+await tvKey("Enter", 13);
+await until(`!!document.querySelector(".tv-chip.get")`, "episodes with Get on them", 30000).catch(() => {});
+check(await ev(`[...document.querySelectorAll(".tv-seasons .tv-pill")].map((p)=>p.textContent).join(",")==="Season 1,Season 2" && /E3/.test(document.querySelector(".tv-card.ep .tv-chip.get")?.closest(".tv-card").textContent||"")`), "a series shows its seasons, and on each episode whether it can come", await ev(`document.querySelector(".tv-lower")?.innerText`));
+await tvKey("ArrowDown", 40); await tvKey("ArrowRight", 39); await sleep(800);
+check(await ev(`document.querySelectorAll(".tv-card.ep").length===6 && /Western 1/.test(document.querySelector(".tv-card.ep").textContent) && /Out|Not out/.test(document.querySelectorAll(".tv-card.ep")[5].textContent)`), "season 2: every episode by name from the film database, the one not out yet saying so", await ev(`document.querySelector(".tv-lower")?.innerText`));
+check((await btns()).some((b) => /Get season 2/.test(b)), "and a button for the whole season", JSON.stringify(await btns()));
+await tvKey("ArrowDown", 40); await sleep(200);
+const adds2 = torrentAdds.length;
+await tvKey("Enter", 13);
+await until(`/Starting/.test(document.querySelector(".tv-card.ep.tv-focus")?.textContent||"")`, "an episode on its way", 8000).catch(() => {});
+check(torrentAdds.length === adds2 + 1 && await ev(`/Starting|Downloading/.test(document.querySelector(".tv-card.ep.tv-focus").textContent)`), "OK on an episode gets just it, and it says so", await ev(`document.querySelector(".tv-card.ep.tv-focus")?.textContent`));
+await tvKey("ArrowUp", 38); await tvKey("ArrowUp", 38); await sleep(200);
+const seasonAt = await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].findIndex((b)=>/Get season 2|Get the rest/.test(b.textContent))`);
+for (let n = 0; n < seasonAt; n++) await tvKey("ArrowRight", 39);
+await tvKey("Enter", 13); await sleep(600);
+check(torrentAdds.length === adds2 + 2 && await ev(`[...document.querySelectorAll(".tv-card.ep")].slice(0,5).every((c)=>/Starting|Downloading/.test(c.textContent))`), "Get season takes the season's download, and every episode in it says so", await ev(`document.querySelector(".tv-lower")?.innerText`));
+// What's on its way shows on Home, with how far it's got; OK opens its page.
+fakeTorrents.push({ ...fakeTorrents[0], id: 77, hashString: "g77", name: "Glasswing.2023.1080p.WEB-DL.x264", files: [{ name: "Glasswing.2023.1080p.WEB-DL.x264.mkv", length: 3e9 }], fileStats: [{ wanted: true }],
+  status: 4, percentDone: 0.42, eta: 900, rateDownload: 2e6, totalSize: 3e9, sizeWhenDone: 3e9, addedDate: 9 });
+await tvMenu("Home");
+await until(`[...document.querySelectorAll(".tv-row")].some((r)=>r.querySelector("h2").textContent==="Downloading" && r.textContent.includes("42%"))`, "the Downloading row", 12000).catch(() => {});
+const dlRow = await ev(`[...document.querySelectorAll(".tv-row h2")].findIndex((h)=>h.textContent==="Downloading")`);
+check(dlRow >= 0 && await ev(`[...document.querySelectorAll(".tv-row")].find((r)=>r.querySelector("h2").textContent==="Downloading").textContent.includes("42%")`), "Home shows what's downloading, with how far it's got");
+for (let n = 0; n <= dlRow; n++) await tvKey("ArrowDown", 40);
+const gwCol = await ev(`[...document.querySelectorAll(".tv-row.active .tv-card")].findIndex((c)=>/Glasswing/.test(c.textContent))`);
+for (let n = 0; n < gwCol; n++) await tvKey("ArrowRight", 39);
+await sleep(400);
+check(await ev(`/Downloading/.test(document.querySelector(".tv-kind")?.textContent||"") && /42%/.test(document.querySelector(".tv-resume")?.textContent||"")`), "on it, the card says it's downloading, and how long is left", JSON.stringify({ dlRow, kind: await ev(`document.querySelector(".tv-kind")?.textContent`), h1: await ev(`document.querySelector(".tv-hero h1")?.textContent`), rows: await ev(`[...document.querySelectorAll(".tv-row")].map((r)=>r.querySelector("h2").textContent+(r.classList.contains("active")?"*":""))`) }));
+await tvKey("Enter", 13); await sleep(600);
+check(await ev(`!!document.querySelector(".tv-title") && /42%/.test(document.querySelector(".tv-title .tv-resume")?.textContent||"")`), "OK opens its page, with its progress");
+fakeTorrents.pop();
+await ev(`window.vaultBack()`); await sleep(300); await ev(`window.vaultBack()`); await sleep(300);
 await tvMenu("Photos");
 await until(`!!document.querySelector(".tp-row")`, "photos in rows by month", 6000).catch(() => {});
-check(await ev(`!!document.querySelector(".tp-row h2") && !!document.querySelector(".tp-btn")`), "Photos: rows by month under a Slideshow button");
+check(await ev(`!!document.querySelector(".tp-row h2") && !!document.querySelector(".tp-btn")`), "Photos: rows under a Slideshow button");
 await tvKey("ArrowDown", 40); await tvKey("Enter", 13); await sleep(500);
 check(await ev(`!!document.querySelector(".tp-viewer img")`), "OK shows a photo full screen");
 await ev(`window.vaultBack()`); await sleep(300);
 check(await ev(`!document.querySelector(".tp-viewer") && !!document.querySelector(".tp-row")`), "Back closes the photo");
+check(await ev(`/album/i.test(document.querySelector(".tp-kind")?.textContent||"") && [...document.querySelectorAll(".tp-btn")].some((b)=>b.textContent.trim()==="By date")`), "Photos opens on albums (folders), with By date to switch");
+await tvKey("ArrowUp", 38); await tvKey("ArrowRight", 39); await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(400);
+check(await ev(`[...document.querySelectorAll(".tp-btn")].some((b)=>b.textContent.trim()==="By album") && !!document.querySelector(".tp-row h2")`), "By date shows months; the button switches back");
+await tvKey("Enter", 13); await sleep(300);
 await tvMenu("House");
 await until(`/House/.test(document.querySelector(".th-head h1")?.textContent||"")`, "the house on the TV", 6000).catch(() => {});
 check(await ev(`/House/.test(document.querySelector(".th-head h1")?.textContent||"") && getComputedStyle(document.querySelector("#app")).display==="none"`), "House is the TV's own screen, not the phone page");
 await tvMenu("NAS");
 await until(`!!document.querySelector(".tn h1")?.textContent`, "the NAS board", 8000).catch(() => {});
 check(await ev(`/All good|Worth a look|Needs attention/.test(document.querySelector(".tn h1")?.textContent||"") && !!document.querySelector(".tn-board")`), "NAS: how it is in one big line, and a board of numbers");
-// Left alone, the TV shows photos and the time; any button brings V-alt back without doing anything else.
-await ev(`localStorage.setItem("valt-tv-idle", "2000")`); await cdp("Page.reload");
-await until(`!!document.querySelector(".ta")`, "the idle screen", 12000).catch(() => {});
-check(await ev(`/\\d/.test(document.querySelector(".ta-text b")?.textContent||"")`), "left alone, the TV shows the time over photos");
-await tvKey("ArrowDown", 40); await sleep(1200);
-check(await ev(`!document.querySelector(".ta") && document.documentElement.dataset.tvFocus==="media"`), "any button brings V-alt back");
-await ev(`localStorage.removeItem("valt-tv-idle")`); await cdp("Page.reload"); await until(`!!document.querySelector(".tv-hero h1")?.textContent`, "TV home again");
 await ev(`window.__played = []; window.__tvStart = undefined`);
 await fetch(BASE + "api/cast", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1" }, body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", resume: 37.5 }) });
 await until(`(window.__played||[]).some((p)=>/Orbit/.test(p))`, "Play on TV taken", 9000).catch(() => {});

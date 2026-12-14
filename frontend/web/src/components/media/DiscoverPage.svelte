@@ -8,8 +8,7 @@
   import { closeLayer, navigate, openLayer } from "../../helpers/router.svelte.js";
   import { toast, ui } from "../../helpers/data.svelte.js";
   import { hours, playItem } from "../../helpers/media.js";
-  import { describe, groupReleases, norm } from "../../helpers/titles.js";
-  import { findReleases, tmdbDetails } from "../../helpers/discover.js";
+    import { findTitle, tmdbDetails } from "../../helpers/discover.js";
   import { loadMyList, onMyList, toggleMyList } from "../../helpers/mylist.svelte.js";
   loadMyList();
 
@@ -38,12 +37,7 @@
     if (group) { openLayer("title", { group, info, order }); return; }
     finding = true;
     try {
-      const film = item.kind === "movie";
-      const results = await findReleases(item.title, film ? "movie" : "tv", film && item.year ? [`${item.title} ${item.year}`] : [], item.anime || more?.anime ? "anime" : "general");
-      const want = norm(item.title);
-      const groups = groupReleases(results.map((r) => ({ r, d: describe(r.title, r.via) })));
-      const found = groups.filter((g) => g.kind === item.kind && norm(g.title) === want && (!film || !g.year || !item.year || g.year === item.year))
-        .sort((a, b) => b.count - a.count)[0];
+      const found = await findTitle(item, !!more?.anime);
       if (found) group = found;
       if (found) openLayer("title", { group: found, info });
       else toast(`No downloads for ${item.title} yet. Add it to My List and look again later.`);

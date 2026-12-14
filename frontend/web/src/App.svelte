@@ -137,7 +137,8 @@
 
 {#key route.key}
   <main class="page" class:enter={!route.pop}>
-    {#if route.view === "photos"}<Photos />
+    {#if route.view === "tv"}<!-- A TV title page: the TV's screens draw it; the phone's pages stay idle. -->
+    {:else if route.view === "photos"}<Photos />
     {:else if route.view === "nas"}{#if Page}<Page />{/if}
     {:else if route.view === "trash"}{#if Page}<Page />{/if}
     {:else if route.view === "search"}<Search />

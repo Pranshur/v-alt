@@ -1,24 +1,39 @@
 <script>
-  // Photos on a TV, as Home shows films: the photo in focus fills the screen behind its date, with a Slideshow
-  // button; below, a row for this day in earlier years and a row for each month, newest first. OK shows a photo full
+  // Photos on a TV, as Home shows films: the photo in focus fills the screen behind its album (or date), with
+  // Slideshow, Shuffle and the view; below, a row for each album (each folder of photos, in the NAS's own order), or,
+  // by date, a row for this day in earlier years and one for each month, newest first. OK shows a photo full
   // screen (left and right through the rest, OK for a slideshow). Videos stay on the phone's Photos, under Videos. The slideshow drifts slowly over
   // each photo and fades to the next. Back closes the photo, then reaches the menu (the shell's).
   import { onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
   import Icon from "../common/Icon.svelte";
-  import { get, thumbURL } from "../../helpers/data.svelte.js";
+  import { get, parentOf, thumbURL } from "../../helpers/data.svelte.js";
 
   let { active = true, onEdge = () => {} } = $props();
 
   let all = $state(null); // newest first
   let row = $state(-1), col = $state(0); // row -1: the buttons
   const cols = {};
-  let btn = $state(0); // 0 Slideshow, 1 Shuffle
+  let btn = $state(0); // 0 Slideshow, 1 Shuffle, 2 the view
+  let byAlbum = $state(localStorage.getItem("valt-tv-photos") !== "date");
+  function flip() {
+    byAlbum = !byAlbum;
+    localStorage.setItem("valt-tv-photos", byAlbum ? "album" : "date");
+    for (const k in cols) delete cols[k];
+  }
+  // An album's name, as the phone's Albums show it: its folders below the top one, "Trips · Goa".
+  const albumName = (dir) => { const p = dir.split("/").filter(Boolean); return p.length > 1 ? p.slice(1).join(" · ") : p[0] || "Photos"; };
   let viewing = $state(null); // { list, i, show }
 
   const when = (e) => new Date((e.taken || e.mtime) * 1000);
   const rows = $derived.by(() => {
     if (!all) return [];
+    if (byAlbum) {
+      const m = new Map();
+      for (const e of all) { const d = parentOf(e.path); if (!m.has(d)) m.set(d, []); m.get(d).push(e); }
+      return [...m].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true, sensitivity: "base" }))
+        .map(([dir, items]) => ({ name: albumName(dir), key: dir, items: items.toSorted((a, b) => (a.taken || a.mtime) - (b.taken || b.mtime)) }));
+    }
     const out = [];
     const now = new Date();
     const today = all.filter((e) => { const d = when(e); return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() < now.getFullYear(); });
@@ -33,6 +48,7 @@
     return [...out, ...months.values()];
   });
   const pictures = $derived(all || []);
+  const cur = $derived(row >= 0 ? rows[row] : null);
 
   // The photo the screen shows: the one in focus, once the remote rests on it; on the buttons, the newest.
   const focused = $derived(row >= 0 ? rows[row]?.items[col] : pictures[0]);
@@ -81,9 +97,10 @@
     }
     if (row < 0) {
       if (k === "ArrowUp") onEdge();
-      else if (k === "ArrowLeft") btn = 0;
-      else if (k === "ArrowRight") btn = 1;
+      else if (k === "ArrowLeft") btn = Math.max(0, btn - 1);
+      else if (k === "ArrowRight") btn = Math.min(2, btn + 1);
       else if (k === "ArrowDown") { if (rows.length) { row = 0; col = cols[0] ?? 0; } }
+      else if (btn === 2) flip();
       else slideshow(btn === 1);
       return;
     }
@@ -115,13 +132,14 @@
     {/key}
     <div class="tp-shade"></div>
     <div class="tp-text">
-      <p class="tp-kind">{row >= 0 ? rows[row]?.name : "Photos"}</p>
-      <h1>{shown ? dateLine(shown) : all && !all.length ? "No photos yet" : ""}</h1>
-      <p class="tp-meta">{all ? `${all.length} ${all.length === 1 ? "photo" : "photos"}` : ""}</p>
+      <p class="tp-kind">{cur ? (byAlbum ? "Album" : cur.name) : byAlbum ? "Albums" : "Photos"}</p>
+      <h1>{cur && byAlbum ? cur.name : byAlbum && rows.length ? "Photos" : shown ? dateLine(shown) : all && !all.length ? "No photos yet" : ""}</h1>
+      <p class="tp-meta">{cur && byAlbum ? [`${cur.items.length} ${cur.items.length === 1 ? "photo" : "photos"}`, shown ? dateLine(shown) : ""].filter(Boolean).join("  ·  ") : all ? [byAlbum ? `${rows.length} ${rows.length === 1 ? "album" : "albums"}` : "", `${all.length} ${all.length === 1 ? "photo" : "photos"}`].filter(Boolean).join("  ·  ") : ""}</p>
       {#if pictures.length}
         <div class="tp-actions">
           <span class="tp-btn" class:tv-focus={row < 0 && btn === 0}><Icon name="play" />Slideshow</span>
           <span class="tp-btn" class:tv-focus={row < 0 && btn === 1}>Shuffle</span>
+          <span class="tp-btn quiet" class:tv-focus={row < 0 && btn === 2}>{byAlbum ? "By date" : "By album"}</span>
         </div>
       {/if}
     </div>
@@ -129,7 +147,7 @@
 
   <main class="tp-rows">
     <div class="tp-track" style:transform="translate3d(0, calc({-Math.max(0, row)} * var(--row-h)), 0)">
-      {#each rows as r, ri (r.name)}
+      {#each rows as r, ri (r.key || r.name)}
         {#if ri >= Math.max(0, row) - 1 && ri <= Math.max(0, row) + 2}
           {@const c0 = ri === row ? col : cols[ri] ?? 0}
           <section class="tp-row" class:on={ri === row} style:top="calc({ri} * var(--row-h))">
@@ -158,7 +176,7 @@
     {#key p.path}
       <img class:drift={viewing.show} class="d{viewing.i % 4}" src={thumbURL(p.path, p.mtime, "l")} alt={p.name} transition:fade={{ duration: 900 }} />
     {/key}
-    <div class="tp-caption"><b>{dateLine(p)}</b><span>{viewing.i + 1} of {viewing.list.length}{viewing.show ? " · Slideshow" : ""}</span></div>
+    <div class="tp-caption"><b>{byAlbum ? albumName(parentOf(p.path)) : dateLine(p)}</b>{#if byAlbum}<span>{dateLine(p)}</span>{/if}<span>{viewing.i + 1} of {viewing.list.length}{viewing.show ? " · Slideshow" : ""}</span></div>
   </div>
 {/if}
 
@@ -175,6 +193,7 @@
   .tp-actions { display: flex; gap: 1vw; margin-top: 3vh; }
   .tp-btn { display: inline-flex; align-items: center; gap: .6vw; height: 6.6vh; padding: 0 2.1vw; border-radius: 99vw; font-size: var(--tv-body); font-weight: 650;
     background: rgba(255, 255, 255, .18); backdrop-filter: blur(12px); transition: transform var(--tv-quick) var(--tv-ease), background .15s, color .15s; }
+  .tp-btn.quiet { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
   .tp-btn :global(svg) { width: 1.3vw; height: 1.3vw; }
   .active .tp-btn.tv-focus { background: #fff; color: #000; transform: scale(var(--tv-grow)); box-shadow: var(--tv-lift); }
   .tp-rows { position: absolute; left: 0; right: 0; top: 58vh; bottom: 0; overflow: hidden; }

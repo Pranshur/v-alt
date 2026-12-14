@@ -14,9 +14,16 @@
   import { dimForFilm } from "../../helpers/moviemode.js";
   import { thumbURL } from "../../helpers/data.svelte.js";
   import Icon from "../common/Icon.svelte";
+  import TvGet from "./TvGet.svelte";
+  import { post, ui } from "../../helpers/data.svelte.js";
+  import { QUALITIES, availability, bySeason, pickAt, qualityName } from "../../helpers/availability.svelte.js";
+  import { resName } from "../../helpers/releases.js";
+  import { bytes } from "../../helpers/size.js";
+  import { describe, norm } from "../../helpers/titles.js";
 
   let { filter = "all", active = true, onEdge = () => {} } = $props();
-  // A title not on the NAS is only shown here, with My List: recommendations never offer to download.
+  // A title not on the NAS is shown with My List; Get (downloading it) is only on a title someone searched for:
+  // recommendations never offer to download.
   let titles = $state([]); // films and series on the NAS
   let progress = $state([]); // where each was left, newest first
   let infos = $state({}); // title key -> film database details (poster, backdrop, overview, rating)
@@ -45,6 +52,50 @@
     loaded = true;
     loadMyList();
   }
+
+  // Downloads on their way, as a row of their own with how far each has got: every few seconds while one moves,
+  // every half minute otherwise. One arriving reloads the library, so it's there to play.
+  let torrents = $state([]);
+  async function checkDownloads() {
+    if (!ui.me?.downloads) return;
+    try {
+      const next = (await get("api/torrents")).torrents || [];
+      const arrived = torrents.some((t) => t.progress < 1 && (next.find((n) => n.id === t.id)?.progress ?? 1) >= 1);
+      torrents = next;
+      if (arrived) load();
+    } catch { /* tried again */ }
+  }
+  $effect(() => {
+    if (!ui.me?.downloads) return;
+    checkDownloads();
+    let n = 0;
+    const iv = setInterval(() => { n++; if (torrents.some((t) => t.progress < 1) || n % 6 === 0) checkDownloads(); }, 5000);
+    return () => clearInterval(iv);
+  });
+  const coming = $derived.by(() => {
+    const m = new Map();
+    for (const t of torrents) {
+      if (t.progress >= 1 && !t.error) continue;
+      const kind = t.kind || "movie", d = describe(t.name);
+      const key = `dl:${kind}:${norm(d.title)}`;
+      if (!m.has(key)) m.set(key, { key, kind, title: d.title, year: kind === "movie" ? d.year || "" : "", items: [], list: [] });
+      m.get(key).list.push(t);
+    }
+    return [...m.values()].map((g) => {
+      const size = g.list.reduce((n, t) => n + (t.size || 0), 0);
+      return { ...g, dl: {
+        progress: size ? g.list.reduce((n, t) => n + t.progress * (t.size || 0), 0) / size : 0,
+        eta: Math.max(0, ...g.list.map((t) => t.eta || 0)), count: g.list.length, error: g.list.some((t) => t.error),
+        paused: g.list.every((t) => t.status === 0),
+      } };
+    });
+  });
+  const dlLine = (d) => {
+    if (d.error) return "Stuck · open V-alt on the phone to see why";
+    if (d.paused) return `Paused · ${Math.floor(d.progress * 100)}%`;
+    const m = Math.round(d.eta / 60);
+    return [`${Math.floor(d.progress * 100)}%`, d.count > 1 ? `${d.count} files` : "", d.eta > 0 && d.eta < 8640000 ? (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${Math.max(1, m)} min left`) : "Starting"].filter(Boolean).join("  ·  ");
+  };
 
   // Search: what's on the NAS by name first, then the film database's (those only to add to My List).
   let query = $state("");
@@ -110,11 +161,12 @@
   const kindOK = (t) => filter === "all" || filter === "list" || filter === "library" || t.kind === filter;
   const rows = $derived((filter === "search" ? [
     { name: "On your NAS", cards: ownMatches.map((t) => ({ t })) },
-    { name: "More titles", cards: found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: extTitle(x) })) },
+    { name: "More titles", cards: found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: { ...extTitle(x), searched: true } })) },
   ] : filter === "list" ? [
     { name: "My List", cards: listed.map((t) => ({ t })) },
   ] : filter === "library" ? [
-    // Everything on the NAS.
+    // Everything on the NAS, and what's coming.
+    coming.length && { name: "Downloading", cards: coming.map((t) => ({ t })) },
     resume.length && { name: "Continue watching", wide: true, cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
     { name: "Films", cards: titles.filter((t) => t.kind === "movie").map((t) => ({ t })) },
     { name: "Series", cards: titles.filter((t) => t.kind === "tv").map((t) => ({ t })) },
@@ -122,6 +174,7 @@
   ] : filter === "all" ? [
     // Home: what's under way and saved, what's out there, and one row of what's on the NAS (the Library has the rest).
     resume.length && { name: "Continue watching", wide: true, cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
+    coming.length && { name: "Downloading", cards: coming.map((t) => ({ t })) },
     listed.length && { name: "My List", cards: listed.map((t) => ({ t })) },
     recRows[0],
     { name: "On your NAS", cards: titles.slice(0, 20).map((t) => ({ t })) },
@@ -174,7 +227,6 @@
 
   // ---- A title ----
   const seasonsOf = (t) => [...new Set(t.items.map((it) => it.season || 0))];
-  const shown = $derived(page && page.kind === "tv" ? page.items.filter((it) => (it.season || 0) === season) : []);
   const next = $derived.by(() => {
     if (!page || page.ext || !page.items.length) return null;
     if (page.kind === "movie") return { it: page.items[0], p: progOf(page.items[0].path) };
@@ -205,16 +257,139 @@
     const i = infos[page.key];
     return i?.id ? { id: i.id, kind: page.kind, title: i.title || page.title, year: i.year || page.year, poster: i.poster || "" } : null;
   });
+  const pageDl = $derived(page?.dl ? (coming.find((g) => g.key === page.key)?.dl ?? { ...page.dl, progress: 1, done: true }) : null);
+
+  // ---- Getting, on the page itself ----
+  // A film or series someone searched for, or a series already here (for the episodes it's missing): what can come
+  // is looked for as the page opens, and the page shows it in place: a film's one Get button, which becomes its
+  // progress and then Play; a series' real seasons and episodes, each with what it is: Play, Get and its size,
+  // Downloading, or when it comes out. One quality for the page (Full HD to start); nobody picks downloads.
+  // Anime numbers its episodes its own way, so it keeps the panel of choices (TvGet).
+  const today = new Date().toISOString().slice(0, 10);
+  const getInfo = $derived(page ? page.ext || (infos[page.key]?.id ? infos[page.key] : null) : null);
+  const getsHere = $derived(!!page && !!ui.me?.downloads && !!getInfo && !more?.anime && (page.ext ? !!page.searched : page.kind === "tv"));
+  const animeGet = $derived(!!page?.ext && !!page.searched && !!ui.me?.downloads && !!more?.anime);
+  // A series here already: looked for only when the season shown is missing an episode that's out.
+  const missingHere = $derived(page && !page.ext && page.kind === "tv" && episodes
+    ? [...episodes].some(([n, e]) => e.aired && e.aired <= today && !page.items.some((it) => (it.season || 0) === season && it.episode === n)) : false);
+  let avail = $state(null);
+  $effect(() => {
+    const info = getInfo, go = getsHere && (page.ext || missingHere);
+    if (!go) { if (!getsHere) avail = null; return; }
+    untrack(() => { avail = availability(info); });
+  });
+  let quality = $state(localStorage.getItem("valt-tv-quality") || "1080p");
+  const qualitiesHere = $derived(avail?.group ? QUALITIES.filter((r) => avail.group.versions.some((v) => v.d.res === r)) : []);
+  function nextQuality() {
+    const qs = qualitiesHere.length ? qualitiesHere : QUALITIES;
+    quality = qs[(qs.indexOf(quality) + 1) % qs.length];
+    localStorage.setItem("valt-tv-quality", quality);
+  }
+  const looking = $derived(avail?.state === "looking");
+  const releases = $derived(page?.kind === "tv" && avail?.group ? bySeason(avail.group) : null);
+
+  // What's downloading for this title, from the download list.
+  const titleNorm = $derived(page ? norm(getInfo?.title || page.title) : "");
+  const mine = $derived(page ? torrents.filter((t) => (t.kind || "movie") === page.kind).map((t) => ({ t, d: describe(t.name) })).filter((x) => norm(x.d.title) === titleNorm) : []);
+  const progressOf = (list) => {
+    const size = list.reduce((n, x) => n + (x.t.size || 0), 0);
+    return size ? list.reduce((n, x) => n + x.t.progress * (x.t.size || 0), 0) / size : list.reduce((n, x) => n + x.t.progress, 0) / (list.length || 1);
+  };
+  // Pressed, and not on the download list yet: "film", "s2" (a whole season) or "s2e4".
+  let taken = $state({});
+  let notice = $state("");
+  async function take(v, key) {
+    if (!v || taken[key]) return;
+    taken[key] = "starting";
+    try {
+      const r = await post("api/torrent-search/get", { link: v.r.link, kind: page.kind });
+      taken[key] = r.duplicate ? "already" : "started";
+      checkDownloads();
+    } catch (err) {
+      delete taken[key];
+      notice = err.message || "That didn't start. Try again.";
+      setTimeout(() => (notice = ""), 5000);
+    }
+  }
+
+  // A film: one button.
+  const filmPick = $derived(page?.kind === "movie" && avail?.group ? pickAt(avail.group.versions, quality) : null);
+  const filmDl = $derived(page?.kind === "movie" && mine.length ? { progress: progressOf(mine), eta: Math.max(0, ...mine.map((x) => x.t.eta || 0)), error: mine.some((x) => x.t.error), paused: mine.every((x) => x.t.status === 0), count: mine.length } : null);
+  const filmState = $derived(!page || page.kind !== "movie" ? "" : filmDl ? (filmDl.progress >= 1 ? "done" : "downloading") : taken.film ? "starting"
+    : looking && !filmPick ? "looking" : filmPick ? "get" : avail ? "none" : "");
+
+  // A series: its seasons (the film database's, what's here, and what can come) and the season's episodes.
+  const seasonList = $derived.by(() => {
+    if (!page || page.kind !== "tv") return [];
+    const s = new Set(page.items.map((it) => it.season || 0));
+    for (let n = 1; n <= (more?.seasons || 0); n++) s.add(n);
+    for (const k of releases?.keys() || []) if (k > 0) s.add(k);
+    if (s.size > 1) s.delete(0);
+    return [...s].sort((a, b) => a - b);
+  });
+  $effect(() => {
+    if (page?.kind === "tv" && seasonList.length && !seasonList.includes(season)) season = page.ext ? seasonList[0] : seasonList.at(-1);
+  });
+  const epDl = (n) => {
+    const l = mine.filter((x) => x.d.season === season && (x.d.episode === n || x.d.episode == null));
+    return l.length ? { progress: progressOf(l), error: l.some((x) => x.t.error) } : null;
+  };
+  const epCards = $derived.by(() => {
+    if (!page || page.kind !== "tv") return [];
+    const own = page.items.filter((it) => (it.season || 0) === season);
+    if (!episodes && !avail) return own.map((it) => ({ key: it.path, n: it.episode, it }));
+    const rel = releases?.get(season);
+    const nums = new Set([...(episodes ? episodes.keys() : []), ...own.map((it) => it.episode).filter((n) => n != null), ...(episodes?.size ? [] : rel?.eps.keys() || [])]);
+    const out = [...nums].sort((a, b) => a - b).map((n) => {
+      const it = own.find((x) => x.episode === n) || null;
+      const tm = episodes?.get(n) || null;
+      return { key: "e" + n, n, it, tm, pick: !it && rel?.eps.get(n) ? pickAt(rel.eps.get(n), quality) : null, dl: it ? null : epDl(n),
+        taken: taken[`s${season}e${n}`] || taken[`s${season}`], future: !!tm && (!tm.aired || tm.aired > today) };
+    });
+    for (const it of own) if (it.episode == null) out.push({ key: it.path, n: null, it });
+    return out;
+  });
+  // The whole season at once: its season download where there is one, or each missing episode's.
+  const seasonGet = $derived.by(() => {
+    if (!getsHere || page?.kind !== "tv" || !releases) return null;
+    const want = epCards.filter((c) => !c.it && !c.future && !c.dl && !c.taken);
+    if (!want.length) return null;
+    const packs = releases.get(season)?.packs || [];
+    const pack = want.length > 1 && packs.length ? pickAt(packs, quality) : null;
+    if (pack) return { pack, size: pack.r.size || 0, label: page.ext && !page.items.length ? `Get season ${season}` : `Get the rest of season ${season}` };
+    const each = want.filter((c) => c.pick);
+    if (each.length < 2) return null;
+    return { each, size: each.reduce((n, c) => n + (c.pick.r.size || 0), 0), label: `Get ${each.length} episodes` };
+  });
+  function getSeason() {
+    const g = seasonGet;
+    if (!g) return;
+    if (g.pack) take(g.pack, `s${season}`);
+    else for (const c of g.each) take(c.pick, `s${season}e${c.n}`);
+  }
+  // A title that's arrived: its page becomes the one on the NAS, to play.
+  $effect(() => {
+    if (!page?.ext) return;
+    const o = ownedMatch(page.ext, titles);
+    if (o) untrack(() => { page = o; want(o); });
+  });
+  $effect(() => { page; untrack(() => { taken = {}; notice = ""; }); });
+
   const acts = $derived(page ? [
-    ...(page.ext ? [] : ["play"]),
+    ...(animeGet ? ["get"] : []),
+    ...(getsHere && page.kind === "movie" && page.ext ? ["film"] : []),
+    ...(page.ext || !page.items.length ? [] : ["play"]),
     ...(!page.ext && next?.p?.resumeAt ? ["again"] : []),
+    ...(seasonGet ? ["season"] : []),
+    ...(getsHere && (filmState === "get" || seasonGet || epCards.some((c) => c.pick && !c.dl && !c.taken)) && qualitiesHere.length > 1 ? ["quality"] : []),
     ...(listItem ? ["list"] : []),
   ] : []);
   // The parts of a title page, top to bottom: the buttons, the seasons, the episodes, titles like it.
-  const parts = $derived(page ? [acts.length, page.kind === "tv" && seasonsOf(page).length > 1 ? seasonsOf(page).length : 0, shown.length, similar.length] : []);
+  const parts = $derived(page ? [acts.length, seasonList.length > 1 ? seasonList.length : 0, epCards.length, similar.length] : []);
   // A series' page slides up to show titles like it under its episodes.
   const lift = $derived(page && part === 3 && (parts[1] || parts[2]) ? -34 : 0);
 
+  let getting = $state(null), getter = $state(); // Get, open over a title page
   let stack = []; // the title pages gone through to this one, for Back
   function openTitle(t) {
     if (page) stack.push(page);
@@ -262,11 +437,13 @@
     }
     ev.preventDefault();
     ev.stopImmediatePropagation();
-    if (page) titleKey(k);
+    if (getting) getter?.key(k);
+    else if (page) titleKey(k);
     else homeKey(k);
   }
   // Back: a title open closes to its rows; otherwise it's the rail's (says whether it did something).
   export function back() {
+    if (getting) { getting = null; return true; }
     if (page) { history.back(); return true; }
     return false;
   }
@@ -307,18 +484,26 @@
       do p += k === "ArrowUp" ? -1 : 1; while (p >= 0 && p < 4 && !n(p));
       if (p >= 0 && p < 4) {
         part = p;
-        spot = p === 1 ? seasonsOf(page).indexOf(season) : p === 2 ? Math.max(0, shown.indexOf(next?.it)) : 0;
+        spot = p === 1 ? Math.max(0, seasonList.indexOf(season)) : p === 2 ? Math.max(0, epCards.findIndex((c) => c.it && c.it === next?.it), next ? -1 : epCards.findIndex((c) => c.pick)) : 0;
       }
     } else if (k === "ArrowLeft" || k === "ArrowRight") {
       spot = Math.max(0, Math.min(n(part) - 1, spot + (k === "ArrowLeft" ? -1 : 1)));
-      if (part === 1) season = seasonsOf(page)[spot];
+      if (part === 1) season = seasonList[spot];
     } else if (part === 0) {
       const a = acts[spot];
-      if (a === "play") play(page, next.it);
+      if (a === "get") getting = page.ext;
+      else if (a === "film") { if (filmState === "get") take(filmPick, "film"); }
+      else if (a === "season") getSeason();
+      else if (a === "quality") nextQuality();
+      else if (a === "play") play(page, next.it);
       else if (a === "again") play(page, next.it, 0);
       else if (a === "list") toggleMyList(listItem);
     }
-    else if (part === 2) play(page, shown[spot]);
+    else if (part === 2) {
+      const c = epCards[spot];
+      if (c?.it) play(page, c.it);
+      else if (c?.pick && !c.dl && !c.taken && getsHere) take(c.pick, `s${season}e${c.n}`);
+    }
     else if (part === 3 && similar[spot]) openTitle(similar[spot]);
     scrollRow();
   }
@@ -379,9 +564,10 @@
       {#key t?.key}
       <div class="tv-hero-text" in:fly={{ y: 18, duration: 380, delay: 60, easing: cubicOut }}>
         {#if t}
-          <p class="tv-kind">{[t.kind === "tv" ? "Series" : "Film", shownFocus.p ? "Continue watching" : t.ext ? "Not on your NAS" : "On your NAS"].filter(Boolean).join("  ·  ")}</p>
+          <p class="tv-kind">{[t.kind === "tv" ? "Series" : "Film", t.dl ? "Downloading" : shownFocus.p ? "Continue watching" : t.ext ? "Not on your NAS" : "On your NAS"].filter(Boolean).join("  ·  ")}</p>
           <h1>{info?.title || t.title}</h1>
           <p class="tv-meta">{[meta(t, info), shownFocus.it && t.kind === "tv" ? label(shownFocus.it) : ""].filter(Boolean).join("  ·  ")}</p>
+          {#if t.dl}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{Math.max(2, t.dl.progress * 100)}%"></i></span>{dlLine(t.dl)}</p>{/if}
           {#if shownFocus.p}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{pct(shownFocus.p)}%"></i></span>{Math.max(1, Math.round((shownFocus.p.duration - shownFocus.p.position) / 60))} min left</p>{/if}
           {#if info?.overview}<p class="tv-about short">{info.overview}</p>{/if}
           {#if t.ext && (row < 0 || !active)}
@@ -416,6 +602,7 @@
                       <div class="tv-img" style:background-image={i?.backdrop ? `url("${i.backdrop.replace("/w1280/", "/w300/")}")` : i?.poster ? `url("${i.poster}")` : "none"}>
                         <span>{i?.title || c.t.title}</span>
                         {#if c.p}<div class="tv-bar"><i style:width="{pct(c.p)}%"></i></div>{/if}
+                        {#if c.t.dl}<em class="tv-dl">{Math.floor(c.t.dl.progress * 100)}%</em><div class="tv-bar dl"><i style:width="{Math.max(2, c.t.dl.progress * 100)}%"></i></div>{/if}
                       </div>
                     </div>
                   {/if}
@@ -430,43 +617,70 @@
     {@const i = infos[page.key]}
     {@const facts = [meta(page, i), more?.runtime && page.kind === "movie" ? hours(more.runtime) : "", ...(more?.genres || [])].filter(Boolean).join("  ·  ")}
     <div class="tv-page" style:transform="translate3d(0, {lift}vh, 0)">
-    <section class="tv-hero tv-title" class:solo={!parts[1] && !shown.length && !similar.length} in:scale={{ start: 0.96, duration: 320, easing: cubicOut }}>
+    <section class="tv-hero tv-title" class:solo={!parts[1] && !epCards.length && !similar.length} in:scale={{ start: 0.96, duration: 320, easing: cubicOut }}>
       <div class="tv-hero-img" style:background-image={i?.backdrop || page.ext?.backdrop ? `url("${i?.backdrop || page.ext.backdrop}")` : "none"}></div>
       <div class="tv-hero-shade"></div>
       <div class="tv-hero-text">
-        <p class="tv-kind">{[page.kind === "tv" ? "Series" : "Film", page.ext ? "Not on your NAS" : ""].filter(Boolean).join("  ·  ")}</p>
+        <p class="tv-kind">{[page.kind === "tv" ? "Series" : "Film", page.ext ? "Not on your NAS" : pageDl ? (pageDl.done ? "Downloaded" : "Downloading") : ""].filter(Boolean).join("  ·  ")}</p>
         <h1>{i?.title || page.title}</h1>
         <p class="tv-meta">{facts}</p>
         {#if i?.overview || page.ext?.overview}<p class="tv-about">{i?.overview || page.ext.overview}</p>{/if}
+        {#if filmDl && filmState === "downloading"}<p class="tv-resume"><span class="tv-resume-bar dl"><i style:width="{Math.max(2, filmDl.progress * 100)}%"></i></span>{dlLine(filmDl)}</p>{/if}
+        {#if pageDl}<p class="tv-resume"><span class="tv-resume-bar"><i style:width="{Math.max(2, pageDl.progress * 100)}%"></i></span>{pageDl.done ? "Done. It's in Films & Series." : dlLine(pageDl)}</p>{/if}
         {#if more?.cast?.length}<p class="tv-cast">Starring {more.cast.slice(0, 3).map((c) => c.name).join(", ")}</p>{/if}
         <div class="tv-actions">
           {#each acts as a, ai (a)}
             <span class="tv-btn" class:tv-focus={part === 0 && spot === ai}>
-              {#if a === "play"}▶&nbsp; {[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}
+              {#if a === "get"}↓&nbsp; Get
+              {:else if a === "film"}
+                {#if filmState === "get"}↓&nbsp; Get<small>{qualityName(filmPick.d.res)}{filmPick.r.size ? ` · ${bytes(filmPick.r.size)}` : ""}</small>
+                {:else if filmState === "looking"}<i class="tv-spin"></i>Finding it…
+                {:else if filmState === "starting"}<i class="tv-spin"></i>Starting…
+                {:else if filmState === "downloading"}Downloading<small>{Math.floor(filmDl.progress * 100)}%</small>
+                {:else if filmState === "done"}✓&nbsp; Downloaded
+                {:else}Not out to get yet{/if}
+              {:else if a === "season"}↓&nbsp; {seasonGet.label}{#if seasonGet.size}<small>{bytes(seasonGet.size)}</small>{/if}
+              {:else if a === "quality"}{qualityName(quality)}<small>quality</small>
+              {:else if a === "play"}▶&nbsp; {[next?.p?.resumeAt ? "Resume" : "Play", page.kind === "tv" && next?.it ? label(next.it) : ""].filter(Boolean).join(" ")}
               {:else if a === "again"}↺&nbsp; Start over
               {:else}{onMyList(listItem.id) ? "✓  On My List" : "+  My List"}{/if}
             </span>
           {/each}
+          {#if notice}<span class="tv-left warn">{notice}</span>{/if}
           {#if next?.p?.resumeAt}<span class="tv-left">{Math.max(1, Math.round((next.p.duration - next.p.position) / 60))} min left</span>{/if}
         </div>
       </div>
     </section>
-    {#if parts[1] || shown.length || similar.length}
+    {#if parts[1] || epCards.length || similar.length}
       <main class="tv-lower">
         {#if parts[1]}
           <div class="tv-seasons">
-            {#each seasonsOf(page) as sn, si (sn)}<span class="tv-pill" class:on={sn === season} class:tv-focus={part === 1 && spot === si}>Season {sn}</span>{/each}
+            {#each seasonList as sn, si (sn)}<span class="tv-pill" class:on={sn === season} class:tv-focus={part === 1 && spot === si}>{sn ? `Season ${sn}` : "Specials"}</span>{/each}
           </div>
         {/if}
-        {#if shown.length}
+        {#if !epCards.length && page.kind === "tv" && seasonList.length > 1 && episodes}
+          <p class="tv-none-eps">{looking ? "Finding what can come…" : `Season ${season} isn't out yet.`}</p>
+        {/if}
+        {#if epCards.length}
           <div class="tv-cards" class:dim={part === 3} bind:this={epsEl}>
-            {#each shown as it, ei (it.path)}
-              {@const ep = episodes?.get(it.episode)}
-              {@const p = progOf(it.path)}
-              <div class="tv-card" class:tv-focus={part === 2 && spot === ei}>
-                <div class="tv-img" style:background-image={`url("${ep?.still || thumbURL(it.path, it.mtime)}")`}>
-                  <span><b>{label(it)}</b>{ep?.name ? ` · ${ep.name}` : ""}</span>
+            {#each epCards as c, ei (c.key)}
+              {@const p = c.it ? progOf(c.it.path) : null}
+              {@const img = c.tm?.still || (c.it ? thumbURL(c.it.path, c.it.mtime) : "")}
+              <div class="tv-card ep" class:tv-focus={part === 2 && spot === ei} class:absent={!c.it}>
+                <div class="tv-img" style:background-image={img ? `url("${img}")` : "none"}>
+                  <span><b>{c.n != null ? (c.it ? label(c.it) : `E${c.n}`) : c.it ? label(c.it) || c.it.name : ""}</b>{c.tm?.name ? ` · ${c.tm.name}` : ""}</span>
                   {#if p}<div class="tv-bar"><i style:width="{p.watched ? 100 : pct(p)}%"></i></div>{/if}
+                  {#if c.dl}<div class="tv-bar dl"><i style:width="{Math.max(2, c.dl.progress * 100)}%"></i></div>{/if}
+                  {#if !c.it && getsHere}
+                    <em class="tv-chip" class:get={c.pick && !c.dl && !c.taken} class:going={c.dl || c.taken}>
+                      {#if c.dl}{c.dl.progress >= 1 ? "Downloaded" : `Downloading ${Math.floor(c.dl.progress * 100)}%`}
+                      {:else if c.taken}Starting…
+                      {:else if c.pick}↓ {resName(c.pick.d.res)}{c.pick.r.size ? ` · ${bytes(c.pick.r.size)}` : ""}
+                      {:else if c.future}{c.tm?.aired ? `Out ${new Date(c.tm.aired).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : "Not out yet"}
+                      {:else if looking}Finding…
+                      {:else}Not found yet{/if}
+                    </em>
+                  {/if}
                 </div>
               </div>
             {/each}
@@ -489,6 +703,7 @@
     {/if}
     </div>
   {/if}
+  {#if getting}<TvGet bind:this={getter} item={getting} anime={!!more?.anime} onClose={() => (getting = null)} onStarted={checkDownloads} />{/if}
 </div>
 
 <style>
@@ -496,6 +711,20 @@
      changing redraws only the tile. */
   .tv-app { position: fixed; inset: 0; overflow: hidden; color: #fff; font-family: var(--sans); background: #000;
     --row-h: 30vh; --tile-w: 17.2vw; --tile-step: 18.4vw; --text-bottom: 47vh; }
+  .tv-btn small { margin-left: .7vw; font-size: .82em; font-weight: 600; opacity: .62; }
+  .tv-spin { display: inline-block; width: 1em; height: 1em; margin-right: .6vw; border-radius: 50%; border: .2em solid currentColor; border-right-color: transparent; vertical-align: -.15em; animation: tv-spin .8s linear infinite; }
+  @keyframes tv-spin { to { transform: rotate(360deg); } }
+  .tv-resume-bar.dl i { background: #7ee2a0; }
+  .tv-left.warn { color: #ff8a80; }
+  .tv-card.absent .tv-img { filter: saturate(.55) brightness(.75); }
+  .tv-card.absent.tv-focus .tv-img { filter: none; }
+  .tv-none-eps { margin: 2vh var(--tv-x) 3vh; font-size: var(--tv-body); color: rgba(255, 255, 255, .6); }
+  .tv-chip { position: absolute; top: .8vh; right: .7vw; font-style: normal; font-size: var(--tv-label); font-weight: 800; padding: .45vh .7vw; border-radius: 999px;
+    background: rgba(0, 0, 0, .62); color: rgba(255, 255, 255, .78); backdrop-filter: blur(8px); white-space: nowrap; }
+  .tv-chip.get { background: rgba(255, 255, 255, .92); color: #000; }
+  .tv-chip.going { background: #7ee2a0; color: #00361a; }
+  .tv-dl { position: absolute; top: .8vh; right: .8vw; font-style: normal; font-size: var(--tv-label); font-weight: 800; padding: .3vh .6vw; border-radius: 999px; background: rgba(0, 0, 0, .6); }
+  .tv-bar.dl i { background: #7ee2a0; }
   .tv-hero { position: absolute; inset: 0; overflow: hidden; background: #000; contain: strict; will-change: transform; }
   .tv-hero-img { position: absolute; inset: 0; background: #000 center 20% / cover no-repeat; }
   /* The artwork fades into black under the menu, behind the words and under the rows. */
@@ -522,7 +751,8 @@
   .tv-about.short { -webkit-line-clamp: 2; }
   .tv-about.long { -webkit-line-clamp: 4; }
   /* Buttons: see-through until the remote is on one; then it's white, grows and lifts. */
-  .tv-actions { display: flex; align-items: center; gap: 1vw; margin-top: 3vh; }
+  .tv-actions { display: flex; align-items: center; gap: 1vw; margin-top: 3vh; width: max-content; max-width: 92vw; }
+  .tv-actions > * { flex: none; white-space: nowrap; }
   .tv-btn { display: inline-flex; align-items: center; height: 6.6vh; padding: 0 2.1vw; border-radius: 99vw; font-size: var(--tv-body); font-weight: 650;
     background: rgba(255, 255, 255, .18); color: #fff; backdrop-filter: blur(12px); transition: transform var(--tv-quick) var(--tv-ease), background .15s, color .15s, box-shadow var(--tv-quick); }
   .active .tv-btn.tv-focus { transform: scale(var(--tv-grow)); background: #fff; color: #000; box-shadow: var(--tv-lift); }
@@ -539,7 +769,9 @@
   /* Searching, the results come up under the box, the title in focus dimly behind them. */
   .searching .tv-hero-text { display: none; }
   .searching .tv-hero-img { opacity: .45; }
+  /* Android's keyboard halves the screen while it's up: rows keep their height in screen widths, so they don't overlap. */
   .searching .tv-rows { top: 34vh; }
+  .searching { --row-h: max(30vh, 13.4vw); }
   /* The rows: the list glides up and down, each row along; the tile in focus grows, lifts and takes the ring. */
   .tv-rows { position: absolute; left: 0; right: 0; top: 58vh; bottom: 0; overflow: hidden; contain: strict; will-change: transform; }
   /* A title page: the picture and words, then its seasons, episodes and titles like it under them; the whole page

@@ -2,7 +2,7 @@
 // fetched once a visit; nothing here is stored or sent to the NAS.
 import { get } from "./data.svelte.js";
 import { image as img, tmdb } from "./tmdb.js";
-import { isAnime } from "./titles.js";
+import { describe, groupReleases, isAnime, norm } from "./titles.js";
 
 const lists = new Map();
 
@@ -70,8 +70,9 @@ export function tmdbDetails(item) {
 }
 
 // findReleases runs the usual download search for one title and waits for every site to answer.
-// scope: "anime" searches the anime sites, "general" the others.
-export async function findReleases(q, kind, also = [], scope = "general") {
+// scope: "anime" searches the anime sites, "general" the others. onSome, if given, hears what's in so far each time a
+// site answers, so a slow site doesn't hold up the first choices.
+export async function findReleases(q, kind, also = [], scope = "general", onSome = null) {
   const params = new URLSearchParams({ q, kind, stream: "1", scope });
   for (const a of also) params.append("also", a);
   const res = await get(`api/torrent-search?${params}`, { stream: true, timeout: 30_000 });
@@ -91,9 +92,34 @@ export async function findReleases(q, kind, also = [], scope = "general") {
         const k = r.hash || r.link;
         if (!byTorrent.has(k) || r.seeders > byTorrent.get(k).seeders) byTorrent.set(k, r);
       }
+      if (onSome && m.type === "results" && m.results?.length) onSome([...byTorrent.values()]);
     }
   }
   return [...byTorrent.values()];
+}
+
+// findTitle runs the usual search for one film or series someone searched for, and keeps the releases that are it:
+// the same name (and a film's year), the most shared group of them. null when there are none yet.
+// onSome, if given, hears the best group so far as sites answer (at most a few times a second).
+export async function findTitle(item, anime = false, onSome = null) {
+  const film = item.kind === "movie";
+  const want = norm(item.title);
+  const described = new Map();
+  const pick = (results) => groupReleases(results.map((r) => {
+    const k = r.hash || r.link;
+    if (!described.has(k)) described.set(k, describe(r.title, r.via));
+    return { r, d: described.get(k) };
+  })).filter((g) => g.kind === item.kind && norm(g.title) === want && (!film || !g.year || !item.year || g.year === item.year))
+    .sort((a, b) => b.count - a.count)[0] || null;
+  let last = 0, timer;
+  const some = onSome && ((results) => {
+    clearTimeout(timer);
+    const run = () => { last = Date.now(); const g = pick(results); if (g) onSome(g); };
+    if (Date.now() - last > 400) run(); else timer = setTimeout(run, 400);
+  });
+  const results = await findReleases(item.title, film ? "movie" : "tv", film && item.year ? [`${item.title} ${item.year}`] : [], anime || item.anime ? "anime" : "general", some);
+  clearTimeout(timer);
+  return pick(results);
 }
 
 // Genres to browse by. The film database numbers them differently for films and series, and some exist for only one
