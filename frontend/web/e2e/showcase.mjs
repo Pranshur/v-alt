@@ -1,10 +1,12 @@
-// Screens for the README: V-alt with a made-up home's worth of things in it (films with drawn posters, photos drawn
-// on the spot, documents, lights), photographed in a phone-sized browser and composed into docs/images.
-// Nothing in it is real: every title, poster and photo is made up here. Usage: node e2e/showcase.mjs  (from
-// frontend/web, after `npx vite build`; needs Chrome and Go). OUT sets where the images go.
+// Screens for the README: V-alt filled with a home's worth of things (films, photos, documents, lights), photographed
+// as a phone and a TV and composed into docs/images. The films are Blender's open movies and the photos are CC0, so
+// every picture can be shown; their credits are written to docs/images/CREDITS.md. Everything else is made up here.
+// Usage: node e2e/showcase.mjs  (from frontend/web, after `npx vite build`; needs Chrome, Go and the internet the
+// first time, for the pictures). OUT sets where the images go.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,57 +23,139 @@ mkdirSync(raw, { recursive: true });
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/* ---------- Made-up films and series, with posters drawn here ---------- */
+/* ---------- Films and series: Blender's open movies (CC BY), with their real posters ---------- */
 
+// [title, year, minutes, genres, overview, poster, backdrop]: the pictures are files on Wikimedia Commons.
 const FILMS = [
-  ["Lanternfall", 2025, 8.1, "sun", [28, 12], "When the last lighthouse keeper on a drowned coast goes missing, his daughter keeps the light burning for a ship that should not exist."],
-  ["Glass Harbour", 2024, 7.6, "rings", [200, 230], "A harbour pilot guides ships through fog that remembers every vessel it has ever swallowed."],
-  ["Orbit Part Two", 2024, 8.2, "planet", [24, 340], "A courier on a slow ship to the outer moons finds the cargo she carries is still awake."],
-  ["Saltwind", 2023, 7.2, "waves", [190, 160], "Two sisters sail their late father's boat home along a coast he never let them see."],
-  ["Quietwork", 2025, 7.9, "grid", [265, 300], "In a city where every sound is taxed, a piano tuner discovers a silence worth stealing."],
-  ["The Long Static", 2022, 7.4, "bars", [340, 20], "A night-shift radio host starts receiving calls from listeners who haven't been born yet."],
-  ["Velvet Meridian", 2024, 7.0, "arch", [300, 330], "A watchmaker is hired to stop time for exactly one hour, and is not told why."],
-  ["Kestrel Nine", 2023, 7.7, "peaks", [210, 30], "The ninth expedition to the mountain finds the first eight camps still lit."],
-  ["Halflight", 2025, 8.0, "moon", [230, 260], "A girl who can only see in moonlight becomes the town's only witness."],
-  ["Cinder Atlas", 2021, 6.9, "dunes", [18, 40], "A cartographer maps a desert that rearranges itself every night."],
+  ["Tears of Steel", 2012, 12, ["Science Fiction", "Action"], "In a future Amsterdam, a group of scientists stage a desperate plan to save the world from robots.", "Tos-poster.png", "Blendertof3.jpg"],
+  ["Sintel", 2010, 15, ["Fantasy", "Adventure"], "A lone girl crosses a harsh world to find the baby dragon she once rescued.", "Sintel_poster.jpg", "Sintel_poster.jpg"],
+  ["Charge", 2022, 4, ["Science Fiction", "Action"], "In an energy-starved future, an old man breaks into an oil facility, and meets the robot that guards it.", "Charge_-_Blender_Open_Movie-YouTube_thumbnail.jpg", "Charge_-_Blender_Open_Movie-YouTube_thumbnail.jpg"],
+  ["Spring", 2019, 8, ["Fantasy", "Animation"], "A shepherd girl and her dog face ancient spirits to keep the cycle of life going.", "Spring2019PillarPosterBlender.jpg", "Spring2019PillarPosterBlender.jpg"],
+  ["Cosmos Laundromat", 2015, 12, ["Comedy", "Science Fiction"], "On a desolate island, a sheep tired of life meets a salesman who offers him the gift of a lifetime.", "CosmosLaundromatPoster.jpg", "CosmosLaundromatPoster.jpg"],
+  ["Big Buck Bunny", 2008, 10, ["Comedy", "Animation"], "A gentle giant of a rabbit gets his own back on three bullies of the forest.", "Big_buck_bunny_poster_big.jpg", "Big_Buck_Bunny_-_forest.jpg"],
+  ["Elephants Dream", 2006, 11, ["Science Fiction", "Animation"], "Two men explore an endless machine, and each sees something different in it.", "ElephantsDreamPoster.jpg", "ElephantsDreamPoster.jpg"],
+  ["Coffee Run", 2020, 3, ["Drama", "Animation"], "A young woman's life rushes past her, one cup of coffee at a time.", "Coffee_Run-movie_poster.png", "Coffee_Run-movie_poster.png"],
+  ["Glass Half", 2015, 3, ["Comedy", "Animation"], "Two art critics can't agree on anything in the gallery.", "Glass_Half_-_screenshot-intro_scene.png", "Glass_Half_-_screenshot-intro_scene.png"],
 ];
+// [title, year, overview, poster, backdrop, [episode, still]...]
 const SERIES = [
-  ["Driftline", 2024, 8.4, "waves", [195, 225], "Salvage divers on a flooded continent find a city that is still keeping its lights on.", 2, 8],
-  ["Hollow", 2023, 8.3, "arch", [140, 180], "A town under a dam keeps the same clocks running a minute behind, and nobody remembers why.", 1, 6],
-  ["Copper Coast", 2025, 7.8, "sun", [16, 350], "Three families, one fishing town, and the summer the copper mine reopened.", 1, 8],
-  ["Ninefold", 2022, 8.6, "rings", [280, 200], "Nine strangers wake on a train that loops through the same nine stations.", 2, 10],
+  ["Caminandes", 2013, "Koro the llama will go to any length to reach the grass on the other side of the fence.", "Pablo_Vazquez_-_Caminandes_-_Episode_1_-_Llama_Drama_-_Cover_thumbnail.png", "Caminandes_gran_dillama.png",
+    [["Llama Drama", "Pablo_Vazquez_-_Caminandes_-_Episode_1_-_Llama_Drama_-_Cover_thumbnail.png"], ["Gran Dillama", "Caminandes_gran_dillama.png"], ["Llamigos", "Caminandes_gran_dillama.png"]]],
 ];
 const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-const ALL = [...FILMS.map((f, i) => ({ kind: "movie", id: 7000 + i, t: f })), ...SERIES.map((s, i) => ({ kind: "tv", id: 8000 + i, t: s }))];
+const ALL = [...SERIES.map((s, i) => ({ kind: "tv", id: 8000 + i, title: s[0], year: s[1], overview: s[2], poster: s[3], backdrop: s[4], eps: s[5], genres: ["Comedy", "Animation"] })),
+  ...FILMS.map((f, i) => ({ kind: "movie", id: 7000 + i, title: f[0], year: f[1], minutes: f[2], genres: f[3], overview: f[4], poster: f[5], backdrop: f[6] }))];
 
-// A poster or backdrop for a title: a gradient and one bold shape.
-function art(name, wide) {
-  const e = ALL.find((x) => slug(x.t[0]) === name);
-  const [title, year, , motif, [h1, h2]] = e ? e.t : ["V-alt", 2026, 0, "sun", [210, 260]];
-  const [w, h] = wide ? [1280, 720] : [500, 750];
-  const cx = w / 2, cy = wide ? h * 0.46 : h * 0.4, r = Math.min(w, h) * 0.26;
-  const c1 = `hsl(${h1},70%,58%)`, c2 = `hsl(${h2},65%,30%)`, deep = `hsl(${h2},55%,7%)`, glow = `hsl(${h1},90%,72%)`;
-  const lines = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
-  const shapes = {
-    sun: `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#s)"/>${lines(7, (i) => `<rect x="0" y="${cy + r * 0.15 + i * r * 0.13}" width="${w}" height="${3 + i * 2}" fill="${deep}"/>`)}`,
-    rings: lines(6, (i) => `<ellipse cx="${cx}" cy="${cy}" rx="${r * (0.5 + i * 0.32)}" ry="${r * (0.16 + i * 0.1)}" fill="none" stroke="${glow}" stroke-opacity="${0.85 - i * 0.12}" stroke-width="2"/>`) + `<circle cx="${cx}" cy="${cy}" r="${r * 0.42}" fill="url(#s)"/>`,
-    planet: `<circle cx="${cx}" cy="${cy}" r="${r * 1.05}" fill="url(#s)"/><ellipse cx="${cx}" cy="${cy}" rx="${r * 1.75}" ry="${r * 0.32}" fill="none" stroke="${glow}" stroke-width="5" transform="rotate(-14 ${cx} ${cy})"/><circle cx="${cx + r * 1.6}" cy="${cy - r * 1.1}" r="${r * 0.09}" fill="${glow}"/>`,
-    waves: lines(9, (i) => { const y = cy - r * 0.6 + i * r * 0.22; return `<path d="M0 ${y} ${lines(9, (k) => `Q ${k * w / 8 + w / 16} ${y + (k % 2 ? -1 : 1) * r * 0.16} ${(k + 1) * w / 8} ${y}`)}" fill="none" stroke="${glow}" stroke-opacity="${0.2 + i * 0.08}" stroke-width="${1.5 + i * 0.4}"/>`; }),
-    grid: `<circle cx="${cx}" cy="${cy - r * 0.2}" r="${r * 0.7}" fill="url(#s)"/>${lines(12, (i) => `<line x1="${cx}" y1="${cy + r * 0.5}" x2="${(i - 5.5) * w / 4 + cx}" y2="${h}" stroke="${glow}" stroke-opacity=".45"/>`)}${lines(8, (i) => `<line x1="0" x2="${w}" y1="${cy + r * 0.5 + i * i * 6}" y2="${cy + r * 0.5 + i * i * 6}" stroke="${glow}" stroke-opacity=".45"/>`)}`,
-    bars: lines(13, (i) => { const bh = r * (0.3 + Math.abs(Math.sin(i * 1.7)) * 1.5); return `<rect x="${cx - r * 1.3 + i * r * 0.2}" y="${cy - bh / 2}" width="${r * 0.1}" height="${bh}" rx="${r * 0.05}" fill="${glow}" fill-opacity="${0.5 + (i % 3) * 0.2}"/>`; }),
-    arch: `<path d="M${cx - r} ${cy + r * 1.2} V${cy} A${r} ${r} 0 0 1 ${cx + r} ${cy} V${cy + r * 1.2} Z" fill="url(#s)"/><path d="M${cx - r * 1.35} ${cy + r * 1.2} V${cy} A${r * 1.35} ${r * 1.35} 0 0 1 ${cx + r * 1.35} ${cy} V${cy + r * 1.2}" fill="none" stroke="${glow}" stroke-opacity=".5" stroke-width="2"/>`,
-    peaks: `<circle cx="${cx + r * 0.6}" cy="${cy - r * 0.7}" r="${r * 0.35}" fill="${glow}" fill-opacity=".9"/>${[0.2, 0.55, 0.9].map((k, i) => `<path d="M0 ${h} L0 ${cy + r * k} L${w * 0.25} ${cy - r * (0.6 - k)} L${w * 0.45} ${cy + r * (0.3 + k * 0.4)} L${w * 0.68} ${cy - r * (0.9 - k)} L${w} ${cy + r * k} L${w} ${h} Z" fill="hsl(${h2},45%,${28 - i * 9}%)"/>`).join("")}`,
-    moon: `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#s)"/><circle cx="${cx + r * 0.42}" cy="${cy - r * 0.18}" r="${r * 0.9}" fill="${deep}"/>${lines(40, (i) => `<circle cx="${(i * 97) % w}" cy="${(i * 53) % (h * 0.7)}" r="${i % 5 ? 1 : 1.8}" fill="#fff" fill-opacity="${0.3 + (i % 4) * 0.15}"/>`)}`,
-    dunes: `<circle cx="${cx}" cy="${cy - r * 0.3}" r="${r * 0.6}" fill="url(#s)"/>${[0, 1, 2].map((i) => `<path d="M0 ${cy + r * (0.3 + i * 0.4)} C ${w * 0.3} ${cy + r * (i * 0.4 - 0.2)}, ${w * 0.6} ${cy + r * (0.8 + i * 0.4)}, ${w} ${cy + r * (0.2 + i * 0.4)} L${w} ${h} L0 ${h} Z" fill="hsl(${h1},${55 - i * 10}%,${32 - i * 9}%)"/>`).join("")}`,
-  };
-  // No words on the art: the app shows each title beside it, and the phone's title page puts its own over it.
-  const text = "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs>`
-    + `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c2}"/><stop offset=".75" stop-color="${deep}"/></linearGradient>`
-    + `<radialGradient id="s"><stop offset="0" stop-color="${glow}"/><stop offset="1" stop-color="${c1}"/></radialGradient>`
-    + `<radialGradient id="v" cx=".5" cy=".4" r=".8"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".55"/></radialGradient>`
-    + `</defs><rect width="${w}" height="${h}" fill="url(#g)"/>${shapes[motif]}<rect width="${w}" height="${h}" fill="url(#v)"/>${text}</svg>`;
+/* ---------- Photos: CC0 photographs, in albums ---------- */
+
+// [album, day, picture, photographer, where it's from]
+const PHOTOS = [
+  ["Iceland","2026-10-11","https://cdn.stocksnap.io/img-thumbs/960w/AF9QPX5P5T.jpg","Joe deSousa","https://stocksnap.io/photo/waterfall-iceland-AF9QPX5P5T"],
+  ["Iceland","2026-10-12","https://cdn.stocksnap.io/img-thumbs/960w/C2T1SICGPF.jpg","Stefan Stefancik","https://stocksnap.io/photo/nature-aurora-C2T1SICGPF"],
+  ["Iceland","2026-10-13","https://cdn.stocksnap.io/img-thumbs/960w/UPH5IH4QQO.jpg","Sean O' Riordan","https://stocksnap.io/photo/winter-aurora-UPH5IH4QQO"],
+  ["Iceland","2026-10-14","https://cdn.stocksnap.io/img-thumbs/960w/EWT2VGAAS0.jpg","Vincent Guth","https://stocksnap.io/photo/aurora-green-EWT2VGAAS0"],
+  ["Iceland","2026-10-15","https://cdn.stocksnap.io/img-thumbs/960w/LO1V6XOYVA.jpg","Forrest Cavale","https://stocksnap.io/photo/aurora-green-LO1V6XOYVA"],
+  ["Iceland","2026-10-16","https://cdn.stocksnap.io/img-thumbs/960w/MBYQ4WWXQJ.jpg","Vincent Guth","https://stocksnap.io/photo/aurora-green-MBYQ4WWXQJ"],
+  ["Iceland","2026-10-17","https://cdn.stocksnap.io/img-thumbs/960w/JNMTVSOWB1.jpg","Tim Gouw","https://stocksnap.io/photo/waterfall-cliff-JNMTVSOWB1"],
+  ["Iceland","2026-10-18","https://cdn.stocksnap.io/img-thumbs/960w/6DND7ZF9R2.jpg","Nathan Anderson","https://stocksnap.io/photo/aurora-green-6DND7ZF9R2"],
+  ["Swiss Alps","2026-08-01","https://cdn.stocksnap.io/img-thumbs/960w/WL4Q1JLUDJ.jpg","Bonnie Moreland","https://stocksnap.io/photo/mountains-lake-WL4Q1JLUDJ"],
+  ["Swiss Alps","2026-08-02","https://cdn.stocksnap.io/img-thumbs/960w/KDQNVQNBYD.jpg","Bonnie Moreland","https://stocksnap.io/photo/mountains-lake-KDQNVQNBYD"],
+  ["Swiss Alps","2026-08-03","https://cdn.stocksnap.io/img-thumbs/960w/KN8PAB7LO6.jpg","Travel Adventures","https://stocksnap.io/photo/snowy-mountains-KN8PAB7LO6"],
+  ["Swiss Alps","2026-08-04","https://cdn.stocksnap.io/img-thumbs/960w/ZG0Z82WYGE.jpg","Bonnie Moreland","https://stocksnap.io/photo/snowy-mountains-ZG0Z82WYGE"],
+  ["Swiss Alps","2026-08-05","https://cdn.stocksnap.io/img-thumbs/960w/H2ALENWLHR.jpg","Sergei Gussev","https://stocksnap.io/photo/snowy-mountains-H2ALENWLHR"],
+  ["Swiss Alps","2026-08-06","https://cdn.stocksnap.io/img-thumbs/960w/6XLV1LZKED.jpg","Johannes Plenio","https://stocksnap.io/photo/sunlight-clouds-6XLV1LZKED"],
+  ["Swiss Alps","2026-08-07","https://cdn.stocksnap.io/img-thumbs/960w/GHDIEIU3J5.jpg","Bonnie Moreland","https://stocksnap.io/photo/sunset-water-GHDIEIU3J5"],
+  ["Swiss Alps","2026-08-08","https://cdn.stocksnap.io/img-thumbs/960w/JLQ6RNA4IB.jpg","Ian Livesey","https://stocksnap.io/photo/sunset-dawn-JLQ6RNA4IB"],
+  ["Goa","2026-06-21","https://cdn.stocksnap.io/img-thumbs/960w/AMXMQQWNQJ.jpg","Ken Cooper","https://stocksnap.io/photo/beach-sunset-AMXMQQWNQJ"],
+  ["Goa","2026-06-22","https://cdn.stocksnap.io/img-thumbs/960w/Y98XKZNQ63.jpg","Fré Sonneveld","https://stocksnap.io/photo/beach-sunset-Y98XKZNQ63"],
+  ["Goa","2026-06-23","https://cdn.stocksnap.io/img-thumbs/960w/E51N1IF81B.jpg","Kristin Hardwick","https://stocksnap.io/photo/beach-sunset-E51N1IF81B"],
+  ["Goa","2026-06-24","https://cdn.stocksnap.io/img-thumbs/960w/DULFWH1DHX.jpg","Elliott Chau","https://stocksnap.io/photo/beach-sunset-DULFWH1DHX"],
+  ["Goa","2026-06-25","https://cdn.stocksnap.io/img-thumbs/960w/0YJMZ7S8NH.jpg","Kristin Hardwick","https://stocksnap.io/photo/beach-sunset-0YJMZ7S8NH"],
+  ["Goa","2026-06-26","https://cdn.stocksnap.io/img-thumbs/960w/SOVI5WPLAM.jpg","Wyncliffe","https://stocksnap.io/photo/beach-sunset-SOVI5WPLAM"],
+  ["Goa","2026-06-27","https://cdn.stocksnap.io/img-thumbs/960w/LYPEC6VXUQ.jpg","Dana Tentis","https://stocksnap.io/photo/beach-sunset-LYPEC6VXUQ"],
+  ["Vermont","2025-10-11","https://cdn.stocksnap.io/img-thumbs/960w/2CH3OLNYOZ.jpg","Mary","https://stocksnap.io/photo/autumn-forest-2CH3OLNYOZ"],
+  ["Vermont","2025-10-12","https://cdn.stocksnap.io/img-thumbs/960w/L3G8OQESTP.jpg","Matt Moloney","https://stocksnap.io/photo/autumn-forest-L3G8OQESTP"],
+  ["Vermont","2025-10-13","https://cdn.stocksnap.io/img-thumbs/960w/KCZNDRYSHE.jpg","JJ Skys the Limit","https://stocksnap.io/photo/autumn-forest-KCZNDRYSHE"],
+  ["Vermont","2025-10-14","https://cdn.stocksnap.io/img-thumbs/960w/SD7NLE1ISK.jpg","Tricia Gray","https://stocksnap.io/photo/autumn-forest-SD7NLE1ISK"],
+  ["Vermont","2025-10-15","https://cdn.stocksnap.io/img-thumbs/960w/T23T6PWH3D.jpg","Elliott Chau","https://stocksnap.io/photo/morning-sunrise-T23T6PWH3D"],
+  ["Vermont","2025-10-16","https://cdn.stocksnap.io/img-thumbs/960w/N8FFPZPRV4.jpg","Matt Moloney","https://stocksnap.io/photo/autumn-forest-N8FFPZPRV4"],
+  ["Vermont","2025-10-17","https://cdn.stocksnap.io/img-thumbs/960w/FFPKH3BW7P.jpg","Tricia Gray","https://stocksnap.io/photo/autumn-forest-FFPKH3BW7P"],
+  ["Rajasthan","2025-12-21","https://cdn.stocksnap.io/img-thumbs/960w/16UVXU0SUJ.jpg","Rubén Bagüés","https://stocksnap.io/photo/nature-landscape-16UVXU0SUJ"],
+  ["Rajasthan","2025-12-22","https://cdn.stocksnap.io/img-thumbs/960w/LYIVN7RMQP.jpg","Lionello DelPiccolo","https://stocksnap.io/photo/nature-landscape-LYIVN7RMQP"],
+  ["Rajasthan","2025-12-23","https://cdn.stocksnap.io/img-thumbs/960w/6B157QDA6Q.jpg","Oday Hazeem","https://stocksnap.io/photo/nature-landscape-6B157QDA6Q"],
+  ["Rajasthan","2025-12-24","https://cdn.stocksnap.io/img-thumbs/960w/7C5AC54FE3.jpg","Fabio Rose","https://stocksnap.io/photo/sand-dunes-7C5AC54FE3"],
+  ["Rajasthan","2025-12-25","https://cdn.stocksnap.io/img-thumbs/960w/JK4GWJSWQD.jpg","Tyler Lastovich","https://stocksnap.io/photo/rocky-hills-JK4GWJSWQD"],
+  ["Rajasthan","2025-12-26","https://cdn.stocksnap.io/img-thumbs/960w/TKAW6HFXRV.jpg","The Lazy Artist Gallery","https://stocksnap.io/photo/couple-love-TKAW6HFXRV"],
+  ["City nights","2026-03-01","https://cdn.stocksnap.io/img-thumbs/960w/KDOIQSH4ZW.jpg","Verne Ho","https://stocksnap.io/photo/cityscape-skyline-KDOIQSH4ZW"],
+  ["City nights","2026-03-02","https://cdn.stocksnap.io/img-thumbs/960w/H01L2BILXC.jpg","Joey Kyber","https://stocksnap.io/photo/night-dark-H01L2BILXC"],
+  ["City nights","2026-03-03","https://cdn.stocksnap.io/img-thumbs/960w/P5M4OGVMEP.jpg","Ben Cheung","https://stocksnap.io/photo/architecture-buildings-P5M4OGVMEP"],
+  ["City nights","2026-03-04","https://cdn.stocksnap.io/img-thumbs/960w/T3106QPAFW.jpg","Zukiman Mohamad","https://stocksnap.io/photo/city-landscape-T3106QPAFW"],
+  ["City nights","2026-03-05","https://cdn.stocksnap.io/img-thumbs/960w/EFMLJD0R2I.jpg","Riku Lu","https://stocksnap.io/photo/buildings-skyline-EFMLJD0R2I"],
+  ["City nights","2026-03-06","https://cdn.stocksnap.io/img-thumbs/960w/4JV6F6555N.jpg","Anders Jildén","https://stocksnap.io/photo/newyork-city-4JV6F6555N"],
+  ["City nights","2026-03-07","https://cdn.stocksnap.io/img-thumbs/960w/ABQ2P11LPW.jpg","Sasha • Instagram.com/sanfrancisco","https://stocksnap.io/photo/architecture-buildings-ABQ2P11LPW"],
+  ["Croatia","2026-05-11","https://cdn.stocksnap.io/img-thumbs/960w/XIQF1MOR22.jpg","Milada Vigerova","https://stocksnap.io/photo/waterfall-river-XIQF1MOR22"],
+  ["Croatia","2026-05-12","https://cdn.stocksnap.io/img-thumbs/960w/M2JCZS62IJ.jpg","Bonnie Moreland","https://stocksnap.io/photo/waterfall-nature-M2JCZS62IJ"],
+  ["Croatia","2026-05-13","https://cdn.stocksnap.io/img-thumbs/960w/3H4LSAL57D.jpg","Luis Poletti","https://stocksnap.io/photo/iguazufalls-waterfalls-3H4LSAL57D"],
+  ["Croatia","2026-05-14","https://cdn.stocksnap.io/img-thumbs/960w/UPM8OPKZCT.jpg","Wil Stewart","https://stocksnap.io/photo/cliff-waterfall-UPM8OPKZCT"],
+  ["Croatia","2026-05-15","https://cdn.stocksnap.io/img-thumbs/960w/Q7STENMU1K.jpg","Elliott Chau","https://stocksnap.io/photo/waterfall-nature-Q7STENMU1K"],
+  ["Everyday","2026-11-01","https://cdn.stocksnap.io/img-thumbs/960w/ME0VNF7K74.jpg","Leeroy","https://stocksnap.io/photo/coffee-cafe-ME0VNF7K74"],
+  ["Everyday","2026-11-02","https://cdn.stocksnap.io/img-thumbs/960w/8LESCLX98V.jpg","Tadas Mikuckis","https://stocksnap.io/photo/coffee-cafe-8LESCLX98V"],
+  ["Everyday","2026-11-03","https://cdn.stocksnap.io/img-thumbs/960w/8PJPE1TJ8X.jpg","Chevanon","https://stocksnap.io/photo/coffee-cafe-8PJPE1TJ8X"],
+  ["Everyday","2026-11-04","https://cdn.stocksnap.io/img-thumbs/960w/452RWQUM4W.jpg","Ross Parmly","https://stocksnap.io/photo/coffee-cafe-452RWQUM4W"],
+  ["Everyday","2026-11-05","https://cdn.stocksnap.io/img-thumbs/960w/30CA0EE09A.jpg","Jay Mantri","https://stocksnap.io/photo/coffee-cafe-30CA0EE09A"],
+  ["Everyday","2026-11-06","https://cdn.stocksnap.io/img-thumbs/960w/VQ7MOYUFIE.jpg","Lesly Juarez","https://stocksnap.io/photo/coffee-cafe-VQ7MOYUFIE"],
+];
+
+/* ---------- The pictures, fetched once and kept ---------- */
+
+const CACHE = join(tmpdir(), "valt-showcase-cache");
+mkdirSync(CACHE, { recursive: true });
+const UA = { "User-Agent": "valt-showcase/1.0 (open-source README screenshots)" };
+const cached = async (key, url) => {
+  const f = join(CACHE, createHash("sha1").update(key).digest("hex"));
+  if (existsSync(f)) return readFileSync(f);
+  for (let i = 0; i < 4; i++) {
+    try { const r = await fetch(url, { headers: UA }); if (r.ok) { const b = Buffer.from(await r.arrayBuffer()); writeFileSync(f, b); return b; } } catch { /* again */ }
+    await sleep(3000 * (i + 1));
+  }
+  throw new Error("couldn't fetch " + url);
+};
+// The Commons files at 1280 px wide, with who made them and their licence.
+const commonsFiles = [...new Set(ALL.flatMap((x) => [x.poster, x.backdrop, ...(x.eps || []).map((e) => e[1])]))];
+const infoFile = join(CACHE, "commons-info.json");
+let info = existsSync(infoFile) ? JSON.parse(readFileSync(infoFile, "utf8")) : {};
+if (commonsFiles.some((f) => !info[f])) {
+  const r = await fetch("https://commons.wikimedia.org/w/api.php", { method: "POST", headers: { ...UA, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ action: "query", format: "json", prop: "imageinfo", iiprop: "url|extmetadata", iiurlwidth: "1280", titles: commonsFiles.map((f) => "File:" + f).join("|") }) });
+  const d = await r.json();
+  const norm = Object.fromEntries((d.query.normalized || []).map((n) => [n.to, n.from.slice(5)]));
+  for (const p of Object.values(d.query.pages)) {
+    const ii = p.imageinfo[0], m = ii.extmetadata;
+    info[norm[p.title] || p.title.slice(5)] = { url: ii.thumburl, page: ii.descriptionurl, licence: m.LicenseShortName?.value, artist: (m.Artist?.value || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() };
+  }
+  writeFileSync(infoFile, JSON.stringify(info));
 }
+const pictures = {};
+for (const f of commonsFiles) { pictures[f] = await cached(f, info[f].url); }
+const photoBytes = [];
+for (const [, , url] of PHOTOS) photoBytes.push(await cached(url, url));
+console.log("pictures ready");
+writeFileSync(join(OUT, "CREDITS.md"), `# Credits for the pictures
+
+The screens in the README show these works. Nothing else in them is real.
+
+## Films
+
+Blender Foundation open movies, from Wikimedia Commons:
+
+${ALL.map((x) => `- **${x.title}** (${x.year}): ${[...new Set([x.poster, x.backdrop, ...(x.eps || []).map((e) => e[1])])].map((f) => `[${f.replace(/_/g, " ")}](${info[f].page}), ${info[f].artist || "Blender Foundation"}, ${info[f].licence}`).join("; ")}`).join("\n")}
+
+## Photos
+
+All CC0 (public domain dedication):
+
+${PHOTOS.map(([album, , , who, from]) => `- ${album}: [${who}](${from})`).join("\n")}
+`);
 
 /* ---------- A made-up home's files ---------- */
 
@@ -100,15 +184,13 @@ writeFileSync(join(root, "Projects/Website/index.html"), "<h1>Hello</h1>\n");
 writeFileSync(join(root, "Backups/phone-contacts.vcf"), "BEGIN:VCARD\nFN:Example\nEND:VCARD\n");
 for (const [i, n] of ["Night drive", "Slow rain", "Blue hour"].entries()) writeFileSync(join(root, `Music/Late Night/0${i + 1} ${n}.mp3`), Buffer.alloc(2048));
 mkdirSync(join(root, ".nas_movies"), { recursive: true });
-for (const [t, y] of FILMS) {
-  mkdirSync(join(root, `.nas_movies/${t} (${y})`), { recursive: true });
-  writeFileSync(join(root, `.nas_movies/${t} (${y})/${t.replace(/ /g, ".")}.${y}.1080p.WEB-DL.mkv`), "film");
+for (const x of ALL.filter((a) => a.kind === "movie")) {
+  mkdirSync(join(root, `.nas_movies/${x.title} (${x.year})`), { recursive: true });
+  writeFileSync(join(root, `.nas_movies/${x.title} (${x.year})/${x.title.replace(/ /g, ".")}.${x.year}.1080p.WEB-DL.mkv`), "film");
 }
-for (const [t, , , , , , seasons, eps] of SERIES) {
-  for (let s = 1; s <= seasons; s++) {
-    mkdirSync(join(root, `.nas_tvshows/${t}/Season ${s}`), { recursive: true });
-    for (let e = 1; e <= eps; e++) writeFileSync(join(root, `.nas_tvshows/${t}/Season ${s}/${t.replace(/ /g, ".")}.S0${s}E${String(e).padStart(2, "0")}.1080p.mkv`), "ep");
-  }
+for (const x of ALL.filter((a) => a.kind === "tv")) {
+  mkdirSync(join(root, `.nas_tvshows/${x.title}/Season 1`), { recursive: true });
+  x.eps.forEach((_, e) => writeFileSync(join(root, `.nas_tvshows/${x.title}/Season 1/${x.title}.S01E0${e + 1}.1080p.mkv`), "ep"));
 }
 mkdirSync(state, { recursive: true });
 writeFileSync(join(state, "tmdb.json"), JSON.stringify({ key: "showcase" }));
@@ -182,111 +264,57 @@ const maybe = (expr, ms = 6000) => until(expr, "", ms).catch(() => {});
 const settle = () => ev("Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {})))");
 const shot = async (name) => { await settle(); await sleep(500); const r = await cdp("Page.captureScreenshot", { format: "png" }); writeFileSync(join(raw, name + ".png"), Buffer.from(r.result.data, "base64")); console.log("shot", name); };
 const phone = () => cdp("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 3, mobile: true });
-const desktop = () => cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
 await cdp("Page.enable"); await cdp("Runtime.enable");
 
 // The film database, answered here with the titles above.
+// What's shown first on the TV and in Discover.
+const TRENDING = ["Tears of Steel", "Caminandes", "Spring", "Sintel", "Cosmos Laundromat", "Charge", "Big Buck Bunny", "Elephants Dream", "Coffee Run", "Glass Half"];
+const ext = (f) => (/\.png$/i.test(f) ? "png" : "jpg");
+const served = {}; // the picture names the film database hands out, and their files
+const pic = (x, what, file) => { const n = `${slug(x.title)}-${what}.${ext(file)}`; served[n] = file; return "/" + n; };
 function filmDatabase(p) {
   const u = new URL(p.request.url);
   let type = "application/json", body;
-  const find = (q) => ALL.find((x) => slug(x.t[0]) === slug(q || ""));
-  const tmdb = (x) => {
-    const [title, year, vote, , , overview] = x.t;
-    const n = slug(title);
-    return { id: x.id, media_type: x.kind, [x.kind === "movie" ? "title" : "name"]: title, [x.kind === "movie" ? "release_date" : "first_air_date"]: `${year}-05-14`,
-      vote_average: vote, overview, poster_path: `/${n}.svg`, backdrop_path: `/${n}-b.svg`, genre_ids: [18, 878], original_language: "en" };
-  };
+  const find = (q) => ALL.find((x) => slug(x.title) === slug(q || ""));
+  const tmdb = (x) => ({ id: x.id, media_type: x.kind, [x.kind === "movie" ? "title" : "name"]: x.title, [x.kind === "movie" ? "release_date" : "first_air_date"]: `${x.year}-04-10`,
+    overview: x.overview, poster_path: pic(x, "p", x.poster), backdrop_path: pic(x, "b", x.backdrop), genre_ids: [16], original_language: "en" });
   if (u.pathname.endsWith("/api/suggest-key")) body = q({ key: "showcase" });
   else if (u.host === "api.themoviedb.org" && u.pathname.includes("/search/")) {
     const hit = find(u.searchParams.get("query"));
     body = q({ results: hit ? [tmdb(hit)] : [] });
   } else if (u.host === "api.themoviedb.org" && /trending|popular|top_rated|recommendations|similar|discover/.test(u.pathname)) {
-    body = q({ results: ALL.slice().reverse().map(tmdb) });
-  } else if (u.host === "api.themoviedb.org" && /\/(movie|tv)\/(\d+)\/season\/(\d+)$/.test(u.pathname)) {
-    const [, , tid, sn] = u.pathname.match(/\/(movie|tv)\/(\d+)\/season\/(\d+)$/);
-    const x = ALL.find((a) => a.id === +tid);
-    const names = ["Low Water", "The Keeper", "Lights Below", "Undertow", "A Minute Behind", "Salt Roads", "Static", "Northern Glass", "The Ninth Station", "Home Tide"];
-    body = q({ episodes: Array.from({ length: x?.t[7] || 8 }, (_, k) => ({ episode_number: k + 1, season_number: +sn, name: names[(k + +sn) % names.length], air_date: `${x?.t[1] || 2024}-0${1 + (k % 8)}-10`, runtime: 52, overview: "" })) });
+    body = q({ results: TRENDING.map(find).map(tmdb) });
+  } else if (u.host === "api.themoviedb.org" && /\/tv\/(\d+)\/season\/(\d+)$/.test(u.pathname)) {
+    const x = ALL.find((a) => a.id === +u.pathname.split("/")[4]);
+    body = q({ episodes: (x?.eps || []).map(([name, still], k) => ({ episode_number: k + 1, season_number: 1, name, air_date: `${x.year + k}-04-10`, runtime: 3, overview: "", still_path: pic(x, "e" + k, still) })) });
   } else if (u.host === "api.themoviedb.org" && /\/(movie|tv)\/(\d+)$/.test(u.pathname)) {
     const x = ALL.find((a) => a.id === +u.pathname.split("/").pop());
-    const base = x ? tmdb(x) : {};
-    body = q({ ...base, runtime: 112 + (x?.id % 7) * 6, genres: [{ id: 18, name: "Drama" }, { id: 878, name: "Science Fiction" }], tagline: "",
-      seasons: x?.kind === "tv" ? Array.from({ length: x.t[6] }, (_, k) => ({ season_number: k + 1, name: `Season ${k + 1}`, episode_count: x.t[7] })) : undefined,
-      credits: { cast: [] }, videos: { results: [] } });
+    body = q({ ...(x ? tmdb(x) : {}), runtime: x?.minutes, genres: (x?.genres || []).map((name, k) => ({ id: k + 1, name })), tagline: "",
+      seasons: x?.kind === "tv" ? [{ season_number: 1, name: "Season 1", episode_count: x.eps.length }] : undefined,
+      credits: { cast: [] }, videos: { results: [] }, images: { logos: [] } });
   } else if (u.host === "api.themoviedb.org") body = q({ results: [], episodes: [], cast: [] });
-  else { type = "image/svg+xml"; const n = u.pathname.split("/").pop().replace(".svg", ""); body = art(n.replace(/-b$/, ""), n.endsWith("-b")); }
+  else {
+    const n = u.pathname.split("/").pop();
+    type = n.endsWith(".png") ? "image/png" : "image/jpeg";
+    body = pictures[served[n]] || Buffer.alloc(0);
+  }
   ws.send(JSON.stringify({ id: ++id, method: "Fetch.fulfillRequest", params: { requestId: p.requestId, responseCode: 200,
     responseHeaders: [{ name: "Content-Type", value: type }, { name: "Access-Control-Allow-Origin", value: "*" }], body: Buffer.from(body).toString("base64") } }));
 }
 
-/* ---------- Photos, drawn in the browser: skies, mountains, sea, dunes, aurora ---------- */
+/* ---------- Photos, in their albums, dated by the day they were taken ---------- */
 
-await cdp("Page.navigate", { url: "about:blank" }); await sleep(300);
-const SCENES = [
-  ["dusk-peaks", "2026-10-18"], ["sea-dawn", "2026-10-18"], ["aurora", "2026-10-17"], ["mist-lake", "2026-10-17"], ["dunes", "2026-10-16"], ["sea-dusk", "2026-10-16"],
-  ["alpine", "2026-08-09"], ["mist-lake", "2026-08-09"], ["dusk-peaks", "2026-08-08"], ["sea-dawn", "2026-08-08"], ["night-stars", "2026-08-07"], ["dunes", "2026-08-07"],
-  ["sea-dusk", "2026-06-21"], ["alpine", "2026-06-21"], ["aurora", "2026-06-20"], ["dusk-peaks", "2026-06-20"], ["mist-lake", "2026-06-19"], ["night-stars", "2026-06-19"],
-  ["dunes", "2026-03-02"], ["sea-dawn", "2026-03-02"], ["alpine", "2026-03-01"], ["sea-dusk", "2026-03-01"], ["dusk-peaks", "2026-02-28"], ["aurora", "2026-02-27"],
-];
-const drawn = await ev(`(async () => {
-  const out = [];
-  const R = (s) => () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const ridge = (rnd, w, base, amp, rough) => { let pts = [[0, base], [w, base]];
-    for (let d = 0; d < 8; d++) { const next = []; for (let i = 0; i < pts.length - 1; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
-      next.push(pts[i], [(x1 + x2) / 2, (y1 + y2) / 2 + (rnd() - 0.5) * amp * Math.pow(rough, d)]); } next.push(pts[pts.length - 1]); pts = next; }
-    return pts; };
-  const PAL = {
-    "dusk-peaks": { sky: ["#1b1f4b", "#a8486a", "#ffb067"], sun: "#ffd29a", hills: ["#5a3a63", "#3a2748", "#22162d", "#120b19"] },
-    "sea-dawn": { sky: ["#3d6fa8", "#f4a6a0", "#ffe0b5"], sun: "#fff1d6", sea: ["#b88d9c", "#2f4b74"], hills: ["#6e6a8c"] },
-    "sea-dusk": { sky: ["#10173a", "#d24d57", "#ffb24d"], sun: "#ffdf9e", sea: ["#c46a4a", "#1b1d3a"], hills: [] },
-    "aurora": { sky: ["#020615", "#06203a", "#0c3a4a"], aurora: true, hills: ["#0a1a24", "#050c12"], stars: true },
-    "mist-lake": { sky: ["#7f9cb8", "#c9d7e2", "#eef2f4"], hills: ["#9fb2c4", "#7b90a5", "#4f6578"], lake: true, mist: true },
-    "dunes": { sky: ["#f6b36b", "#ffd9a0", "#fff0d4"], sun: "#fffaf0", dunes: ["#e3924d", "#c9733a", "#a4552a", "#7a3b1d"] },
-    "alpine": { sky: ["#2f6fb8", "#7fb3e6", "#d8ecfb"], hills: ["#e9f1f8", "#8aa4bd", "#3f5b49", "#22362a"], snow: true },
-    "night-stars": { sky: ["#01020a", "#0b1030", "#2a2058"], stars: true, milky: true, hills: ["#0d0b1e", "#05040c"] },
-  };
-  for (const [k, [kind, day]] of ${q(SCENES)}.entries()) {
-    const portrait = k % 5 === 3, W = portrait ? 1200 : 1800, H = portrait ? 1800 : 1200;
-    const c = new OffscreenCanvas(W, H), g = c.getContext("2d"), rnd = R(k * 7919 + 13), P = PAL[kind];
-    const hz = H * (kind === "dunes" ? 0.55 : 0.6);
-    const sky = g.createLinearGradient(0, 0, 0, hz); P.sky.forEach((col, i) => sky.addColorStop(i / (P.sky.length - 1), col));
-    g.fillStyle = sky; g.fillRect(0, 0, W, H);
-    if (P.stars) for (let i = 0; i < 900; i++) { g.fillStyle = "rgba(255,255,255," + (0.2 + rnd() * 0.8) + ")"; const r = rnd() * 1.6; g.beginPath(); g.arc(rnd() * W, rnd() * hz, r, 0, 7); g.fill(); }
-    if (P.milky) { g.save(); g.translate(W * 0.5, hz * 0.45); g.rotate(-0.5); const m = g.createRadialGradient(0, 0, 10, 0, 0, W * 0.6); m.addColorStop(0, "rgba(200,190,255,.35)"); m.addColorStop(1, "rgba(200,190,255,0)"); g.fillStyle = m; g.scale(1, 0.22); g.beginPath(); g.arc(0, 0, W * 0.6, 0, 7); g.fill(); g.restore(); }
-    if (P.aurora) for (let b = 0; b < 3; b++) for (let x = 0; x < W; x += 3) {
-      const y = hz * (0.25 + 0.12 * b) + Math.sin(x / (180 + b * 60) + b) * 60 + Math.sin(x / 47) * 12;
-      const a = g.createLinearGradient(0, y, 0, y + 260 + b * 60); a.addColorStop(0, "rgba(90,255,170,0)"); a.addColorStop(0.3, b === 1 ? "rgba(160,110,255,.22)" : "rgba(80,255,170,.22)"); a.addColorStop(1, "rgba(80,255,170,0)");
-      g.fillStyle = a; g.fillRect(x, y, 3, 320 + b * 60); }
-    if (P.sun) { const sx = W * (0.35 + rnd() * 0.3), sy = hz - H * 0.07; const s = g.createRadialGradient(sx, sy, 0, sx, sy, W * 0.4); s.addColorStop(0, P.sun); s.addColorStop(0.06, P.sun); s.addColorStop(0.07, "rgba(255,230,190,.45)"); s.addColorStop(1, "rgba(255,200,150,0)"); g.fillStyle = s; g.fillRect(0, 0, W, H); }
-    (P.hills || []).forEach((col, i) => { const n = P.hills.length; const pts = ridge(rnd, W, hz - H * (0.18 - i * 0.06) * (P.lake ? 0.6 : 1), H * (0.32 - i * 0.05), 0.55);
-      g.fillStyle = col; g.beginPath(); g.moveTo(0, H); pts.forEach(([x, y]) => g.lineTo(x, y)); g.lineTo(W, H); g.fill();
-      if (P.snow && i === 0) { g.save(); g.clip(); const sn = g.createLinearGradient(0, hz - H * 0.4, 0, hz - H * 0.05); sn.addColorStop(0, "#ffffff"); sn.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = sn; g.fillRect(0, 0, W, H); g.restore(); }
-      if (P.mist) { const m = g.createLinearGradient(0, hz - H * 0.15, 0, hz + H * 0.05); m.addColorStop(0, "rgba(240,244,247,0)"); m.addColorStop(1, "rgba(240,244,247," + (0.55 - i * 0.1) + ")"); g.fillStyle = m; g.fillRect(0, hz - H * 0.3, W, H * 0.4); } });
-    if (P.sea) { const s = g.createLinearGradient(0, hz, 0, H); s.addColorStop(0, P.sea[0]); s.addColorStop(1, P.sea[1]); g.fillStyle = s; g.fillRect(0, hz, W, H - hz);
-      for (let i = 0; i < 260; i++) { const y = hz + Math.pow(rnd(), 1.8) * (H - hz); g.fillStyle = "rgba(255,240,220," + (0.05 + rnd() * 0.2) + ")"; g.fillRect(rnd() * W, y, 20 + rnd() * 160 * (y - hz) / (H - hz), 1 + (y - hz) / 300); } }
-    if (P.lake) { g.save(); g.translate(0, hz * 2 + H * 0.02); g.scale(1, -1); g.globalAlpha = 0.55; g.drawImage(c, 0, 0, W, hz, 0, 0, W, hz); g.restore(); g.fillStyle = "rgba(60,80,100,.25)"; g.fillRect(0, hz + H * 0.01, W, H); }
-    if (P.dunes) P.dunes.forEach((col, i) => { g.fillStyle = col; g.beginPath(); g.moveTo(0, H); const y0 = hz + i * H * 0.1; for (let x = 0; x <= W; x += 20) g.lineTo(x, y0 + Math.sin(x / (260 + i * 90) + i * 2 + rnd()) * H * 0.05); g.lineTo(W, H); g.fill(); });
-    if (!P.sea && !P.lake && !P.dunes && P.hills?.length) { g.fillStyle = P.hills[P.hills.length - 1]; g.fillRect(0, H * 0.9, W, H); }
-    const v = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, "rgba(0,0,0,.35)"); g.fillStyle = v; g.fillRect(0, 0, W, H);
-    const img = g.getImageData(0, 0, W, H), d = img.data; for (let i = 0; i < d.length; i += 4) { const n = (rnd() - 0.5) * 10; d[i] += n; d[i + 1] += n; d[i + 2] += n; } g.putImageData(img, 0, 0);
-    const blob = await c.convertToBlob({ type: "image/png" }); // PNG: thumbnails of it need no JPEG tools
-    const bytes = new Uint8Array(await blob.arrayBuffer()); let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    out.push(btoa(s));
-  }
-  return out;
-})()`);
-const albums = { "2026-10": "Iceland", "2026-08": "Dolomites", "2026-06": "Summer", "2026-03": "Coast", "2026-02": "Coast" };
-SCENES.forEach(([, day], k) => {
-  const dir = join(root, "Photos", albums[day.slice(0, 7)]);
+PHOTOS.forEach(([album, day], k) => {
+  const dir = join(root, "Photos", album);
   mkdirSync(dir, { recursive: true });
-  const hh = String(7 + (k % 12)).padStart(2, "0");
-  writeFileSync(join(dir, `IMG_${day.replace(/-/g, "")}_${hh}${String(10 + k).padStart(2, "0")}21.png`), Buffer.from(drawn[k], "base64"));
+  const at = new Date(`${day}T${String(8 + (k % 10)).padStart(2, "0")}:${String((k * 7) % 60).padStart(2, "0")}:00`);
+  const file = join(dir, `IMG_${day.replace(/-/g, "")}_${String(100000 + k * 731).slice(-6)}.jpg`);
+  writeFileSync(file, photoBytes[k]);
+  utimesSync(file, at, at);
 });
-// A few in other folders too, so each folder's card shows what's in it (dated January, below what the Gallery shows).
-for (const [k, to] of [[3, "Music/Late Night/IMG_20260111_101500.png"], [6, "Projects/Garden shed/IMG_20260110_120000.png"], [1, "Documents/Travel/IMG_20260109_090000.png"], [10, "Backups/IMG_20260108_220000.png"]]) writeFileSync(join(root, to), Buffer.from(drawn[k], "base64"));
-console.log("drew", drawn.length, "photos");
-
-const server = spawn(bin, ["-dev", "-require-mount=false", "-root", root, "-state", state, "-addr", "127.0.0.1:" + PORT], { stdio: "ignore" });
+console.log("placed", PHOTOS.length, "photos");
+// Without the Pi's JPEG tools (they need Linux's ionice), so previews come from Go's own decoder anywhere.
+const server = spawn(bin, ["-dev", "-require-mount=false", "-root", root, "-state", state, "-addr", "127.0.0.1:" + PORT], { stdio: "ignore", env: { ...process.env, PATH: "/usr/bin:/bin" } });
 started.push(server);
 for (let i = 0; i < 60; i++) { try { await fetch(BASE); break; } catch { await sleep(250); } }
 const post = (p, body) => fetch(BASE + p, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE.slice(0, -1), "X-Vault": "1" }, body: q(body) });
@@ -306,17 +334,18 @@ await until(`document.querySelectorAll('.gallery img, .tl img, img').length>=10`
 await sleep(3500); await shot("gallery");
 
 // Something half watched, for Continue watching.
-await post("api/progress", { path: `.nas_movies/Orbit Part Two (2024)/Orbit.Part.Two.2024.1080p.WEB-DL.mkv`, position: 2900, duration: 7400 });
-await post("api/progress", { path: `.nas_tvshows/Driftline/Season 1/Driftline.S01E03.1080p.mkv`, position: 1200, duration: 3100 });
+await post("api/progress", { path: `.nas_movies/Sintel (2010)/Sintel.2010.1080p.WEB-DL.mkv`, position: 380, duration: 888 });
+await post("api/progress", { path: `.nas_tvshows/Caminandes/Season 1/Caminandes.S01E02.1080p.mkv`, position: 60, duration: 146 });
+await post("api/progress", { path: `.nas_movies/Spring (2019)/Spring.2019.1080p.WEB-DL.mkv`, position: 300, duration: 464 });
 await cdp("Page.navigate", { url: BASE + "#/library/mine" });
 await until(`document.querySelectorAll('.title-card img').length>=6`, "posters", 30000);
 await sleep(3000); await shot("library");
 
-await ev(`[...document.querySelectorAll('.title-card')].find(c=>/Lanternfall/.test(c.textContent))?.click()`);
+await ev(`[...document.querySelectorAll('.title-card')].find(c=>/Tears of Steel/.test(c.textContent))?.click()`);
 await sleep(3500); await shot("title");
 
 await cdp("Page.navigate", { url: BASE + "#/library/mine" }); await sleep(1500);
-await ev(`[...document.querySelectorAll('.title-card')].find(c=>/Driftline/.test(c.textContent))?.click()`);
+await ev(`[...document.querySelectorAll('.title-card')].find(c=>/Caminandes/.test(c.textContent))?.click()`);
 await sleep(3500); await shot("series");
 
 await cdp("Page.navigate", { url: BASE + "#/home" });
@@ -333,13 +362,27 @@ await sleep(1500); await shot("nas");
 await cdp("Page.navigate", { url: BASE + "#/shared" }); await sleep(2500); await shot("shared");
 
 await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
-await desktop();
-await cdp("Page.navigate", { url: BASE + "#/library/mine" });
-await until(`document.querySelectorAll('.title-card img').length>=6`, "desktop posters", 30000);
-await sleep(3000); await shot("desktop-library");
-await cdp("Page.navigate", { url: BASE + "#/photos" }); await sleep(4000); await shot("desktop-gallery");
-await cdp("Page.navigate", { url: BASE + "#/home" }); await sleep(800);
-await ev(`document.querySelector('.hm-nas')?.click()`); await sleep(2500); await shot("desktop-nas");
+
+// The TV: the same page as the Android TV app shows it, driven with a remote's keys.
+await cdp("Emulation.setDeviceMetricsOverride", { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.search.includes("tv")) window.VaultApp = { tv: () => true, version: () => 99, play: () => {} };` });
+const key = async (k, code, n = 1) => { for (let i = 0; i < n; i++) { for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: code }); await sleep(350); } };
+const K = { up: ["ArrowUp", 38], down: ["ArrowDown", 40], left: ["ArrowLeft", 37], right: ["ArrowRight", 39], ok: ["Enter", 13] };
+const press = (k, n) => key(...K[k], n);
+const menu = async (label) => { // up to the menu, along to the screen, and down into it
+  await press("up", 4);
+  const at = await ev(`[...document.querySelectorAll(".tv-pill")].findIndex((p)=>p.getAttribute("aria-label")===${q(label)})`);
+  const now = await ev(`[...document.querySelectorAll(".tv-pill")].findIndex((p)=>p.classList.contains("on"))`);
+  await press(at > now ? "right" : "left", Math.abs(at - now)); await sleep(1200); await press("down"); await sleep(1500);
+};
+await cdp("Page.navigate", { url: BASE + "?tv" });
+await until(`!!document.querySelector(".tv-hero h1")?.textContent`, "the TV's home", 20000);
+await sleep(5000); await shot("tv-home");
+await press("down", 2); await sleep(2500); await shot("tv-rows");
+await menu("Films & Series"); await sleep(2500); await shot("tv-films");
+await menu("Photos"); await sleep(3000); await press("down"); await sleep(2000); await shot("tv-photos");
+await menu("House"); await sleep(2500); await press("right", 2); await sleep(800); await shot("tv-house");
+await menu("NAS"); await sleep(3000); await shot("tv-nas");
 
 console.log("raw screens in", raw);
 
@@ -383,24 +426,23 @@ const compose = async (name, w, h, html) => {
   console.log("composed", name);
 };
 const glow = (a, b) => `radial-gradient(1100px 620px at 50% 0%, ${a}, transparent 70%), radial-gradient(900px 500px at 50% 110%, ${b}, transparent 70%), #000`;
+// A TV: the screen in a thin black frame, standing on a slim foot.
+const tvEl = (n, w, extra = "") => `<div class="tv" style="width:${w}px;${extra}"><div class="tvs"><img src="${src(n)}"></div><b></b></div>`;
+const style = `<style>
+  .tv { position: relative; flex: none; }
+  .tvs { padding: 7px; border-radius: 14px; background: #050506; box-shadow: 0 0 0 1px #2c2c30, 0 50px 120px rgba(0,0,0,.7); }
+  .tvs img { display: block; width: 100%; border-radius: 6px; }
+  .tv b { display: block; width: 26%; height: 8px; margin: 0 auto; border-radius: 0 0 8px 8px; background: linear-gradient(#2a2a2e, #111); }
+  .duo { position: relative; display: flex; justify-content: center; align-items: flex-end; }
+  .duo .phone { position: absolute; right: 46px; bottom: -14px; width: 236px; }
+</style>`;
+const duo = (tv, ph, w = 960) => `${style}<div class="duo" style="margin-top:46px;width:1280px">${tvEl(tv, w, "margin-right:230px")}${phoneEl(ph)}</div>`;
 
-await compose("hero", 1280, 760, page(1280, 760, glow("rgba(64,96,255,.38)", "rgba(255,120,40,.16)"), `
-  <div style="display:flex;align-items:center;gap:18px;margin-top:58px"><img src="file://${icon}" style="width:64px;height:64px;border-radius:15px">
-    <span style="font-size:58px;font-weight:700;letter-spacing:-1.5px">V-alt</span></div>
-  <p style="margin-top:12px;font-size:23px;color:#a1a1a6;letter-spacing:-.2px">Your own cloud, on a Raspberry Pi. Files, photos, films and your home, in one app.</p>
-  <div class="row" style="margin-top:50px;align-items:flex-start">
-    ${phoneEl("photos-shot", "transform:translateY(60px) scale(.92)")}${phoneEl("library")}${phoneEl("home", "transform:translateY(60px) scale(.92)")}
-  </div>`.replace("photos-shot", "gallery")));
-
-await compose("media", 1280, 800, page(1280, 800, glow("rgba(255,110,40,.22)", "rgba(120,60,255,.14)"),
-  `<div class="row" style="margin-top:56px">${phoneEl("library")}${phoneEl("title")}${phoneEl("series")}</div>`));
-await compose("photos", 1280, 800, page(1280, 800, glow("rgba(255,150,120,.2)", "rgba(60,140,255,.16)"),
-  `<div class="row" style="margin-top:56px">${phoneEl("files")}${phoneEl("gallery")}</div>`));
-await compose("home", 1280, 800, page(1280, 800, glow("rgba(255,180,90,.2)", "rgba(90,120,255,.16)"),
-  `<div class="row" style="margin-top:56px">${phoneEl("home")}${phoneEl("light")}${phoneEl("nas")}</div>`));
-for (const n of ["desktop-library"]) {
-  await compose(n, 1280, 820, page(1280, 820, glow("rgba(64,96,255,.26)", "rgba(255,120,40,.1)"),
-    `<div class="browser" style="width:1120px;margin-top:50px"><div class="bar"><b style="background:#ff5f57"></b><b style="background:#febc2e"></b><b style="background:#28c840"></b>
-      <span class="url">nas.your-tailnet.ts.net</span></div><img src="${src(n)}"></div>`));
-}
+await compose("hero", 1280, 760, page(1280, 760, glow("rgba(90,120,255,.34)", "rgba(255,140,60,.14)"), `
+  <div style="display:flex;align-items:center;gap:16px;margin-top:46px"><img src="file://${icon}" style="width:56px;height:56px;border-radius:13px">
+    <span style="font-size:50px;font-weight:700;letter-spacing:-1.4px">V-alt</span></div>
+  ${duo("tv-rows", "library")}`));
+await compose("media", 1280, 650, page(1280, 650, glow("rgba(80,140,255,.24)", "rgba(255,110,40,.12)"), duo("tv-films", "title")));
+await compose("photos", 1280, 650, page(1280, 650, glow("rgba(120,200,255,.2)", "rgba(80,255,170,.1)"), duo("tv-photos", "gallery")));
+await compose("home", 1280, 650, page(1280, 650, glow("rgba(255,90,120,.22)", "rgba(90,120,255,.16)"), duo("tv-house", "nas")));
 process.exit(0);
