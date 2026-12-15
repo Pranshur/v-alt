@@ -2,8 +2,9 @@
 // in order, and why nothing is moving when nothing is. Everyone sees the same, so nobody asks twice.
 import { get } from "./data.svelte.js";
 
-// mac: the Mac helper converting a film's picture for older Chromecast devices ({ path, stage, done, paused, why }), if it is.
-export const conv = $state({ now: null, mac: null, queue: [], wait: "soon", temp: null, night: false, startAt: 48, pauseAt: 54 });
+// helpers: devices (phones lent to the NAS, the Mac) converting films' pictures for older Chromecast devices, each
+// { path, stage, done, paused, why, device }.
+export const conv = $state({ now: null, helpers: [], queue: [], wait: "soon", temp: null, night: false, startAt: 48, pauseAt: 54 });
 
 let timer = null;
 let users = 0;
@@ -32,12 +33,12 @@ async function load() {
   clearTimeout(timer);
   last = Date.now();
   try {
-    Object.assign(conv, { now: null, mac: null, queue: [], wait: "soon", temp: null, night: false, startAt: 48, pauseAt: 54 }, await get("api/everywhere/status"));
+    Object.assign(conv, { now: null, helpers: [], queue: [], wait: "soon", temp: null, night: false, startAt: 48, pauseAt: 54 }, await get("api/everywhere/status"));
     note();
   } catch {
     /* tried again shortly */
   }
-  if (users) timer = setTimeout(load, conv.now || conv.mac || conv.queue.length ? 4000 : 30000);
+  if (users) timer = setTimeout(load, conv.now || conv.helpers?.length || conv.queue.length ? 4000 : 30000);
 }
 
 // watchConversions keeps the status fresh while a page shows it; the function it gives back stops that.
@@ -60,20 +61,27 @@ const same = (a, b) => a === b || base(a) === base(b);
 // ("waiting" asked for by hand, "auto" nightly) }, or null.
 export function convOf(path) {
   if (!path) return null;
-  if (conv.mac && same(conv.mac.path, path)) return { kind: "now", on: "mac", ...conv.mac };
+  const h = (conv.helpers || []).find((x) => same(x.path, path));
+  if (h) return { kind: "now", on: "helper", ...h };
   if (conv.now && same(conv.now.path, path)) return { kind: "now", ...conv.now };
   const i = conv.queue.findIndex((q) => same(q.path, path));
   return i < 0 ? null : { kind: "queued", pos: i, how: conv.queue[i].how };
 }
 
+// deviceName keeps a device's name short enough for a line.
+const deviceName = (d) => (!d ? "a phone" : d.length > 16 ? d.slice(0, 15) + "…" : d);
+
 // convLine says it in a few words: "42% · 6 min left", "Queued · drive 51°, starts at 48°", "Queued · tonight".
 export function convLine(st) {
   if (!st) return "";
-  // On the Mac, for older Chromecast devices: what it's doing, or why it's waiting ("Mac in use", "on battery").
-  if (st.on === "mac") {
+  // On a phone (or the Mac), for older Chromecast devices: what it's doing, or why it's waiting; then the NAS
+  // adding the sound.
+  if (st.on === "helper") {
     const pct = Math.floor((st.done || 0) * 100);
-    if (st.paused) return `On Mac · waiting, ${st.why || "Mac busy"}`;
-    return { downloading: `On Mac · fetching ${pct}%`, uploading: `On Mac · sending back ${pct}%` }[st.stage] || `On Mac · converting ${pct}%`;
+    const on = `On ${deviceName(st.device)}`;
+    if (st.stage === "finishing") return `Finishing · ${pct}%`;
+    if (st.paused) return `${on} · waiting${st.why ? `, ${st.why}` : ""}`;
+    return { downloading: `${on} · fetching ${pct}%`, uploading: `${on} · sending ${pct}%` }[st.stage] || `${on} · converting ${pct}%`;
   }
   if (st.kind === "now") {
     if (st.paused) return { hot: `Paused · drive ${conv.temp}°, resumes at ${conv.startAt}°`, watching: "Paused · someone's watching", previews: "Paused · making previews", disk: "Paused · drive in use" }[st.why] || "Paused · NAS busy";

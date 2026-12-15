@@ -12,13 +12,13 @@ import "strings"
 // memberAnswered says whether the owner's V-alt answers this route itself for someone let in, given what they were
 // given.
 func memberAnswered(m member, route string) bool {
-	return (m.Media && memberTorrentRoutes[route]) || (m.Home && memberHomeRoutes[route]) || memberShareRoutes[route]
+	return (m.Media && (memberTorrentRoutes[route] || memberHelperRoutes[route])) || (m.Home && memberHomeRoutes[route]) || memberShareRoutes[route]
 }
 
 // ownerOnly lists what a person's Vault doesn't offer: downloads, search, the NAS's health, notifications, the TV
 // library and managing people.
 var ownerOnly = []string{"/api/torrent", "/api/sites", "/api/health", "/api/push", "/api/notifications",
-	"/api/people", "/api/shares", "/api/cast", "/api/settings", "/api/links", "/api/netdrives", "/api/backup", "/api/care", "/api/home", "/api/addons", "/api/everywhere"}
+	"/api/people", "/api/shares", "/api/cast", "/api/settings", "/api/links", "/api/netdrives", "/api/backup", "/api/care", "/api/home", "/api/addons", "/api/everywhere", "/api/helper"}
 
 func isOwnerOnly(p string) bool {
 	if p == "/api/cast/link" || p == "/api/everywhere/status" {
@@ -38,6 +38,13 @@ var memberTorrentRoutes = map[string]bool{
 	"GET /api/sites": true, "GET /api/torrent-search": true, "GET /api/subtitles/fetch": true, "POST /api/subtitles/fetch": true, "POST /api/torrent-search/get": true, "GET /api/torrents": true,
 	// Casting to a TV off the tailnet: the film by a link, and made ready for the TV if it must be.
 	"POST /api/cast/link": true, "POST /api/cast/prepare": true, "GET /api/cast/prepare": true, "POST /api/cast/report": true,
+}
+
+// Someone with the film and series library lends their phones to convert it: joining, and a phone's own requests,
+// answered by the owner's Vault.
+var memberHelperRoutes = map[string]bool{
+	"GET /api/helpers": true, "POST /api/helpers/join": true, "GET /api/helper/next": true, "GET /api/helper/file": true,
+	"POST /api/helper/progress": true, "POST /api/helper/failed": true, "POST /api/helper/release": true, "PUT /api/helper/picture": true,
 }
 
 // Someone given the house can use what's set up in it: lights, the AC, remote buttons, and keeping a look they

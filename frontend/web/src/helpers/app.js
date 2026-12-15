@@ -7,7 +7,7 @@ import { fileURL, get, ui } from "./data.svelte.js";
 // The page asks the app: app.<method>(...), on window.VaultApp (MainActivity.Bridge). Older apps lack the newer
 // methods, so ask appCan("method") first:
 //   version() tv() play(json) installUpdate(url) notices() setNotices(on) download(json) downloads()
-//   openDownloads() about() castNow() castToggle() castOpen() connect(text)
+//   openDownloads() about() castNow() castToggle() castOpen() connect(text) lending() setLendBattery(pct) setLendSlow(mbps)
 //
 // The app tells the page: window.vault<Name>(...) (MainActivity.callPage), set here with fromApp(name, fn):
 //   Back() -> whether the page closed something (TV remote)   Resumed()            Cast(state|null)

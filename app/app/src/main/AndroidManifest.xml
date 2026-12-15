@@ -12,6 +12,9 @@
     <!-- V-alt's notifications, asked for only when they're turned on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Lending the phone to the NAS: converting films while it charges, which Android starts only for an app it
+         doesn't hold back in the background. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Updating itself from the NAS, in the app. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Saving downloads to Downloads, on Android 9 and older. -->
@@ -20,6 +23,8 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- Plain HTTP: only a lent device speaking to its NAS's helpers' port on the home network, with its own key
+         (whose address differs on every home). V-alt itself is only ever opened over https. -->
     <application
         android:label="V-alt"
         android:icon="@mipmap/ic_launcher"
@@ -27,6 +32,7 @@
         android:banner="@drawable/banner"
         android:theme="@style/Vault"
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true">
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
@@ -76,6 +82,14 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".HelperService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".HelperJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".Updater$Done"
             android:exported="false" />

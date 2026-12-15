@@ -359,10 +359,8 @@ func (s *server) everywhereStatus() map[string]any {
 	if hasTemp {
 		out["temp"] = temp
 	}
-	// The Mac helper converting a film's picture, if it's at it.
-	if m := macStatus(dir); m != nil {
-		out["mac"] = m
-	}
+	// Helpers (the Mac, phones) converting films' pictures, if any are at it.
+	out["helpers"] = helpersStatus(dir)
 	return out
 }
 

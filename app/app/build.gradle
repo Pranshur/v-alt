@@ -15,8 +15,8 @@ android {
         applicationId 'io.github.pranshur.valt'
         minSdk 26
         targetSdk 34
-        versionCode 28
-        versionName '1.27'
+        versionCode 29
+        versionName '1.28'
         // A V-alt address to start with, for one's own builds (build.sh passes it from deploy.env); empty in a
         // public build, which asks, or is given it by the web app.
         buildConfigField 'String', 'VAULT_URL', "\"${project.findProperty('valtServer') ?: ''}\""
@@ -70,6 +70,10 @@ android {
 dependencies {
     // VLC: plays every kind of film and series file on the phone itself.
     implementation 'org.videolan.android:libvlc-all:3.7.2'
+    // The phone's own video chip converts films for the NAS (decoders and encoders through MediaCodec).
+    implementation 'androidx.media3:media3-transformer:1.4.1'
+    implementation 'androidx.media3:media3-effect:1.4.1'
+    implementation 'androidx.media3:media3-common:1.4.1'
     // Google Cast: the TV plays the film from V-alt itself, the phone being only its remote.
     implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
     implementation 'androidx.mediarouter:mediarouter:1.7.0'

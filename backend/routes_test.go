@@ -17,13 +17,17 @@ func TestRoutePolicy(t *testing.T) {
 		{home, "POST /api/home/learn", false}, // setting the house up stays the owner's
 		{plain, "GET /api/shares", true},
 		{plain, "GET /app/vault.apk", true},
-		{plain, "GET /api/list", false}, // their own files: their own V-alt
+		{plain, "GET /api/list", false},         // their own files: their own V-alt
+		{media, "POST /api/helpers/join", true}, // the film and series library comes with lending a phone to it
+		{media, "PUT /api/helper/picture", true},
+		{plain, "POST /api/helpers/join", false},
+		{media, "POST /api/helpers/leave", false}, // taking a phone back is the owner's
 	} {
 		if memberAnswered(c.m, c.route) != c.here {
 			t.Errorf("%+v %s: answered by the owner's V-alt = %v", c.m, c.route, !c.here)
 		}
 	}
-	for p, want := range map[string]bool{"/api/torrents": true, "/api/health": true, "/api/cast/link": false, "/api/everywhere/status": false, "/api/list": false} {
+	for p, want := range map[string]bool{"/api/torrents": true, "/api/health": true, "/api/cast/link": false, "/api/everywhere/status": false, "/api/list": false, "/api/helper/next": true, "/api/helpers": true} {
 		if isOwnerOnly(p) != want {
 			t.Errorf("owner only %s: want %v", p, want)
 		}

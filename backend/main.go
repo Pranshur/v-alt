@@ -397,6 +397,12 @@ func (s *server) routes() http.Handler {
 	api("GET /api/subtitles", s.handleSubtitles)
 	api("GET /api/everywhere", s.handleEverywhere)
 	api("GET /api/everywhere/status", s.handleEverywhereStatus)
+	api("GET /api/helpers", s.handleHelpers)
+	api("POST /api/helpers/join", s.handleHelperJoin)
+	api("POST /api/helpers/leave", s.handleHelperLeave)
+	for route, fn := range s.helperRoutes() {
+		api(route, s.overTailnet(fn))
+	}
 	api("GET /api/mylist", s.handleMyList)
 	api("POST /api/mylist", s.handleMyListSet)
 	api("POST /api/everywhere", s.handleEverywhereAsk)

@@ -3,6 +3,7 @@
   // share, with who's in each. Anyone on the NAS can share their folders; the owner also sees the shares between others.
   import Skeleton from "../common/Skeleton.svelte";
   import Credits from "../common/Credits.svelte";
+  import ThisPhone from "../common/ThisPhone.svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
   import { bytes, failed, get, post, toast, ui } from "../../helpers/data.svelte.js";
@@ -291,6 +292,7 @@
       {/each}
     </div>
   {/if}
+  <ThisPhone />
   <Credits />
 {:else}
   <Skeleton kind="rows" />
