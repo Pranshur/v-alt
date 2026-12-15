@@ -31,6 +31,12 @@ export function qualitiesOf(list, order = bySharing) {
 // The quality offered first: Full HD where there is one.
 export const suggestedQuality = (qs) => (qs.find((q) => q.res === "1080p") || qs[0])?.res;
 
+// The one download to take when nobody picks: the best of the suggested quality.
+export const bestOf = (list, order = bySharing) => {
+  const qs = qualitiesOf(list, order);
+  return qs.find((q) => q.res === suggestedQuality(qs))?.list[0] || null;
+};
+
 // What a quality's downloads cost: "1.4 GB", or "1.4 GB – 2.1 GB".
 export const sizeSpan = (q) => (!q.max ? "" : q.min === q.max ? bytes(q.min) : `${bytes(q.min)} – ${bytes(q.max)}`);
 
