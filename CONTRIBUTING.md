@@ -35,7 +35,7 @@ Signed-off-by: Your Name <you@example.com>
 ```
 
 By contributing, you license your change under the GNU AGPL version 3 (`AGPL-3.0-only`), including the additional
-permission for the Google Play services libraries described in the README.
+permission for the Google Play services libraries described in `NOTICE.md`.
 
 ## Reporting security problems
 

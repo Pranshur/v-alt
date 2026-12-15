@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 [ -z "${VAULT_TOOLCHAIN:-}" ] && [ -f ../deploy.env ] && VAULT_TOOLCHAIN=$(. ../deploy.env && echo "${VAULT_TOOLCHAIN:-}")
 T="${VAULT_TOOLCHAIN:?Set VAULT_TOOLCHAIN (in deploy.env) to the folder holding jdk17, gradle-home and android-sdk}"
 export JAVA_HOME="$T/jdk17/Contents/Home" GRADLE_USER_HOME="$T/gradle-home" ANDROID_HOME="$T/android-sdk"
-[ -f signing.properties ] || { echo "signing.properties is missing: copy signing.properties.example and fill in your release key (see the README)." >&2; exit 1; }
+[ -f signing.properties ] || { echo "signing.properties is missing: copy signing.properties.example and fill in your release key (see docs/INSTALL.md)." >&2; exit 1; }
 # This NAS's address, if deploy.env beside V-alt has it, so the app opens straight onto it.
 SERVER=""
 [ -f ../deploy.env ] && SERVER=$(. ../deploy.env && [ -n "${HOST:-}" ] && echo "https://$HOST/")

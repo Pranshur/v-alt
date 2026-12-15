@@ -53,7 +53,7 @@ ask VALT_OWNER "Your Tailscale login (email)" ""
 # The drive: the first mounted ext4 drive outside the system, if there's one, else /mnt/nas.
 guess=$(findmnt -rn -t ext4 -o TARGET | grep -vE '^/$|^/boot' | head -1 || true)
 ask VALT_ROOT "Where your drive is mounted" "${guess:-/mnt/nas}"
-[ -n "$UPGRADE" ] || mountpoint -q "$VALT_ROOT" || fail "$VALT_ROOT isn't a mounted drive. Mount it first (see the README), then run this again."
+[ -n "$UPGRADE" ] || mountpoint -q "$VALT_ROOT" || fail "$VALT_ROOT isn't a mounted drive. Mount it first (see docs/INSTALL.md), then run this again."
 user_guess="${SUDO_USER:-}"
 [ -z "$user_guess" ] && id dietpi >/dev/null 2>&1 && user_guess=dietpi
 [ -z "$user_guess" ] && id pi >/dev/null 2>&1 && user_guess=pi

@@ -41,7 +41,7 @@ State lives in `/var/lib/vault` on the SD card, so the NAS page still works when
 
 ## README screens
 
-The pictures in the README come from `frontend/web/e2e/showcase.mjs`: it fills a V-alt with made-up films (posters
-drawn on the spot), photos (skies and mountains drawn in the browser), documents and lights, photographs the screens
-in a phone-sized Chrome, and composes them into `docs/images`. Nothing in them is real. Run it from `frontend/web`
-after `npx vite build`: `node e2e/showcase.mjs`.
+The pictures in the README come from `frontend/web/e2e/showcase.mjs`. It fills a V-alt with Blender's open movies
+(CC BY), CC0 photos, made-up documents and lights. It photographs the screens as a phone and a TV, composes them
+into `docs/images`, and writes their credits to `docs/images/CREDITS.md`. The pictures are fetched once and cached.
+Run it from `frontend/web` after `npx vite build`: `node e2e/showcase.mjs`.
