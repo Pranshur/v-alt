@@ -1,9 +1,10 @@
 <script>
   // Media settings, the owner's: everything about films and series in one place. Downloads (the add-on, Get on every
-  // title, its sites), what runs on its own (nightly conversions), the phones lent to convert, and the two services
-  // films use (TMDB for details, OpenSubtitles for subtitles). Secrets go in and never come back out: only whether
+  // title, and the sites it searches, listed and added right here), what runs on its own (nightly conversions), the
+  // phones lent to convert, and the two services films use (TMDB for details, OpenSubtitles for subtitles). Secrets go in and never come back out: only whether
   // each is set, and its last few characters.
   import ThisPhone from "../common/ThisPhone.svelte";
+  import Sites from "./Sites.svelte";
   import Skeleton from "../common/Skeleton.svelte";
   import { onMount } from "svelte";
   import Icon from "../common/Icon.svelte";
@@ -17,7 +18,6 @@
   let problem = $state(null);
   let ev = $state(null);
   let lent = $state([]);
-  let sites = $state(null);
   async function refresh() {
     try {
       const d = await get("api/settings");
@@ -26,7 +26,6 @@
     } catch (err) { problem = err.message || "Can't reach the NAS."; }
     get("api/everywhere").then((d) => (ev = d)).catch(() => {});
     get("api/helpers").then((d) => (lent = d.all || [])).catch(() => {});
-    if (ui.me?.downloads) get("api/sites").then((d) => (sites = d.sites || [])).catch(() => (sites = null));
   }
   refresh();
   // After Check now, say what the check found once it's done: it can take a few seconds, and often there's nothing
@@ -118,7 +117,6 @@
       toast(on ? "Converting nightly" : "Nightly conversions off");
     } catch (err) { failed(err); }
   }
-  const siteCount = (use) => (sites || []).filter((x) => x.use === use || x.use === "both").length;
   const ago = (t) => {
     if (!t) return "Not seen yet";
     const m = Math.round((Date.now() / 1000 - t) / 60);
@@ -153,11 +151,6 @@
         <span class="note-text"><span class="note-title">Get on every title</span><span class="note-body">{ui.me?.getEverywhere ? "Every film and series page" : "Only on titles you search for"}</span></span>
         <input type="checkbox" role="switch" class="switch" aria-label="Get on every title" checked={!!ui.me?.getEverywhere} onchange={(e) => setGetEverywhere(e.currentTarget.checked)} />
       </div>
-      <button class="note-item ms-row" onclick={() => navigate("#/sites")}>
-        <span class="person-badge share-badge"><Icon name="list" /></span>
-        <span class="note-text"><span class="note-title">Sites</span><span class="note-body">{sites ? (sites.length ? `${siteCount("general")} for films & series · ${siteCount("anime")} for anime` : "None yet") : "Search isn't set up"}</span></span>
-        <span class="ms-chev"><Icon name="next" /></span>
-      </button>
       <div class="note-item ms-row">
         <span class="person-badge share-badge"><Icon name="search" /></span>
         <span class="note-text"><span class="note-title">Search</span></span>
@@ -171,6 +164,7 @@
     {/if}
   </div>
   <p class="readout ms-foot">V-alt comes with no sources and hosts nothing. Downloads uses apps you set up yourself.</p>
+  {#if ui.me?.downloads && s.search.set}<Sites embedded />{/if}
 
   {#if ev}
     <h2 class="lib-row-title ms-title">Conversions</h2>
@@ -255,7 +249,5 @@
   .ms-title:first-of-type { margin-top: 6px; }
   .ms-row { align-items: center; }
   .ms-row .note-text { flex: 1; min-width: 0; }
-  .ms-chev { flex: none; color: var(--dim); display: grid; place-items: center; }
-  .ms-chev :global(svg) { width: 18px; height: 18px; }
   .ms-foot { margin: 8px 16px 0; font-size: 13px; line-height: 1.4; white-space: normal; overflow: visible; text-overflow: clip; }
 </style>

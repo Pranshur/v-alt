@@ -909,7 +909,8 @@ await click('[aria-label="Find films and series"]'); await title("Find");
 await until(`!!document.querySelector('.setup')`, "set-up guide");
 check(!(await ev(`/jackett|archive/i.test(document.body.textContent)`)), "the app never names the search service or the Archive");
 check(!(await ev(`!!document.querySelector('[aria-label="Manage search sources"]')`)), "no + button");
-await click(".setup .pill.primary"); await title("Sites");
+await click(".setup .pill.primary"); await title("Media settings");
+check(await ev(`!!document.querySelector(".sites-title")`), "search's set-up opens Media settings, with the sites right there");
 await until(`[...document.querySelectorAll('.hit-title')].some(e=>e.textContent.startsWith('Zeta Example'))`, "catalogue");
 check(true, "Sites lists the catalogue, public sites first");
 for (const name of ["Zeta Example", "Beta Example"]) {
@@ -1655,7 +1656,7 @@ check(await ev(`!document.querySelector('[aria-label="Find films and series"]')`
 await cdp("Page.navigate", { url: BASE + "#/browse" }); await sleep(800);
 check(await ev(`/Downloads is off/.test(document.body.textContent)`), "and its pages say it's an add-on that's off");
 await cdp("Page.navigate", { url: BASE + "#/mediasettings" }); await until(`!!document.querySelector('[aria-label="Downloads"]')`, "add-on switch");
-check(await ev(`!document.querySelector('[aria-label="Get on every title"]') && !/Sites/.test(document.querySelector(".notes").textContent)`), "with Downloads off, Media settings hides Get and Sites");
+check(await ev(`!document.querySelector('[aria-label="Get on every title"]') && !document.querySelector(".sites-title")`), "with Downloads off, Media settings hides Get and Sites");
 await click('[aria-label="Downloads"]'); await until(`/responsible/.test(document.querySelector('.dialog')?.textContent||"")`, "add-on notice");
 check(true, "turning it on first shows what the owner is responsible for");
 await sleep(200); await shot("50-addon-notice");
@@ -1663,10 +1664,10 @@ await clickText(".dialog button", "I understand"); await sleep(800);
 check(await ev(`document.querySelector('[aria-label="Downloads"]').checked`), "agreeing turns it on");
 // Media settings: Downloads, Get on every title (off at first), Sites with its count, nightly conversions, lent
 // devices and the two media services, all on one page, reached from the Library's menu.
-await until(`/for films & series/.test(document.body.textContent)`, "sites row");
+await until(`/For films & series/.test(document.body.textContent)`, "sites section");
 check(await ev(`!document.querySelector('[aria-label="Get on every title"]').checked && !!document.querySelector('[aria-label="Convert nightly"]') && /Lent devices/.test(document.body.textContent) && /Film details/.test(document.body.textContent) && /Subtitles/.test(document.body.textContent)`), "Media settings has Get (off), Sites, nightly conversions, lent devices and the media services");
 await sleep(300); await noOverflow("media-settings"); await shot("60-media-settings");
-check(await ev(`(()=>{const c=document.querySelector(".ms-chev svg").getBoundingClientRect(); return c.width<=24 && c.height<=24;})()`), "the Sites row's arrow is icon-sized");
+check(await ev(`!!document.querySelector(".sites-title") && document.querySelectorAll(".row-name").length>=2 && !!document.querySelector(".searchbar input")`), "the sites are listed and added right in Media settings");
 await ev(`window.scrollTo(0, document.body.scrollHeight)`); await sleep(300); await shot("60b-media-settings-end"); await ev(`window.scrollTo(0, 0)`);
 await click('[aria-label="Get on every title"]'); await sleep(600);
 await cdp("Page.navigate", { url: BASE + "#/library/discover" }); await title("Media");
