@@ -752,8 +752,8 @@ func TestLentTwiceCollapses(t *testing.T) {
 		_ = json.Unmarshal(get(h, "/api/helpers").Body.Bytes(), &d)
 		return len(d.All)
 	}
-	if n := count(); n != 4 {
-		t.Fatalf("before checking in: %d listed", n)
+	if n := count(); n != 2 {
+		t.Fatalf("before checking in, a device lent three times still shows once: %d listed", n)
 	}
 	r := httptest.NewRequest("GET", "/api/helper/next", nil)
 	r.Host = host
