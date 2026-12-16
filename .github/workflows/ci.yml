@@ -1,4 +1,4 @@
-# Every change: the server's tests and the interface's build.
+# Every change: the server's tests, the interface's build, and the browser tests against a real V-alt.
 name: CI
 on:
   push:
@@ -20,3 +20,5 @@ jobs:
       - run: cd backend && go vet ./... && go test -count=1 ./...
       - run: cd vault-downloads && go vet ./... && go test -count=1 ./...
       - run: cd mac-helper && go vet ./...
+      # The browser tests: V-alt and the add-on built from this commit, driven in the runner's Chrome at phone size.
+      - run: cd frontend/web && CHROME=$(command -v google-chrome) node e2e/run.mjs

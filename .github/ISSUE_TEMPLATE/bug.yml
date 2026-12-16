@@ -1,0 +1,13 @@
+name: Something's wrong
+description: V-alt, the app or the add-on doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened, description: "What you did, what you expected and what you saw instead." }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Version, description: "NAS → Updates shows it, and the app's About." }
+  - type: input
+    attributes: { label: Device, description: "The Pi model and system, and the phone, browser or TV if it's about one." }
+  - type: textarea
+    attributes: { label: Logs, description: "`journalctl -u vault -n 100` on the Pi, with anything private taken out.", render: text }
