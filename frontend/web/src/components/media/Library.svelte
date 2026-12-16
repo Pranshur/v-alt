@@ -136,6 +136,7 @@
     openLayer("sheet", {
       title: "Library",
       items: [
+        ...(canDownload ? [{ icon: "download", label: "On this phone", run: openDownloads }] : []),
         ...(ui.me?.role === "owner" ? [{ icon: "gear", label: "Media settings", run: () => navigate("#/mediasettings") }] : []),
         ...(ui.me?.downloads ? [
           { icon: "download", label: "Magnet link", next: () => askName({ title: "Magnet link", initial: "", action: "Download", submit: (v) => addTorrent({ magnet: v.trim() }) }) },
@@ -239,9 +240,13 @@
     <button role="tab" aria-selected={tab === "discover"} onclick={() => navigate("#/library/discover", { replace: true })}>Discover</button>
     <button role="tab" aria-selected={tab === "mine"} onclick={() => navigate("#/library/mine", { replace: true })}>Library{#if torrents.some((t) => t.progress < 1)}<i class="lib-tab-dot" aria-label="downloading"></i>{/if}</button>
   </div>
-  {#if canDownload && (tab === "mine" || offline.list.some((d) => d.state !== "done"))}<button class="lib-search" aria-label="Downloads" onclick={openDownloads}><Icon name="download" />{#if offline.list.some((d) => d.state !== "done")}<i class="dl-dot"></i>{/if}</button>{/if}
-  {#if tab === "mine" && mine}<button class="lib-search" aria-label="Library options" onclick={libraryMenu}><Icon name="more" /></button>{/if}
-  {#if ui.me?.downloads}<button class="lib-search" aria-label="Find films and series" onclick={() => navigate("#/browse")}><Icon name="search" /></button>{/if}
+  <!-- At most two quiet buttons beside you: the Library's menu (with this phone's downloads) and search. -->
+  {#if (tab === "mine" && mine) || ui.me?.downloads}
+    <div class="glass-group">
+      {#if tab === "mine" && mine}<button class="lib-more" aria-label="Library options" onclick={libraryMenu}><Icon name="more" />{#if offline.list.some((d) => d.state !== "done")}<i class="dl-dot"></i>{/if}</button>{/if}
+      {#if ui.me?.downloads}<button aria-label="Find films and series" onclick={() => navigate("#/browse")}><Icon name="search" /></button>{/if}
+    </div>
+  {/if}
   <SettingsButton />
 </header>
 <div class="lib-filter" class:over={tab === "discover" && !genres.picked.length} role="radiogroup" aria-label="What to show">

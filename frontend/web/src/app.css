@@ -68,7 +68,7 @@ svg { display: block; width: 100%; height: 100%; }
 @keyframes glow-in { from { opacity: 0; } }
 html.scrolled .glow { opacity: .55; }
 html.tv .glow { display: none; }
-.page { z-index: 1; }
+/* The page needs no z-index: positioned after the glow, it paints above it, and its sheets stay above the tab bar. */
 .page { position: relative; max-width: 1180px; margin: 0 auto; padding: 0 var(--gutter) calc(var(--dock) + 24px); }
 .page.enter { animation: enter .32s var(--ease); }
 @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
@@ -963,7 +963,7 @@ button.hm-tile:active { transform: scale(.97); }
 @media (max-width: 719px) {
   .lib-top.over { position: absolute; top: 0; left: 0; right: 0; margin: 0; }
   .lib-top.over::before { inset: 0 0 -40px; background: linear-gradient(rgba(0, 0, 0, .55), transparent); }
-  .lib-filter.over { position: absolute; z-index: 9; top: calc(var(--safe-top) + 62px); left: var(--gutter); margin: 0; }
+  .lib-filter.over { position: absolute; z-index: 9; top: calc(var(--safe-top) + 62px); left: 0; right: 0; margin: 0; }
   .lib-filter.over button:not([aria-checked="true"]) { background: rgba(0, 0, 0, .3); }
 }
 @media (min-width: 720px) {
@@ -1549,7 +1549,7 @@ button.dtile:active { transform: scale(.97); }
 .dl-btn.stuck .dl-fill { stroke: var(--warning); }
 .ep-dl { flex: none; width: 44px; height: 44px; display: grid; place-items: center; color: var(--text); }
 .ep-dl svg:not(.dl-ring) { width: 21px; height: 21px; }
-.lib-search .dl-dot { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.lib-more .dl-dot, .lib-search .dl-dot { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .mylist-btn.on { color: var(--good); }
 
 /* Title pages' actions: Play (or Get) full width, Download under it in the app, then the quieter
@@ -1702,15 +1702,16 @@ html.tv .nav button:focus { outline-offset: -2px; border-radius: 999px; }
 
 /* Home, Content glow: a light that's on takes the full width, with its brightness as a wide bar in its own colours;
    an AC that's on has − and + right on its tile. */
-.hm-tile.hm-light.on { grid-column: span 2; height: auto; min-height: 150px; grid-template-rows: auto auto auto; align-content: start; }
+.hm-tile.hm-light.on { grid-column: span 2; height: auto; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-content: start; column-gap: 12px; row-gap: 14px; }
 .hm-tile.hm-light.on .hm-look { display: none; }
-.hm-tile.hm-light.on .hm-text { margin-bottom: 0; }
+.hm-tile.hm-light.on .hm-text { align-self: center; margin-bottom: 0; }
 .hm-tile > .hm-dim, .hm-tile > .hm-step { pointer-events: auto; position: relative; z-index: 1; }
-.hm-dim { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; margin: 2px 0 0; border-radius: 14px; cursor: pointer;
-  background: linear-gradient(90deg, transparent var(--v), rgba(255, 255, 255, .08) var(--v)), var(--look);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); touch-action: pan-y; }
-.hm-dim::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: 26px; border-radius: 2px; background: #fff; box-shadow: 0 0 8px rgba(0, 0, 0, .4); }
-.hm-dim::-moz-range-thumb { width: 4px; height: 26px; border: 0; border-radius: 2px; background: #fff; }
+/* Brightness: the light's own colour, filled as far as it's bright; drag anywhere on it. */
+.hm-dim { grid-column: 1 / -1; -webkit-appearance: none; appearance: none; width: 100%; height: 46px; margin: 0; border-radius: 15px; cursor: pointer;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--glow) 45%, transparent), var(--glow)) 0 0 / var(--v) 100% no-repeat, rgba(255, 255, 255, .08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08); touch-action: pan-y; }
+.hm-dim::-webkit-slider-thumb { -webkit-appearance: none; width: 4px; height: 24px; border-radius: 2px; background: rgba(255, 255, 255, .95); box-shadow: 0 0 8px rgba(0, 0, 0, .35); }
+.hm-dim::-moz-range-thumb { width: 4px; height: 24px; border: 0; border-radius: 2px; background: #fff; }
 .hm-step { position: absolute !important; top: 12px; right: 12px; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0, 0, 0, .25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); }
 .hm-step button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: rgba(255, 255, 255, .1); transition: transform .3s var(--spring); }
 .hm-step button:active { transform: scale(.85); }
@@ -1732,3 +1733,30 @@ html.tv .nav button:focus { outline-offset: -2px; border-radius: 999px; }
 .cw-name { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: 13px; font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cw-bar { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, .2); }
 .cw-bar i { display: block; height: 100%; background: #fff; }
+
+.lib-top .glass-group { -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.lib-more { position: relative; }
+
+/* Type scale, tightened after a look on a real phone (S26 Ultra): titles 26, sections 15.5, rows 15, details 13. */
+body { font-size: 15px; }
+.top:has(.settings-btn) h1 { font-size: 26px; }
+html.scrolled .top:has(.settings-btn) h1 { font-size: 19px; }
+h1 { font-size: 19px; }
+.lib-tabs button { font-size: 22px; }
+.lib-row-title, .section-head { font-size: 15.5px; }
+.lib-row-title span { font-size: 13.5px; }
+.note-title { font-size: 14.5px; }
+.note-body { font-size: 13px; }
+.sheet-btn, .nd-group .sheet-btn { font-size: 15px; }
+.readout, .crumbs { font-size: 12.5px; }
+.searchbar.as-link span, .searchbar input { font-size: 15px; }
+.fcard-name, .fcard.tall .fcard-name { font-size: 14px; }
+.fcard-meta, .fcard.tall .fcard-meta { font-size: 12px; }
+.hm-tile b { font-size: 14px; }
+.hm-tile .hm-sub { font-size: 12.5px; }
+.hm-summary, .hm-summary button { font-size: 14px; }
+.nav button { font-size: 13.5px; }
+.lib-filter button { font-size: 13px; padding: 6px 13px; }
+.seg.wide button { font-size: 13.5px; }
+.empty-card { font-size: 13.5px; }
+.cw-name { font-size: 13px; }

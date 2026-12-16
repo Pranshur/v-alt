@@ -837,6 +837,7 @@ await clickText(".acx-tile", "Fan"); await until(`!!document.querySelector('.acx
 await clickText(".acx-opts button", "High"); await sleep(400);
 check(homeCalls.some(([u, b]) => u === "/api/home/ac/set" && JSON.parse(b).fan === "high") && !(await ev(`!!document.querySelector('.acx-opts')`)), "a tile opens its choices; picking one sends it and closes them");
 await sleep(200); await shot("08g-ac");
+check(await ev(`(()=>{const n=document.querySelector(".nav").getBoundingClientRect(); const el=document.elementFromPoint(n.left+n.width/2, n.top+n.height/2); return !el.closest(".nav");})()`), "the AC sheet sits above the tab bar, not under it");
 await clickText(".acx-tile", "Turbo"); await sleep(400);
 check(homeCalls.some(([u, b]) => u === "/api/home/ac/set" && JSON.parse(b).mode === "turbo") && await ev(`[...document.querySelectorAll('.acx-tile')].filter((t)=>t.disabled).length===2`), "Turbo is one tap, and fan and swing wait while it's on");
 await clickText(".acx-tile", "Turbo"); await sleep(400);
@@ -1272,6 +1273,7 @@ await clickText('[aria-label="What to show"] button', "All"); await until(`[...d
 // Genres: pick two, and what's in both shows; series offer only the genres they have.
 await click('[aria-label="Genres"]'); await until(`!!document.querySelector(".genre-grid")`, "genre picker");
 await phone(); await sleep(400); await shot("47g-genre-picker");
+check(await ev(`(()=>{const n=document.querySelector(".nav").getBoundingClientRect(); const el=document.elementFromPoint(n.left+n.width/2, n.top+n.height/2); return !el.closest(".nav");})()`), "the genre picker sits above the tab bar, not under it");
 await clickText(".genre-grid button", "Action"); await clickText(".genre-grid button", "Comedy");
 await clickText(".genre-sheet .lib-play", "Show"); await until(`!document.querySelector(".genre-grid")`, "picker closed");
 await until(`[...document.querySelectorAll(".lib-row-title")].some((h)=>h.textContent==="Popular") && /Action \\+ Comedy/.test(document.querySelector(".genre-head h2")?.textContent||"")`, "genre rows").catch(async () => console.log("rows:", await ev(`[...document.querySelectorAll(".lib-row-title, .genre-none")].map((h)=>h.textContent).join(" | ")`)));
@@ -1354,6 +1356,7 @@ check(await ev(`/Continue watching/.test(document.body.textContent) && /Orbit Pa
 await sleep(300); await shot("47i-continue");
 await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await title("Media"); await until(`!!document.querySelector(".title-card")`, "film library");
 await sleep(300); await shot("47-library");
+check(await ev(`(()=>{const t=document.querySelector(".lib-tabs").getBoundingClientRect(), b=[...document.querySelectorAll(".lib-top .glass-group, .lib-top .settings-btn")].map((e)=>e.getBoundingClientRect().left); return b.every((x)=>x>=t.right-1) && document.querySelectorAll(".lib-top button:not([role=tab])").length<=3;})()`), "the Library header's buttons sit clear of Discover and Library");
 expectNoise = false;
 // What's still downloading shows on the Media page.
 { const prev = fakeTorrents[1].percentDone; fakeTorrents[1].percentDone = 0.5;
