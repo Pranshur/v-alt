@@ -2,8 +2,8 @@
   // On an Android phone's browser: the app, which plays every film and series itself. In the app: its update, when
   // the NAS has a newer one. Put away for a month with the cross; iPhones never see it.
   import Icon from "../common/Icon.svelte";
-  import { APK, app, appCan, appVersion, fromApp, inApp, latestApp, onAndroid } from "../../helpers/app.js";
-  import { bytes } from "../../helpers/data.svelte.js";
+  import { APK, app, appCan, appVersion, fromApp, inApp, latestApp, onAndroid } from "../../helpers/state.svelte.js";
+  import { bytes } from "../../helpers/state.svelte.js";
 
   const KEY = "vault.appOffer";
   let latest = $state(null);

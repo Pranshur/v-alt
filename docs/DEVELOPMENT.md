@@ -33,8 +33,12 @@ State lives in `/var/lib/vault` on the SD card, so the NAS page still works when
 - `backend/`: the Go server (`go test .`); `frontend/web/`: the Svelte app (`npx vite build` writes into
   `backend/web`, which the server embeds, so build it first); `app/`: the Android app (`app/build.sh`).
 - Web app tests: `cd frontend/web && npm test` (the NAS client, no browser needed); end-to-end tests:
-  `node e2e/run.mjs` (needs Chrome and Go; set `CHROME` if it isn't in the usual place). Every call to V-alt's API from the web app goes through
-  `src/helpers/api.js`; terms are in `GLOSSARY.md`.
+  `node e2e/run.mjs` (needs Chrome and Go; set `CHROME` if it isn't in the usual place). Terms are in `GLOSSARY.md`.
+- The web app's shared code is three files in `src/helpers/`: `logic.js` (pure functions with no page state: the
+  NAS client every API call goes through, film and release names, TMDB, power, links, light looks, icons; the unit
+  tests import it), `state.svelte.js` (what the app knows and does: data, routing, selection, uploads, actions, the
+  Android bridge, offline downloads, NAS care), and `media.svelte.js` (films and series: playing, Discover, casting,
+  conversions, My List, the TV's navigation). Each starts its parts with a `// ---- name ----` line.
 - Trying a change on your own Pi before releasing it: copy `deploy.env.example` to `deploy.env`, fill it in, and
   run `./deploy.sh`. It builds this checkout and installs it over SSH; the NAS still moves on to the next release
   when one is out.

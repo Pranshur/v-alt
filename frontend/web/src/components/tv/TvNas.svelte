@@ -4,8 +4,8 @@
   // here is pressed: changing things is the phone's. Up reaches the menu.
   import { onMount } from "svelte";
   import Icon from "../common/Icon.svelte";
-  import { bytes, every } from "../../helpers/data.svelte.js";
-  import { loadCare, nasCare, refreshHealth } from "../../helpers/nascare.svelte.js";
+  import { bytes, every } from "../../helpers/state.svelte.js";
+  import { loadCare, nasCare, refreshHealth } from "../../helpers/state.svelte.js";
 
   let { active = true, onEdge = () => {} } = $props();
 

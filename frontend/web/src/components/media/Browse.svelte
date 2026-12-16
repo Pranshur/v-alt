@@ -1,14 +1,14 @@
 <script>
   // Torrent search across the sites the owner chose. V-alt ships with none.
-  import { openTitle as openTitleAnywhere } from "../../helpers/media.js";
-  import { tmdb, tmdbKey as tmdbKeyOf } from "../../helpers/tmdb.js";
+  import { openTitle as openTitleAnywhere } from "../../helpers/media.svelte.js";
+  import { tmdb, tmdbKey as tmdbKeyOf } from "../../helpers/logic.js";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
-  import { bytes, get, ui, when } from "../../helpers/data.svelte.js";
-  import { navigate, openLayer, route } from "../../helpers/router.svelte.js";
+  import { bytes, get, ui, when } from "../../helpers/state.svelte.js";
+  import { navigate, openLayer, route } from "../../helpers/state.svelte.js";
   import { untrack } from "svelte";
-  import { CAM, describe, groupReleases, lookUp, norm, summarise } from "../../helpers/titles.js";
-  import { view } from "../../helpers/genres.svelte.js";
+  import { CAM, describe, groupReleases, lookUp, norm, summarise } from "../../helpers/logic.js";
+  import { view } from "../../helpers/media.svelte.js";
 
   let allSources = $state(null);
   // Anime is searched on the anime sites, films and series on the others.

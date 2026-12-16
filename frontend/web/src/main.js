@@ -1,8 +1,8 @@
-import * as uploadsModule from "./helpers/uploads.svelte.js";
+import * as uploadsModule from "./helpers/state.svelte.js";
 import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
-import { app, appCan, fromApp } from "./helpers/app.js";
+import { app, appCan, fromApp } from "./helpers/state.svelte.js";
 
 // On a TV (the app says so, or V-alt is opened with ?tv), all of V-alt, driven by the remote, opening on Media.
 const onTV = new URLSearchParams(location.search).has("tv") || (appCan("tv") && app.tv());
@@ -10,16 +10,19 @@ if (onTV) {
   if (!location.hash || location.hash === "#/" || location.hash.startsWith("#/tv") || location.hash.startsWith("#/library")) history.replaceState(null, "", "#/files/");
   // In order: the arrows for V-alt's pages first, then the TV's frame, whose Back builds on theirs (closing a sheet
   // first) and so must be set after it.
-  import("./helpers/spatial.js").then(({ startTV }) => {
+  import("./helpers/media.svelte.js").then(({ startTV }) => {
     startTV();
     const shell = document.body.appendChild(document.createElement("div"));
     import("./components/tv/TvShell.svelte").then(({ default: TvShell }) => mount(TvShell, { target: shell }));
   });
-  import("./helpers/tvcast.js").then(({ watchForCasts }) => watchForCasts());
+  import("./helpers/media.svelte.js").then(({ watchForCasts }) => watchForCasts());
   // A TV stays open on V-alt for hours without coming back to it: it looks for a newer version every two minutes
   // (never while something plays), so an update is there without restarting the app.
   setInterval(() => { checkedAt = 0; newerVersion(); }, 2 * 60 * 1000);
 }
+// Pictures fade in as they arrive rather than popping in: every image that loads is marked, and the styles fade the
+// ones that ask for it (posters, album covers). Listening from the start, before any image exists, none is missed.
+document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("loaded"); }, true);
 mount(App, { target: document.getElementById("app") });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});

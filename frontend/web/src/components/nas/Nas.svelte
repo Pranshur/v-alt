@@ -1,19 +1,19 @@
 <script>
   import Credits from "../common/Credits.svelte";
-  import { navigate } from "../../helpers/router.svelte.js";
-  import { app, appCan, fromApp } from "../../helpers/app.js";
+  import { navigate } from "../../helpers/state.svelte.js";
+  import { app, appCan, fromApp } from "../../helpers/state.svelte.js";
   import { onMount } from "svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
   import TempChart from "./TempChart.svelte";
-  import { bytes, every, failed, get, leaving, poll, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { folderHash, goBack, openLayer } from "../../helpers/router.svelte.js";
-  import { askNetDrives } from "../../helpers/netdrives.js";
-  import { askConfirm, askName } from "../../helpers/actions.js";
-  import { OFTEN, nextLabel, timeLabel } from "../../helpers/schedule.js";
+  import { bytes, every, failed, get, leaving, poll, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { folderHash, goBack, openLayer } from "../../helpers/state.svelte.js";
+  import { askNetDrives } from "../../helpers/state.svelte.js";
+  import { askConfirm, askName } from "../../helpers/state.svelte.js";
+  import { OFTEN, nextLabel, timeLabel } from "../../helpers/logic.js";
   import TimeWheel from "../common/TimeWheel.svelte";
-  import { nasCare, refreshHealth, loadCare, checkNow as askCheck } from "../../helpers/nascare.svelte.js";
-  import { mountDrive, powerDown } from "../../helpers/power.js";
+  import { nasCare, refreshHealth, loadCare, checkNow as askCheck } from "../../helpers/state.svelte.js";
+  import { mountDrive, powerDown } from "../../helpers/logic.js";
 
   const STALE = 16 * 60;
   const TEMP_LIMIT = 55;

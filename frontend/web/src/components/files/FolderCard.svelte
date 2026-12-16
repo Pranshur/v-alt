@@ -1,26 +1,31 @@
 <script>
   import Icon from "../common/Icon.svelte";
+  import { folderHue } from "../../helpers/logic.js";
   import Check from "../common/Check.svelte";
   import ShareMarks from "../shared/ShareMarks.svelte";
-  import { listURL, prefetch, thumbURL } from "../../helpers/data.svelte.js";
-  import { itemMenu, openEntry } from "../../helpers/actions.js";
-  import { isSelecting, pressHandlers, selection } from "../../helpers/select.svelte.js";
+  import { listURL, prefetch, thumbURL } from "../../helpers/state.svelte.js";
+  import { itemMenu, openEntry } from "../../helpers/state.svelte.js";
+  import { isSelecting, pressHandlers, selection } from "../../helpers/state.svelte.js";
 
   let { entry, special = null } = $props();
   const on = $derived(selection.has(entry.path));
   const selecting = $derived(isSelecting());
   const covers = $derived(entry.covers || []);
+  let pick = $state(0);
+  const hue = $derived(entry.starredCard ? 45 : folderHue(entry.name));
   // svelte-ignore state_referenced_locally
   const press = special ? { onclick: special } : pressHandlers(entry, () => openEntry(entry));
 </script>
 
 <div class="fcard" class:on data-path={entry.path}>
   <button class="fcard-open" aria-label={entry.name} aria-pressed={selecting ? on : undefined} {...press} onpointerenter={() => !special && prefetch(listURL(entry.path))}>
-    <span class="mosaic n{Math.min(covers.length, 4)}">
-      {#each covers as c (c)}
-        <img src={thumbURL(c, entry.mtime)} alt="" loading="lazy" decoding="async" onerror={(ev) => ev.target.remove()} />
-      {/each}
-      {#if !covers.length}<span class="fglyph"><Icon name={entry.starredCard ? "star" : "folder"} /></span>{/if}
+    <!-- One key photo, with the album's other photos as edges stacked behind it; a photo that fails gives way to the next. -->
+    <span class="cover" class:stack={covers.length > 1}>
+      <span class="mosaic">
+        {#if covers[pick]}
+          {#key covers[pick]}<img src={thumbURL(covers[pick], entry.mtime)} alt="" loading="lazy" decoding="async" onerror={() => pick++} />{/key}
+        {:else}<span class="fglyph" style:--hue={hue}><Icon name={entry.starredCard ? "star" : "folder"} /></span>{/if}
+      </span>
     </span>
     <span class="fcard-text">
       <span class="fcard-name">{#if entry.star || entry.starredCard}<span class="star-mark"><Icon name="star-on" /></span>{/if}<ShareMarks path={entry.path} />{entry.name}</span>

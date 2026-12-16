@@ -1,6 +1,6 @@
 <script>
   // Below a title: who's in it, and more like it, each opening the title's page.
-  import { openTitle } from "../../helpers/media.js";
+  import { openTitle } from "../../helpers/media.svelte.js";
 
   let { more } = $props();
   const initials = (n) => n.split(/\s+/).map((w) => w[0]).slice(0, 2).join("");

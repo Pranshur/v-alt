@@ -4,15 +4,15 @@
   // a tap on something already here opens it, to watch. Discover suggests what to watch; it never offers to download
   // (that's only for what someone searches for themselves), and has no "in cinemas now" or "new this week" rows.
   import Skeleton from "../common/Skeleton.svelte";
-  import { ui } from "../../helpers/data.svelte.js";
+  import { ui } from "../../helpers/state.svelte.js";
   import Icon from "../common/Icon.svelte";
-  import { openLayer } from "../../helpers/router.svelte.js";
-  import { detailsFor, groupLibrary, openTitle, ownedMatch } from "../../helpers/media.js";
-  import { tmdbKey } from "../../helpers/tmdb.js";
-  import { norm } from "../../helpers/titles.js";
-  import { GENRES, animeList, byGenres, tmdbList } from "../../helpers/discover.js";
-  import { genres } from "../../helpers/genres.svelte.js";
-  import { loadMyList, myList } from "../../helpers/mylist.svelte.js";
+  import { openLayer } from "../../helpers/state.svelte.js";
+  import { detailsFor, groupLibrary, openTitle, ownedMatch } from "../../helpers/media.svelte.js";
+  import { tmdbKey } from "../../helpers/logic.js";
+  import { norm } from "../../helpers/logic.js";
+  import { GENRES, animeList, byGenres, tmdbList } from "../../helpers/media.svelte.js";
+  import { genres } from "../../helpers/media.svelte.js";
+  import { loadMyList, myList } from "../../helpers/media.svelte.js";
   loadMyList();
   // My List, filtered like the rest of the page.
   const listed = $derived((myList.items || []).filter((x) => filter === "all" || filter === "anime" || x.kind === filter));

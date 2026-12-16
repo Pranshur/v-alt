@@ -1,9 +1,9 @@
 <script>
   import Icon from "./Icon.svelte";
-  import { changed, failed, post } from "../../helpers/data.svelte.js";
-  import { askName, downloadMany, makePrivate, pickDestination, setStar, showInfo, trashMany } from "../../helpers/actions.js";
-  import { openLayer } from "../../helpers/router.svelte.js";
-  import { endSelect, selectAll, selectedEntries, selection, sel } from "../../helpers/select.svelte.js";
+  import { changed, failed, post } from "../../helpers/state.svelte.js";
+  import { askName, downloadMany, makePrivate, pickDestination, setStar, showInfo, trashMany } from "../../helpers/state.svelte.js";
+  import { openLayer } from "../../helpers/state.svelte.js";
+  import { endSelect, selectAll, selectedEntries, selection, sel } from "../../helpers/state.svelte.js";
 
   const run = (fn) => async () => { try { await fn(); } catch (err) { failed(err); } };
   const download = run(async () => { await downloadMany(selectedEntries()); await endSelect(); });

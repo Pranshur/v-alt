@@ -3,19 +3,19 @@
   // orange when that's where it will play), then its story, a series' seasons and episodes (extras after them), cast
   // and more like it. Subtitles, download and delete sit beside Play, quietly.
   import Icon from "../common/Icon.svelte";
-  import { convLine, convOf, refreshConversions, watchConversions } from "../../helpers/everywhere.svelte.js";
+  import { convLine, convOf, refreshConversions, watchConversions } from "../../helpers/media.svelte.js";
   import Extras from "./Extras.svelte";
-  import { inApp } from "../../helpers/app.js";
-  import { loadMyList, onMyList, toggleMyList } from "../../helpers/mylist.svelte.js";
+  import { inApp } from "../../helpers/state.svelte.js";
+  import { loadMyList, onMyList, toggleMyList } from "../../helpers/media.svelte.js";
   loadMyList();
-  import { canDownload, downloadOf, downloadToPhone, openDownloads, percentOf } from "../../helpers/offline.svelte.js";
-  import { placeOf } from "../../helpers/arcs.js";
-  import { sendToTV, tvSeen } from "../../helpers/tv.js";
-  import { bytes, changed, every, failed, fileURL, get, post, thumbURL, toast, ui } from "../../helpers/data.svelte.js";
-  import { closeLayer, openLayer } from "../../helpers/router.svelte.js";
-  import { askConfirm } from "../../helpers/actions.js";
-  import { arcEpisodes, arcsOf, asEntry, hours, knownPlaysHere, playItem, playsHere, runtimeOf, seasonDetails } from "../../helpers/media.js";
-  import { tmdbDetails } from "../../helpers/discover.js";
+  import { canDownload, downloadOf, downloadToPhone, openDownloads, percentOf } from "../../helpers/state.svelte.js";
+  import { placeOf } from "../../helpers/logic.js";
+  import { sendToTV, tvSeen } from "../../helpers/media.svelte.js";
+  import { bytes, changed, every, failed, fileURL, get, post, thumbURL, toast, ui } from "../../helpers/state.svelte.js";
+  import { closeLayer, openLayer } from "../../helpers/state.svelte.js";
+  import { askConfirm } from "../../helpers/state.svelte.js";
+  import { arcEpisodes, arcsOf, asEntry, hours, knownPlaysHere, playItem, playsHere, runtimeOf, seasonDetails } from "../../helpers/media.svelte.js";
+  import { tmdbDetails } from "../../helpers/media.svelte.js";
   const mine = $derived(ui.me?.role !== "member");
   // Conversions to play everywhere: this title's, shown to everyone as they go.
   $effect(() => watchConversions());

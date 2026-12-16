@@ -2,15 +2,15 @@
   // The video player: the picture, and over it only what's needed, fading away while it plays. Tap to bring the
   // controls back, double-tap either side to skip ten seconds, hold for double speed, swipe up for the scenes, drag
   // the bar to move through it.
-  import { inLibrary } from "../../helpers/titles.js";
+  import { inLibrary } from "../../helpers/logic.js";
   import { onMount, untrack } from "svelte";
   import Icon from "../common/Icon.svelte";
-  import { canThumb, fileURL, get, leaving, poll, post, thumbURL, toast, ui } from "../../helpers/data.svelte.js";
-  import { playInVLC } from "../../helpers/actions.js";
-  import { prefs, setPref } from "../../helpers/prefs.svelte.js";
-  import { loadCues } from "../../helpers/cues.js";
-  import { castControls, castToTV } from "../../helpers/cast.js";
-  import { sendToTV, tvSeen } from "../../helpers/tv.js";
+  import { canThumb, fileURL, get, leaving, poll, post, thumbURL, toast, ui } from "../../helpers/state.svelte.js";
+  import { playInVLC } from "../../helpers/state.svelte.js";
+  import { prefs, setPref } from "../../helpers/state.svelte.js";
+  import { loadCues } from "../../helpers/logic.js";
+  import { castControls, castToTV } from "../../helpers/logic.js";
+  import { sendToTV, tvSeen } from "../../helpers/media.svelte.js";
 
   let { entry, subs = [], onclose, onmore = null } = $props();
   let video = $state(), shell = $state(), bar = $state(), frame = $state(), strip = $state();

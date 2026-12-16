@@ -5,11 +5,11 @@
   import Icon from "../common/Icon.svelte";
   import Extras from "./Extras.svelte";
   import EpisodeGuide from "./EpisodeGuide.svelte";
-  import { closeLayer, navigate, openLayer } from "../../helpers/router.svelte.js";
-  import { toast, ui } from "../../helpers/data.svelte.js";
-  import { hours, playItem } from "../../helpers/media.js";
-    import { findTitle, tmdbDetails } from "../../helpers/discover.js";
-  import { loadMyList, onMyList, toggleMyList } from "../../helpers/mylist.svelte.js";
+  import { closeLayer, navigate, openLayer } from "../../helpers/state.svelte.js";
+  import { toast, ui } from "../../helpers/state.svelte.js";
+  import { hours, playItem } from "../../helpers/media.svelte.js";
+    import { findTitle, tmdbDetails } from "../../helpers/media.svelte.js";
+  import { loadMyList, onMyList, toggleMyList } from "../../helpers/media.svelte.js";
   loadMyList();
 
   let { item, group = null, order = undefined } = $props();

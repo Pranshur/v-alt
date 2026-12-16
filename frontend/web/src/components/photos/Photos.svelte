@@ -1,16 +1,18 @@
 <script>
   import { tick } from "svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import Empty from "../common/Empty.svelte";
   import Tile from "../files/Tile.svelte";
   import FolderCard from "../files/FolderCard.svelte";
   import Icon from "../common/Icon.svelte";
   import VirtualRows from "../common/VirtualRows.svelte";
-  import { load, parentOf, ui } from "../../helpers/data.svelte.js";
-  import { navigate, savedScroll } from "../../helpers/router.svelte.js";
-  import { setOrder } from "../../helpers/select.svelte.js";
-  import { prefs, setPref } from "../../helpers/prefs.svelte.js";
+  import { load, parentOf, ui } from "../../helpers/state.svelte.js";
+  import { navigate, savedScroll } from "../../helpers/state.svelte.js";
+  import { setOrder } from "../../helpers/state.svelte.js";
+  import { prefs, setPref } from "../../helpers/state.svelte.js";
 
-  const timeline = $derived(prefs.photoView !== "albums");
+  // Albums first: the NAS holds folders people sorted themselves; by month is the second way in.
+  const timeline = $derived(prefs.photosBy === "timeline");
   // Photos or videos: one at a time, like a phone's gallery. Films and series are Media's, so they're never here.
   const videos = $derived(prefs.galleryKind === "video");
   const monthName = (t) => new Date(t * 1000).toLocaleDateString(undefined, { timeZone: "UTC", month: "long", year: "numeric" });
@@ -57,7 +59,7 @@
     // This grid sits inside the page's own margin, so it adds none of its own.
     const w = width || 360, pad = 0, inner = w;
     const cols = w < 720 ? 2 : Math.max(3, Math.floor(inner / 240)), gap = 10;
-    const cw = Math.floor((inner - gap * (cols - 1)) / cols), ch = Math.round(cw * 0.72) + 50 + gap;
+    const cw = Math.floor((inner - gap * (cols - 1)) / cols), ch = Math.round(cw * 0.75) + 10 + 50 + gap; // 4:3 cover, its stacked edges, name and count
     const out = [];
     for (let i = 0; i < albums.length; i += cols) out.push({ key: "a" + albums[i].path, h: ch, items: albums.slice(i, i + cols), cols, cw, gap, pad });
     return out;
@@ -106,12 +108,13 @@
     <button role="tab" aria-selected={!videos} onclick={() => setPref("galleryKind", "image")}>Photos</button>
     <button role="tab" aria-selected={videos} onclick={() => setPref("galleryKind", "video")}>Videos</button>
   </div>
+  <SettingsButton />
 </header>
 <div class="gallery-bar">
   <button class="searchbar as-link" onclick={() => navigate("#/search/")}><Icon name="search" /><span>Search</span></button>
   <div class="seg small" role="tablist" aria-label="Arrange">
-    <button role="tab" aria-selected={timeline} onclick={() => setPref("photoView", "timeline")}>Timeline</button>
-    <button role="tab" aria-selected={!timeline} onclick={() => setPref("photoView", "albums")}>Albums</button>
+    <button role="tab" aria-selected={!timeline} onclick={() => setPref("photosBy", "albums")}>Albums</button>
+    <button role="tab" aria-selected={timeline} onclick={() => setPref("photosBy", "timeline")}>Timeline</button>
   </div>
 </div>
 <div class:bleed={timeline} bind:clientWidth={width}>

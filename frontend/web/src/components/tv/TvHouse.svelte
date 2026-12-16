@@ -5,9 +5,9 @@
   // buttons are rows below, each pressed with OK. Changes are sent as they happen, a few times a second at most.
   import { onMount, tick } from "svelte";
   import Icon from "../common/Icon.svelte";
-  import { every, failed, get, post } from "../../helpers/data.svelte.js";
-  import { PRESETS, WHITES, stripCSS } from "../../helpers/looks.js";
-  import { movieMode, setMovieMode } from "../../helpers/moviemode.js";
+  import { every, failed, get, post } from "../../helpers/state.svelte.js";
+  import { PRESETS, WHITES, stripCSS } from "../../helpers/logic.js";
+  import { movieMode, setMovieMode } from "../../helpers/media.svelte.js";
 
   let { active = true, onEdge = () => {} } = $props();
 

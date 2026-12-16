@@ -2,9 +2,9 @@
   // A file's or folder's copies on the backup: the latest, and older ones a nightly copy replaced, each restorable.
   // A restore never overwrites what's on the NAS: if something is there, the copy comes back beside it.
   import Icon from "../common/Icon.svelte";
-  import { bytes, changed, get, leaving } from "../../helpers/data.svelte.js";
-  import { restore as restoreFrom } from "../../helpers/backup.js";
-  import { closeLayer, folderHash, navigate } from "../../helpers/router.svelte.js";
+  import { bytes, changed, get, leaving } from "../../helpers/state.svelte.js";
+  import { restore as restoreFrom } from "../../helpers/state.svelte.js";
+  import { closeLayer, folderHash, navigate } from "../../helpers/state.svelte.js";
 
   let { entry } = $props();
   let data = $state(null);

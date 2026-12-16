@@ -2,14 +2,15 @@
   // The Shared tab: folders shared with you, with who shared each and whether you can change it, and the folders you
   // share, with who's in each. Anyone on the NAS can share their folders; the owner also sees the shares between others.
   import Skeleton from "../common/Skeleton.svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import Credits from "../common/Credits.svelte";
   import ThisPhone from "../common/ThisPhone.svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
-  import { bytes, failed, get, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { folderHash, navigate, openLayer } from "../../helpers/router.svelte.js";
-  import { askConfirm } from "../../helpers/actions.js";
-  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/links.js";
+  import { bytes, failed, get, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { folderHash, navigate, openLayer } from "../../helpers/state.svelte.js";
+  import { askConfirm } from "../../helpers/state.svelte.js";
+  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/logic.js";
 
   let d = $state(null);
   let problem = $state(null);
@@ -136,6 +137,7 @@
   </div>
   {#if owner}<button class="square" aria-label="People" onclick={() => navigate("#/people")}><Icon name="users" /></button>{/if}
   {#if d && !editing}<button class="square primary" aria-label="Share a folder" onclick={() => startShare()}><Icon name="plus" /></button>{/if}
+  <SettingsButton />
 </header>
 
 {#if problem && !d}
@@ -292,8 +294,6 @@
       {/each}
     </div>
   {/if}
-  <ThisPhone />
-  <Credits />
 {:else}
   <Skeleton kind="rows" />
 {/if}

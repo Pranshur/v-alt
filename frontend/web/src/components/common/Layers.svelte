@@ -11,8 +11,8 @@
   import MediaPage from "../media/MediaPage.svelte";
   import DiscoverPage from "../media/DiscoverPage.svelte";
   import ShareSheet from "../shared/ShareSheet.svelte";
-  import { failed } from "../../helpers/data.svelte.js";
-  import { closeLayer, layers } from "../../helpers/router.svelte.js";
+  import { failed } from "../../helpers/state.svelte.js";
+  import { closeLayer, layers } from "../../helpers/state.svelte.js";
 
   let nameValue = $state("");
   let busy = $state(false);

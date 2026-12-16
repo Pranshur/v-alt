@@ -1,8 +1,8 @@
 <script>
   import Icon from "../common/Icon.svelte";
-  import { bytes, failed, load, parentOf, q } from "../../helpers/data.svelte.js";
-  import { setStar } from "../../helpers/actions.js";
-  import { closeLayer } from "../../helpers/router.svelte.js";
+  import { bytes, failed, load, parentOf, q } from "../../helpers/state.svelte.js";
+  import { setStar } from "../../helpers/state.svelte.js";
+  import { closeLayer } from "../../helpers/state.svelte.js";
 
   let { entry } = $props();
   let info = $state(null);

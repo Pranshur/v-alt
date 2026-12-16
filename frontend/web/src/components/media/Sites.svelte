@@ -3,9 +3,9 @@
   // anime, or both. V-alt adds none on its own. Shown as a section of Media settings (embedded), or on its own.
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
-  import { get, post, toast } from "../../helpers/data.svelte.js";
-  import { askConfirm } from "../../helpers/actions.js";
-  import { goBack, openLayer } from "../../helpers/router.svelte.js";
+  import { get, post, toast } from "../../helpers/state.svelte.js";
+  import { askConfirm } from "../../helpers/state.svelte.js";
+  import { goBack, openLayer } from "../../helpers/state.svelte.js";
 
   let { embedded = false } = $props();
   let all = $state(null);

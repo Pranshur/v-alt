@@ -1,7 +1,7 @@
 <script>
   // A site's settings, as the catalogue describes them. Public sites usually need nothing: just Add.
-  import { failed, get, post, toast } from "../../helpers/data.svelte.js";
-  import { closeLayer } from "../../helpers/router.svelte.js";
+  import { failed, get, post, toast } from "../../helpers/state.svelte.js";
+  import { closeLayer } from "../../helpers/state.svelte.js";
 
   let { site, done } = $props();
   // What it's searched for: anime sites for anime, others for films and series, until changed here.

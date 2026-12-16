@@ -2,6 +2,7 @@
   // The house: lights to tap on and off (and their colour and brightness), the buttons learned from the remotes
   // the Broadlink can send, and schedules. The NAS talks to the devices on the home network; this page asks it.
   import Skeleton from "../common/Skeleton.svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import Icon from "../common/Icon.svelte";
   import TimeWheel from "../common/TimeWheel.svelte";
   import LightSheet from "./LightSheet.svelte";
@@ -17,13 +18,13 @@
     } catch (err) { toast(err.message); }
     busy = "";
   }
-  import { bytes, every, failed, get, leaving, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { hearPress } from "../../helpers/learn.js";
-  import { navigate, openLayer } from "../../helpers/router.svelte.js";
-  import { askName } from "../../helpers/actions.js";
-  import { timeLabel } from "../../helpers/schedule.js";
-  import { EFFECTS, period, sameLook, stripCSS } from "../../helpers/looks.js";
-  import { tick } from "../../helpers/app.js";
+  import { bytes, every, failed, get, leaving, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { hearPress } from "../../helpers/state.svelte.js";
+  import { navigate, openLayer } from "../../helpers/state.svelte.js";
+  import { askName } from "../../helpers/state.svelte.js";
+  import { timeLabel } from "../../helpers/logic.js";
+  import { EFFECTS, period, sameLook, stripCSS } from "../../helpers/logic.js";
+  import { tick } from "../../helpers/state.svelte.js";
 
   let data = $state(null);
   let problem = $state("");
@@ -239,6 +240,7 @@
     <button class="square" aria-label="Find devices" disabled={busy === "scan"} onclick={scan}><Icon name="search" /></button>
     <button class="square" aria-label="Add" onclick={addMenu}><Icon name="plus" /></button>
   {/if}
+  <SettingsButton />
 </header>
 
 {#if problem}
@@ -256,6 +258,8 @@
     <button class="hm-tile hm-nas" class:warn={ui.alertLevel === "warning" || (nas && !nas.storage)} class:crit={ui.alertLevel === "critical"} onclick={() => navigate("#/nas")}>
       <span class="hm-bulb hm-nas-icon"><Icon name="drive" />{#if ui.alertLevel || ui.unread}<i class="dot {ui.alertLevel || 'unread'}"></i>{/if}</span>
       <span class="hm-text"><b>NAS</b><span class="hm-sub">{nasLine || "Checking…"}</span></span>
+      <!-- how full the drive is, as a light's tile shows its brightness -->
+      {#if nas?.storage && nas.health?.drive?.total}<i class="hm-look hm-fill" style:--used="{Math.round(100 - (100 * nas.health.drive.free) / nas.health.drive.total)}%"></i>{/if}
     </button>
   {/if}
   {#if data}

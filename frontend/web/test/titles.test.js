@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { describe } from "../src/helpers/titles.js";
+import { describe } from "../src/helpers/logic.js";
 
 const cases = JSON.parse(readFileSync(new URL("../../../backend/testdata/release-names.json", import.meta.url)));
 

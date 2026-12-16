@@ -1,7 +1,7 @@
 // Turning off, ejecting and mounting again, against a stand-in NAS: node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { powerDown, mountDrive } from "../src/helpers/power.js";
+import { powerDown, mountDrive } from "../src/helpers/logic.js";
 
 // A stand-in poll: asks straight away, again and again, until there's an answer.
 const poll = async (step) => { for (let i = 0; i < 50; i++) { const v = await step(undefined); if (v !== undefined) return v; } throw Object.assign(new Error("Taking too long."), { timeout: true }); };

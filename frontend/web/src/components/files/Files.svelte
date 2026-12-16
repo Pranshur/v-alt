@@ -1,19 +1,20 @@
 <script>
   import Skeleton from "../common/Skeleton.svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import { onMount, tick } from "svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
   import FileRow from "./FileRow.svelte";
   import Tile from "./Tile.svelte";
   import VirtualRows from "../common/VirtualRows.svelte";
-  import { baseOf, bytes, listURL, load, parentOf, peek, prefetch, ui } from "../../helpers/data.svelte.js";
-  import { addMenu } from "../../helpers/actions.js";
+  import { baseOf, bytes, listURL, load, parentOf, peek, prefetch, ui } from "../../helpers/state.svelte.js";
+  import { addMenu } from "../../helpers/state.svelte.js";
   import FolderCard from "./FolderCard.svelte";
-  import { uploads } from "../../helpers/uploads.svelte.js";
-  import { folderHash, goUp, navigate, openLayer, route, savedScroll } from "../../helpers/router.svelte.js";
-  import { prefs, setPref, sorted } from "../../helpers/prefs.svelte.js";
-  import { setOrder } from "../../helpers/select.svelte.js";
-  import { loadMarks } from "../../helpers/marks.svelte.js";
+  import { uploads } from "../../helpers/state.svelte.js";
+  import { folderHash, goUp, navigate, openLayer, route, savedScroll } from "../../helpers/state.svelte.js";
+  import { prefs, setPref, sorted } from "../../helpers/state.svelte.js";
+  import { setOrder } from "../../helpers/state.svelte.js";
+  import { loadMarks } from "../../helpers/state.svelte.js";
 
   const path = route.path;
   const parts = path ? path.split("/") : [];
@@ -61,7 +62,7 @@
       const cols = w < 720 ? 2 : Math.max(3, Math.floor(inner / 240));
       const gap = 10;
       const cw = Math.floor((inner - gap * (cols - 1)) / cols);
-      const ch = Math.round(cw * 0.72) + 50 + gap;
+      const ch = Math.round(cw * 0.75) + 10 + 50 + gap; // 4:3 cover, its stacked edges, name and count
       for (let i = 0; i < cardList.length; i += cols) out.push({ key: "c" + cardList[i].path, h: ch, kind: "cards", items: cardList.slice(i, i + cols), cols, cw, gap, pad });
     }
     const tiles = (id, label, list) => {
@@ -187,9 +188,10 @@
     {/if}
   </div>
   {#if path}<button class="square" aria-label="Search" onclick={() => navigate("#/search/")}><Icon name="search" /></button>{/if}
-  {#if !path}<button class="square" aria-label="Private" onclick={() => navigate("#/private")}><Icon name="lock" /></button><button class="square" aria-label="Trash" onclick={() => navigate("#/trash")}><Icon name="trash" /></button>{/if}
+  {#if !path}<button class="square" aria-label="Trash" onclick={() => navigate("#/trash")}><Icon name="trash" /></button>{/if}
   <button class="square" aria-label="View and sort" onclick={viewMenu}><Icon name={view === "grid" ? "grid" : "list"} /></button>
   <button class="square primary" aria-label="Add" onclick={() => addMenu(path)}><Icon name="plus" /></button>
+  {#if !path}<SettingsButton />{/if}
 </header>
 {#if !path && stats && ui.me?.role !== "member"}
   <div class="hairmeter" role="img" aria-label="{usedPct.toFixed(1)}% of storage used"><i style:width="{Math.max(usedPct, 0.6)}%"></i></div>

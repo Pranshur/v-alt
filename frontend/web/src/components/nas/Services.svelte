@@ -4,8 +4,8 @@
   import Skeleton from "../common/Skeleton.svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
-  import { get } from "../../helpers/data.svelte.js";
-  import { goBack, navigate } from "../../helpers/router.svelte.js";
+  import { get } from "../../helpers/state.svelte.js";
+  import { goBack, navigate } from "../../helpers/state.svelte.js";
 
   let s = $state(null);
   let problem = $state(null);

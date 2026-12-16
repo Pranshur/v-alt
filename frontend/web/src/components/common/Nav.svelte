@@ -1,10 +1,10 @@
 <script>
   import { onMount } from "svelte";
   import Icon from "./Icon.svelte";
-  import { isSelecting } from "../../helpers/select.svelte.js";
-  import { openTab, route } from "../../helpers/router.svelte.js";
-  import { ui } from "../../helpers/data.svelte.js";
-  import { cast, castOpen, castToggle } from "../../helpers/castnow.svelte.js";
+  import { isSelecting } from "../../helpers/state.svelte.js";
+  import { openTab, route } from "../../helpers/state.svelte.js";
+  import { ui } from "../../helpers/state.svelte.js";
+  import { cast, castOpen, castToggle } from "../../helpers/media.svelte.js";
 
   const TABS = [["files", "Files", "folder"], ["photos", "Gallery", "image"], ["torrents", "Media", "video"], ["shared", "Shared", "users"], ["home", "Home", "house"]];
   // Someone let in has Media and Home only when the owner gave them those; their Home has the house, not the NAS.

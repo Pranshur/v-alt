@@ -4,22 +4,22 @@
   // where the featured title would be. The remote starts on Play; Up from the card reaches the menu (onEdge). OK on a tile opens
   // the title (Play or Resume, a series' seasons and episodes); Continue watching plays straight away.
   import { onMount, tick, untrack } from "svelte";
-  import { detailsFor, groupLibrary, hours, ownedMatch, seasonDetails } from "../../helpers/media.js";
-  import { loadMyList, myList, onMyList, toggleMyList } from "../../helpers/mylist.svelte.js";
-  import { tmdbDetails, tmdbList, tmdbSearch } from "../../helpers/discover.js";
+  import { detailsFor, groupLibrary, hours, ownedMatch, seasonDetails } from "../../helpers/media.svelte.js";
+  import { loadMyList, myList, onMyList, toggleMyList } from "../../helpers/media.svelte.js";
+  import { tmdbDetails, tmdbList, tmdbSearch } from "../../helpers/media.svelte.js";
   import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { get } from "../../helpers/data.svelte.js";
-  import { inApp, playInApp } from "../../helpers/app.js";
-  import { dimForFilm } from "../../helpers/moviemode.js";
-  import { thumbURL } from "../../helpers/data.svelte.js";
+  import { get } from "../../helpers/state.svelte.js";
+  import { inApp, playInApp } from "../../helpers/state.svelte.js";
+  import { dimForFilm } from "../../helpers/media.svelte.js";
+  import { thumbURL } from "../../helpers/state.svelte.js";
   import Icon from "../common/Icon.svelte";
   import TvGet from "./TvGet.svelte";
-  import { post, ui } from "../../helpers/data.svelte.js";
-  import { QUALITIES, availability, bySeason, pickAt, qualityName } from "../../helpers/availability.svelte.js";
-  import { resName } from "../../helpers/releases.js";
-  import { bytes } from "../../helpers/size.js";
-  import { describe, norm } from "../../helpers/titles.js";
+  import { post, ui } from "../../helpers/state.svelte.js";
+  import { QUALITIES, availability, bySeason, pickAt, qualityName } from "../../helpers/media.svelte.js";
+  import { resName } from "../../helpers/logic.js";
+  import { bytes } from "../../helpers/logic.js";
+  import { describe, norm } from "../../helpers/logic.js";
 
   let { filter = "all", active = true, onEdge = () => {} } = $props();
   // A title not on the NAS is shown with My List; Get (downloading it) is only on a title someone searched for:

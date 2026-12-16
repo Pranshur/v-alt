@@ -1,5 +1,5 @@
 <script>
-  import { ICONS } from "../../helpers/icons.js";
+  import { ICONS } from "../../helpers/logic.js";
   let { name } = $props();
 </script>
 
