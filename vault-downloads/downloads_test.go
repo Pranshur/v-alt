@@ -3,11 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -131,19 +134,6 @@ func TestRiskyFiles(t *testing.T) {
 	}
 }
 
-// A site behind Cloudflare is named as such, even though the search service answers with an error status.
-func TestSiteBehindBotCheck(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`<?xml version="1.0"?><error code="900" description="Jackett.Common.IndexerException: Exception (kat): Challenge detected but FlareSolverr is not configured"/>`))
-	}))
-	t.Cleanup(srv.Close)
-	_, err := searchBackend{URL: srv.URL, Key: "k"}.searchSite(site{ID: "kat", Name: "Kat"}, "orbit", "movie")
-	if err == nil || !strings.Contains(err.Error(), "Cloudflare") {
-		t.Errorf("got %v", err)
-	}
-}
-
 // A stand-in for the search service: two sites, one of which is down, listing the same torrent.
 func TestTorrentSearch(t *testing.T) {
 	s, h, _ := setup(t)
@@ -230,8 +220,8 @@ func TestTorrentSearch(t *testing.T) {
 	if last["filename"] != "magnet:?xt=urn:btih:ffff" {
 		t.Errorf("redirect to magnet not followed: %v", last)
 	}
-	if infoHash("magnet:?xt=urn:btih:ABCDEF&dn=x") != "abcdef" {
-		t.Error("info hash")
+	if b := get(h, "/api/torrent-search?q=film&site=alpha").Body.String(); !strings.Contains(b, `"hash":"alpha"`) {
+		t.Errorf("a magnet link's info hash: %s", b)
 	}
 
 	// Streamed: a start line naming the sites, a line per finished search, then the final reports.
@@ -251,64 +241,6 @@ func TestTorrentSearch(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(lines, ""), `"hash":"abc"`) {
 		t.Error("results should carry their info hash, so the phone can merge them as they arrive")
-	}
-}
-
-// One episode out of a pack: every other file is skipped, and a pack without it is taken away again.
-func TestPickEpisodeFromPack(t *testing.T) {
-	var calls []map[string]any
-	files := `[{"name":"Pack/[RawCrew] Tide Seekers - 0904 [1080p].mkv","length":900},{"name":"Pack/[RawCrew] Tide Seekers - 0905 [1080p].mkv","length":800},{"name":"Pack/readme.txt","length":1}]`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		calls = append(calls, req)
-		if req["method"] == "torrent-get" {
-			_, _ = w.Write([]byte(`{"result":"success","arguments":{"torrents":[{"files":` + files + `}]}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"result":"success","arguments":{}}`))
-	}))
-	defer srv.Close()
-	c := &torrentClient{url: srv.URL, http: srv.Client()}
-	name, size, err := pickEpisode(c, 7, wantEpisode{Absolute: 905}, false, false, time.Second)
-	if err != nil || name != "[RawCrew] Tide Seekers - 0905 [1080p].mkv" || size != 800 {
-		t.Fatalf("picked %q %d %v", name, size, err)
-	}
-	var set map[string]any
-	for _, c := range calls {
-		if c["method"] == "torrent-set" {
-			set = c["arguments"].(map[string]any)
-		}
-	}
-	if fmt.Sprint(set["files-wanted"]) != "[1]" || fmt.Sprint(set["files-unwanted"]) != "[0 2]" || calls[len(calls)-1]["method"] != "torrent-start" {
-		t.Errorf("set %v, last %v", set, calls[len(calls)-1]["method"])
-	}
-	// By season and number, as a pack of a season names them.
-	files = `[{"name":"Pokemon S25E27.mkv","length":5},{"name":"Pokemon S25E28.mkv","length":6}]`
-	if name, _, err := pickEpisode(c, 7, wantEpisode{Absolute: 1206, Pairs: []struct{ Season, Episode int }{{25, 28}}}, false, false, time.Second); err != nil || name != "Pokemon S25E28.mkv" {
-		t.Errorf("by season: %q %v", name, err)
-	}
-	// Not in it: the pack is removed again.
-	calls = nil
-	_, _, err = pickEpisode(c, 7, wantEpisode{Absolute: 1300}, false, false, time.Second)
-	if err == nil || calls[len(calls)-1]["method"] != "torrent-remove" {
-		t.Errorf("missing episode: %v, last %v", err, calls[len(calls)-1]["method"])
-	}
-	if he, ok := err.(httpError); !ok || he.Code != http.StatusNotFound {
-		t.Errorf("numbered pack without it: %v", err)
-	}
-	// Zipped: it may be in there, but only comes whole.
-	files = `[{"name":"Pack/pack.part1.rar","length":5},{"name":"Pack/pack.r00","length":5}]`
-	if _, _, err := pickEpisode(c, 7, wantEpisode{Absolute: 5}, false, false, time.Second); err == nil {
-		t.Error("zipped pack")
-	} else if he, ok := err.(httpError); !ok || he.Code != http.StatusUnprocessableEntity {
-		t.Errorf("zipped pack: %v", err)
-	}
-	// A check only says which file: nothing is set or started.
-	calls = nil
-	files = `[{"name":"Pokemon S25E28.mkv","length":6}]`
-	if name, _, err := pickEpisode(c, 7, wantEpisode{Pairs: []struct{ Season, Episode int }{{25, 28}}}, false, true, time.Second); err != nil || name != "Pokemon S25E28.mkv" || calls[len(calls)-1]["method"] != "torrent-get" {
-		t.Errorf("check: %q %v, last %v", name, err, calls[len(calls)-1]["method"])
 	}
 }
 
@@ -339,25 +271,6 @@ func fakeTransmission(t *testing.T) (*httptest.Server, *[]map[string]any) {
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &calls
-}
-
-func TestWantedKind(t *testing.T) {
-	for _, c := range []struct {
-		cats []int
-		kind string
-		want bool
-	}{
-		{[]int{2040, 100207}, "movie", true}, // Movies/HD, as some sites file them
-		{[]int{5040}, "movie", false},
-		{[]int{5040}, "tv", true},
-		{[]int{100207}, "movie", true}, // only a site's own number: kept
-		{nil, "tv", true},
-		{[]int{3000}, "", true},
-	} {
-		if got := wantedKind(c.cats, c.kind); got != c.want {
-			t.Errorf("%v %s: %v", c.cats, c.kind, got)
-		}
-	}
 }
 
 // Deleting a film from the library takes its finished download off the list, keeping the files in the Trash.
@@ -396,29 +309,6 @@ func TestTrashForgetsDownload(t *testing.T) {
 	}
 	if len(removed) != 2 || fmt.Sprint(removed[0]) != "[7]" || removed[1] != false {
 		t.Errorf("only its download comes off the list, files kept: %v", removed)
-	}
-}
-
-// Anime is searched on the anime sites, films and series on the others; with none of a kind, on all of them.
-func TestSearchScope(t *testing.T) {
-	all := []site{{ID: "alpha", Name: "Alpha"}, {ID: "beta", Name: "Beta", Anime: true}, {ID: "gamma", Name: "Gamma", Use: "both"}}
-	names := func(l []site) string {
-		var out []string
-		for _, s := range l {
-			out = append(out, s.ID)
-		}
-		return strings.Join(out, ",")
-	}
-	for scope, want := range map[string]string{"anime": "beta,gamma", "general": "alpha,gamma", "": "alpha,beta,gamma"} {
-		if got := names(inScope(all, scope)); got != want {
-			t.Errorf("scope %q: %s, want %s", scope, got, want)
-		}
-	}
-	if got := names(inScope(all[:1], "anime")); got != "alpha" {
-		t.Errorf("no anime sites: %s, want all", got)
-	}
-	if !reAnimeSite.MatchString("Beta is a public site focused on East Asian media including anime and manga") || reAnimeSite.MatchString("Gamma is a general public site") {
-		t.Error("anime sites aren't told apart by their description")
 	}
 }
 
@@ -472,5 +362,263 @@ func TestSiteManagement(t *testing.T) {
 	}
 	if w := post(h, "/api/sites/remove", `{"id":"zeta"}`); w.Code != 200 || removed != "zeta" {
 		t.Errorf("remove: %d %q", w.Code, removed)
+	}
+}
+
+// setup makes an add-on with an empty drive and settings folder, turned on, Vault not answering.
+func setup(t *testing.T) (*server, http.Handler, string) {
+	t.Helper()
+	base := t.TempDir()
+	root, state := filepath.Join(base, "storage"), filepath.Join(base, "state")
+	for _, d := range []string{root, state} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(state, "addons.json"), []byte(`{"downloads":true}`), 0o644)
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	// A stand-in for Vault, keeping what it's told.
+	var told strings.Builder
+	vault := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		told.WriteString(r.URL.Path + " " + string(b) + "\n")
+	}))
+	t.Cleanup(vault.Close)
+	s := &server{cfg: config{root: root, state: state, vault: strings.TrimPrefix(vault.URL, "http://")}, root: r}
+	heardBy[s] = &told
+	return s, s.routes(), root
+}
+
+// heardBy is what each test's add-on told Vault: its notifications, mostly.
+var heardBy = map[*server]*strings.Builder{}
+
+func heard(s *server) string { return heardBy[s].String() }
+
+func get(h http.Handler, target string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", target, nil)
+	for _, m := range mutate {
+		m(r)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func post(h http.Handler, target, body string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", target, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	for _, m := range mutate {
+		m(r)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// fakeSearch is a stand-in for the search service: the sites listed (id → description), and each search answered
+// by answer(site, query); what was searched is kept.
+func fakeSearch(t *testing.T, s *server, sites map[string]string, answer func(site, q string, w http.ResponseWriter)) *[]string {
+	var asked []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "indexers" {
+			var b strings.Builder
+			b.WriteString("<indexers>")
+			for id, desc := range sites {
+				b.WriteString(`<indexer id="` + id + `" configured="true"><title>` + strings.ToUpper(id[:1]) + id[1:] + `</title><description>` + desc + `</description></indexer>`)
+			}
+			b.WriteString("</indexers>")
+			_, _ = w.Write([]byte(b.String()))
+			return
+		}
+		site := strings.Split(r.URL.Path, "/")[4]
+		mu.Lock()
+		asked = append(asked, site)
+		mu.Unlock()
+		answer(site, r.URL.Query().Get("q"), w)
+	}))
+	t.Cleanup(srv.Close)
+	cfg, _ := json.Marshal(map[string]string{"url": srv.URL, "key": "k"})
+	_ = os.WriteFile(filepath.Join(s.cfg.state, "search.json"), cfg, 0o600)
+	return &asked
+}
+
+// A site behind Cloudflare is named as such, even though the search service answers with an error status.
+func TestSiteBehindBotCheck(t *testing.T) {
+	s, h, _ := setup(t)
+	fakeSearch(t, s, map[string]string{"kat": "a site"}, func(_, _ string, w http.ResponseWriter) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><error code="900" description="Jackett.Common.IndexerException: Exception (kat): Challenge detected but FlareSolverr is not configured"/>`))
+	})
+	if b := get(h, "/api/torrent-search?q=orbit").Body.String(); !strings.Contains(b, "Cloudflare") {
+		t.Errorf("got %s", b)
+	}
+}
+
+// Films (2000s) or series (5000s) are kept by the standard categories; a result with only a site's own numbers is
+// kept rather than lost.
+func TestWantedKind(t *testing.T) {
+	s, h, _ := setup(t)
+	fakeSearch(t, s, map[string]string{"alpha": "a site"}, func(_, _ string, w http.ResponseWriter) {
+		item := func(title, cats string) string {
+			out := `<item><title>` + title + `</title><size>9</size><torznab:attr name="magneturl" value="magnet:?xt=urn:btih:` + strings.ReplaceAll(title, " ", "") + `"/>`
+			for _, c := range strings.Fields(cats) {
+				out += `<torznab:attr name="category" value="` + c + `"/>`
+			}
+			return out + `</item>`
+		}
+		_, _ = w.Write([]byte(`<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>` +
+			item("Film HD", "2040 100207") + item("A Series", "5040") + item("Own Number", "100207") + item("No Category", "") + `</channel></rss>`))
+	})
+	for kind, want := range map[string]string{"movie": "Film HD,Own Number,No Category", "tv": "A Series,Own Number,No Category", "": "Film HD,A Series,Own Number,No Category"} {
+		var res struct{ Results []searchResult }
+		_ = json.Unmarshal(get(h, "/api/torrent-search?q=thing&kind="+kind).Body.Bytes(), &res)
+		var got []string
+		for _, r := range res.Results {
+			got = append(got, r.Title)
+		}
+		slices.Sort(got)
+		w := strings.Split(want, ",")
+		slices.Sort(w)
+		if !slices.Equal(got, w) {
+			t.Errorf("kind %q: %v, want %v", kind, got, w)
+		}
+	}
+}
+
+// Anime is searched on the anime sites, films and series on the others; with none of a kind, on all of them.
+func TestSearchScope(t *testing.T) {
+	s, h, _ := setup(t)
+	asked := fakeSearch(t, s, map[string]string{
+		"alpha": "a general public site",
+		"beta":  "a public site focused on East Asian media including anime and manga",
+		"gamma": "a general public site",
+	}, func(_, _ string, w http.ResponseWriter) { _, _ = w.Write([]byte(`<rss><channel></channel></rss>`)) })
+	if w := post(h, "/api/sites/use", `{"id":"gamma","use":"both"}`); w.Code != 200 {
+		t.Fatalf("use: %d %s", w.Code, w.Body.String())
+	}
+	if w := post(h, "/api/sites/use", `{"id":"gamma","use":"everything"}`); w.Code == 200 {
+		t.Error("an unknown use was accepted")
+	}
+	for scope, want := range map[string]string{"anime": "beta,gamma", "general": "alpha,gamma", "": "alpha,beta,gamma"} {
+		*asked = nil
+		get(h, "/api/torrent-search?q=thing&scope="+scope)
+		got := slices.Clone(*asked)
+		slices.Sort(got)
+		if strings.Join(slices.Compact(got), ",") != want {
+			t.Errorf("scope %q: %v, want %s", scope, got, want)
+		}
+	}
+	// With no anime site at all, anime is searched on every site rather than none.
+	_ = os.WriteFile(filepath.Join(s.cfg.state, "site-uses.json"), []byte(`{"beta":"general"}`), 0o644)
+	*asked = nil
+	get(h, "/api/torrent-search?q=thing&scope=anime")
+	if got := slices.Compact(slices.Sorted(slices.Values(*asked))); strings.Join(got, ",") != "alpha,beta,gamma" {
+		t.Errorf("no anime sites: %v, want all", got)
+	}
+	var sites struct{ Sites []site }
+	_ = json.Unmarshal(get(h, "/api/sites").Body.Bytes(), &sites)
+	if len(sites.Sites) != 3 || !sites.Sites[1].Anime || sites.Sites[0].Use != "general" {
+		t.Errorf("sites: %+v", sites.Sites)
+	}
+}
+
+// One episode out of a pack: every other file is skipped, and a pack without it is taken away again.
+func TestPickEpisodeFromPack(t *testing.T) {
+	s, h, _ := setup(t)
+	episodeWait = time.Second
+	var calls []map[string]any
+	files := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		calls = append(calls, req)
+		switch req["method"] {
+		case "torrent-get":
+			_, _ = w.Write([]byte(`{"result":"success","arguments":{"torrents":[{"files":` + files + `}]}}`))
+		case "torrent-add":
+			_, _ = w.Write([]byte(`{"result":"success","arguments":{"torrent-added":{"id":7,"name":"Pack"}}}`))
+		default:
+			_, _ = w.Write([]byte(`{"result":"success","arguments":{}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg, _ := json.Marshal(map[string]string{"url": srv.URL})
+	_ = os.WriteFile(filepath.Join(s.cfg.state, "torrents.json"), cfg, 0o600)
+	pick := func(episode string, check bool) *httptest.ResponseRecorder {
+		calls = nil
+		return post(h, "/api/torrent-search/get", `{"link":"magnet:?xt=urn:btih:abc&dn=Pack","kind":"tv","check":`+fmt.Sprint(check)+`,"episode":`+episode+`}`)
+	}
+	last := func() any { return calls[len(calls)-1]["method"] }
+	var got struct {
+		File string
+		Size int64
+	}
+	files = `[{"name":"Pack/[RawCrew] Tide Seekers - 0904 [1080p].mkv","length":900},{"name":"Pack/[RawCrew] Tide Seekers - 0905 [1080p].mkv","length":800},{"name":"Pack/readme.txt","length":1}]`
+	w := pick(`{"absolute":905}`, false)
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if w.Code != 200 || got.File != "[RawCrew] Tide Seekers - 0905 [1080p].mkv" || got.Size != 800 {
+		t.Fatalf("picked %d %s", w.Code, w.Body.String())
+	}
+	var set map[string]any
+	for _, c := range calls {
+		if c["method"] == "torrent-set" && c["arguments"].(map[string]any)["files-wanted"] != nil {
+			set = c["arguments"].(map[string]any)
+		}
+	}
+	if fmt.Sprint(set["files-wanted"]) != "[1]" || fmt.Sprint(set["files-unwanted"]) != "[0 2]" {
+		t.Errorf("set %v", set)
+	}
+	// By season and number, as a pack of a season names them.
+	files = `[{"name":"Pokemon S25E27.mkv","length":5},{"name":"Pokemon S25E28.mkv","length":6}]`
+	if w := pick(`{"absolute":1206,"pairs":[{"season":25,"episode":28}]}`, false); !strings.Contains(w.Body.String(), "Pokemon S25E28.mkv") {
+		t.Errorf("by season: %d %s", w.Code, w.Body.String())
+	}
+	// Not in it: the pack is removed again.
+	if w := pick(`{"absolute":1300}`, false); w.Code != http.StatusNotFound || last() != "torrent-remove" {
+		t.Errorf("numbered pack without it: %d, last %v", w.Code, last())
+	}
+	// Zipped: it may be in there, but only comes whole.
+	files = `[{"name":"Pack/pack.part1.rar","length":5},{"name":"Pack/pack.r00","length":5}]`
+	if w := pick(`{"absolute":5}`, false); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("zipped pack: %d", w.Code)
+	}
+	// A check only says which file, and the pack goes again.
+	files = `[{"name":"Pokemon S25E28.mkv","length":6}]`
+	if w := pick(`{"pairs":[{"season":25,"episode":28}]}`, true); !strings.Contains(w.Body.String(), "Pokemon S25E28.mkv") || last() != "torrent-remove" {
+		t.Errorf("check: %s, last %v", w.Body.String(), last())
+	}
+	// The list of files never comes: the pack goes again and the phone is told.
+	files = `[]`
+	if w := pick(`{"absolute":5}`, false); w.Code != http.StatusGatewayTimeout || last() != "torrent-remove" {
+		t.Errorf("no file list: %d, last %v", w.Code, last())
+	}
+}
+
+// Release names are read the same way V-alt reads them, so finished downloads are announced by their title.
+func TestReleaseNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"Lanternfall.2010.1080p.BluRay.x264.mkv":        "Lanternfall|2010|0|0",
+		"Show.S01E02.720p.mkv":                          "Show||1|2",
+		"[RawCrew] Tide Seekers - 1158 (1080p).mkv":     "Tide Seekers||1|1158",
+		"www.site.org - Glass Harbour (2026) 1080p.mkv": "Glass Harbour|2026|0|0",
+	} {
+		title, year, season, episode := parseTitle(name)
+		if got := fmt.Sprintf("%s|%s|%d|%d", title, year, season, episode); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+	if guessKind("Show S01 Complete") != "tv" || guessKind("Film 2020 1080p") != "movie" {
+		t.Error("kinds")
+	}
+	if v := queryVariants("sunfox"); !slices.Contains(v, "sun fox") || !slices.Contains(v, "sun-fox") {
+		t.Errorf("spellings: %v", v)
+	}
+	if v := queryVariants("Pokémon"); !slices.Contains(v, "pokemon") {
+		t.Errorf("accents: %v", v)
 	}
 }
