@@ -19,7 +19,14 @@
   const half = () => (h >= 12 ? 1 : 0);
 
   let wheels = $state({});
+  // A tapped wheel is still turning to its row: a slow frame mid-turn mustn't read the row it's passing.
+  const turning = {};
   function settle(which, el) {
+    if (turning[which] != null) {
+      if (Math.abs(el.scrollTop - turning[which]) > 2) return;
+      turning[which] = null;
+      return; // the tap already chose it
+    }
     const i = Math.max(0, Math.round(el.scrollTop / ROW));
     if (which === "hour") h = twelve ? (i % 12) + (h >= 12 ? 12 : 0) : Math.min(23, i);
     if (which === "minute") m = Math.min(55, i * 5);
@@ -44,6 +51,7 @@
     const el = wheels[which];
     if (!el) return;
     clearTimeout(timers[which]);
+    turning[which] = i * ROW;
     el.scrollTo({ top: i * ROW, behavior: "smooth" });
   }
   const label = $derived(new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
@@ -59,15 +67,15 @@
     </div>
     <div class="tw-wheels" aria-label="Time: {label}">
       <span class="tw-band" aria-hidden="true"></span>
-      <div class="tw-wheel" bind:this={wheels.hour} use:place={"hour"} onscroll={(ev) => scrolled("hour", ev)} role="listbox" aria-label="Hour">
+      <div class="tw-wheel" bind:this={wheels.hour} use:place={"hour"} onscroll={(ev) => scrolled("hour", ev)} onpointerdown={() => (turning["hour"] = null)} role="listbox" aria-label="Hour">
         {#each hours as x, i (x)}<button class="tw-item" class:on={hourIndex() === i} role="option" aria-selected={hourIndex() === i} onclick={() => tap("hour", i)}>{twelve ? x : pad(x)}</button>{/each}
       </div>
       <div class="tw-colon" aria-hidden="true">:</div>
-      <div class="tw-wheel" bind:this={wheels.minute} use:place={"minute"} onscroll={(ev) => scrolled("minute", ev)} role="listbox" aria-label="Minutes">
+      <div class="tw-wheel" bind:this={wheels.minute} use:place={"minute"} onscroll={(ev) => scrolled("minute", ev)} onpointerdown={() => (turning["minute"] = null)} role="listbox" aria-label="Minutes">
         {#each minutes as x, i (x)}<button class="tw-item" class:on={m === x} role="option" aria-selected={m === x} onclick={() => tap("minute", i)}>{pad(x)}</button>{/each}
       </div>
       {#if twelve}
-        <div class="tw-wheel tw-half" bind:this={wheels.half} use:place={"half"} onscroll={(ev) => scrolled("half", ev)} role="listbox" aria-label="AM or PM">
+        <div class="tw-wheel tw-half" bind:this={wheels.half} use:place={"half"} onscroll={(ev) => scrolled("half", ev)} onpointerdown={() => (turning["half"] = null)} role="listbox" aria-label="AM or PM">
           {#each halves as x, i (x)}<button class="tw-item" class:on={half() === i} role="option" aria-selected={half() === i} onclick={() => tap("half", i)}>{x}</button>{/each}
         </div>
       {/if}
