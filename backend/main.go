@@ -292,8 +292,18 @@ func newServer(cfg config) (*server, error) {
 	}
 	s.root = root
 	s.thumbs = NewThumbs(root)
-	s.meta = NewMetaStore(root)
-	s.stars = loadStars(root)
+	// What photos say about themselves, and the starred paths, as saved on the drive.
+	s.meta = &MetaStore{root: root, m: map[string]*fileMeta{}}
+	if b, err := root.ReadFile(metaFile); err == nil {
+		_ = json.Unmarshal(b, &s.meta.m)
+	}
+	s.stars = &starStore{root: root, set: map[string]bool{}}
+	var starred []string
+	if b, err := root.ReadFile(starsFile); err == nil && json.Unmarshal(b, &starred) == nil {
+		for _, p := range starred {
+			s.stars.set[p] = true
+		}
+	}
 	return s, nil
 }
 
@@ -399,8 +409,20 @@ func (s *server) routes() http.Handler {
 	api("GET /api/helpers", s.handleHelpers)
 	api("POST /api/helpers/join", s.handleHelperJoin)
 	api("POST /api/helpers/leave", s.handleHelperLeave)
-	for route, fn := range s.helperRoutes() {
-		api(route, s.overTailnet(fn))
+	for route, fn := range map[string]helperFn{"GET /api/helper/next": s.handleMacNext, "GET /api/helper/file": s.handleMacFile, "POST /api/helper/progress": s.handleMacProgress, "POST /api/helper/failed": s.handleMacFailed, "POST /api/helper/release": s.handleRelease, "PUT /api/helper/picture": s.handlePicture} {
+		api(route, func(w http.ResponseWriter, r *http.Request) error {
+			id, me, mine := s.helperFor(r), who(r), false
+			for _, l := range s.lentDevices() {
+				if l.ID == id && l.Who == me {
+					mine = true
+				}
+			}
+			if !mine {
+				wrongKey()
+				return httpError{Code: http.StatusForbidden, Msg: "This device isn't lent to the NAS."}
+			}
+			return fn(w, withNear(r, r.URL.Query().Get("near") == "1"), s.desk(), id)
+		})
 	}
 	api("GET /api/mylist", s.handleMyList)
 	api("POST /api/mylist", s.handleMyListSet)
@@ -565,7 +587,16 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled):
 		// The viewer scrolled away or closed the page.
 	default:
-		WriteError(w, r, err)
+		var he HTTPError
+		switch {
+		case errors.As(err, &he):
+			WriteJSONStatus(w, he.Code, map[string]string{"error": he.Msg})
+		case errors.Is(err, fs.ErrNotExist):
+			WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": "That item no longer exists."})
+		default:
+			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+			WriteJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong on the NAS."})
+		}
 	}
 }
 
@@ -663,7 +694,16 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "links" {
-		runLinks(os.Args[2:])
+		args := os.Args[2:]
+		fl := flag.NewFlagSet("links", flag.ExitOnError)
+		state := fl.String("state", State, "V-alt's state folder, for links.json")
+		root := fl.String("root", Root, "the storage drive")
+		opens := fl.String("opens", LinksState, "where opens are counted")
+		addr := fl.String("addr", LinksAddr, "where Tailscale Funnel sends link requests")
+		_ = fl.Parse(args)
+		srv := &http.Server{Addr: *addr, Handler: Handler(*state, *root, *opens, linkSubtitles), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		log.Printf("links on %s", *addr)
+		log.Fatal(srv.ListenAndServe())
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "home" {
@@ -671,7 +711,12 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "units" {
-		UnitsMain(os.Args[2:])
+		args := os.Args[2:]
+		if len(args) != 1 || unitGroups[args[0]] == nil {
+			fmt.Fprintln(os.Stderr, "usage: vault units services|triggers|drive-checks|drive-writers|need-drive")
+			os.Exit(2)
+		}
+		fmt.Println(strings.Join(unitGroups[args[0]], " "))
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "care" {
@@ -728,11 +773,28 @@ func main() {
 		go s.background(ctx)
 		if !cfg.member {
 			go s.muxLoop(ctx)
-			go s.serveMacHelper(ctx)
+			go func() {
+				_, err := os.Stat(filepath.Join(s.cfg.state, macTokenFile))
+				if err != nil && len(s.lentDevices()) == 0 {
+					return
+				}
+				helperPortOnce.Do(func() {
+					go s.listenHelpers(ctx)
+				})
+			}()
 		}
 	}
 	if !cfg.member {
-		go s.watchNotices(ctx)
+		go func() {
+			for {
+				s.checkNotices(time.Now())
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(15 * time.Second):
+				}
+			}
+		}()
 	}
 	if cfg.requireMount {
 		// When the drive comes or goes, restart cleanly and let systemd bring Vault back in the right mode.
@@ -840,13 +902,6 @@ type muxRecord struct {
 // needn't wait for the next round.
 var muxKick = make(chan struct{}, 1)
 
-func kickJobs() {
-	select {
-	case muxKick <- struct{}{}:
-	default:
-	}
-}
-
 func (s *server) muxLoop(ctx context.Context) {
 	// Nothing is converting at start: a conversion cut short (Vault restarting) leaves no "converting" behind.
 	_ = os.Remove(filepath.Join(s.cfg.state, everywhereNowFile))
@@ -863,8 +918,11 @@ func (s *server) muxLoop(ctx context.Context) {
 		// Something asked to be converted (by hand, or nightly at night) is looked at every 30 seconds, so it
 		// starts as soon as the drive is cool enough and nobody needs the NAS, not at the next 10-minute round.
 		var soon <-chan time.Time
-		if s.everywhereReady() {
-			soon = time.After(30 * time.Second)
+		night := s.nightlyOn() && s.work.Night()
+		for _, a := range s.queued() {
+			if a.runs(night) {
+				soon = time.After(30 * time.Second)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -1979,21 +2037,6 @@ type HTTPError struct {
 }
 
 func (e HTTPError) Error() string { return e.Msg }
-
-// WriteError answers a request that failed: an HTTPError as it says, something gone as "no longer exists", and
-// anything else as a fault on the NAS, its details kept in the log rather than the answer.
-func WriteError(w http.ResponseWriter, r *http.Request, err error) {
-	var he HTTPError
-	switch {
-	case errors.As(err, &he):
-		WriteJSONStatus(w, he.Code, map[string]string{"error": he.Msg})
-	case errors.Is(err, fs.ErrNotExist):
-		WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": "That item no longer exists."})
-	default:
-		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
-		WriteJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong on the NAS."})
-	}
-}
 
 // WriteJSONStatus answers with v as JSON, never cached.
 func WriteJSONStatus(w http.ResponseWriter, code int, v any) {

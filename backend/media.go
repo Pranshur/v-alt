@@ -169,21 +169,6 @@ func (s *server) knownFormat(p string, st fs.FileInfo) (videoFormat, bool) {
 
 var formatsReading atomic.Bool
 
-// readFormatsLater reads the formats of these videos one after another, in the background (one batch at a time).
-func (s *server) readFormatsLater(paths []string) {
-	if !formatsReading.CompareAndSwap(false, true) {
-		return
-	}
-	go func() {
-		defer formatsReading.Store(false)
-		for _, p := range paths {
-			if st, err := s.root.Stat(p); err == nil {
-				s.formatFor(s.life, p, st)
-			}
-		}
-	}()
-}
-
 // plays is what the video is made of, for package playable's rules.
 func (f videoFormat) plays() Format {
 	return Format{Container: f.Container, Video: f.Video, Tag: f.Tag, Profile: f.Profile, Audio: f.Audio, Height: f.Height}
@@ -540,8 +525,18 @@ func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
 			unknown = append(unknown, out[i].Path)
 		}
 	}
-	if len(unknown) > 0 {
-		s.readFormatsLater(unknown)
+	// Films whose format isn't known yet are read in the background, one reader at a time.
+	if len(unknown) > 0 && formatsReading.CompareAndSwap(false, true) {
+		go func() {
+			defer formatsReading.Store(false)
+			start := time.Now()
+			for _, p := range unknown {
+				if st, err := s.root.Stat(p); err == nil {
+					s.formatFor(s.life, p, st)
+				}
+			}
+			log.Printf("[library] read the format of %d films in %v", len(unknown), time.Since(start).Round(time.Millisecond))
+		}()
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Kind != out[j].Kind {
@@ -1119,11 +1114,10 @@ func TextSubtitle(codec string) bool {
 
 func mp4(container string) bool { return container == "mp4" || container == "m4v" }
 
-// phonePicture says whether phones and browsers decode this picture as it is.
-func phonePicture(f Format) bool { return f.Video == "h264" || (f.Video == "hevc" && f.Tag == "hvc1") }
-
 // Everywhere says whether a video plays as it is in browsers, on iPhones and in V-alt's app.
-func Everywhere(f Format) bool { return mp4(f.Container) && phonePicture(f) && EasySound(f.Audio) }
+func Everywhere(f Format) bool {
+	return mp4(f.Container) && (f.Video == "h264" || (f.Video == "hevc" && f.Tag == "hvc1")) && EasySound(f.Audio)
+}
 
 // Repackageable says whether a video doesn't play everywhere but would once repackaged: its picture is one phones
 // decode, so only its packaging, the way its HEVC is tagged, or its sound is in the way. A repackaged video always
@@ -1287,11 +1281,6 @@ func PictureRate(p Probe) int {
 	return int(min(hi, max(lo, (src-256e3)*1.7)))
 }
 
-// MP4Out ends an ffmpeg command that writes an MP4 that starts playing at once, keeping the video's details.
-func MP4Out(file string) []string {
-	return []string{"-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", "-y", file}
-}
-
 // Changes says, for someone about to have a video repackaged, what changes besides its container: the video itself
 // is replaced, so anything left behind is gone.
 func Changes(p Probe) []string {
@@ -1360,9 +1349,6 @@ const (
 	// Anything else is why it couldn't be done: it isn't tried again by itself.
 )
 
-// pending says whether it's still to be done (whether or not now).
-func (a asked) pending() bool { return a == askedByHand || a == askedNightly }
-
 // runs says whether it's to be done now: by hand any time, nightly ones only at night with them on.
 func (a asked) runs(nightly bool) bool { return a == askedByHand || (a == askedNightly && nightly) }
 
@@ -1422,7 +1408,7 @@ func (s *server) convert(ctx context.Context, p string, o convertOpts) (string, 
 		args = append(args, "-tag:v", "hvc1") // how Apple reads HEVC
 	}
 	tracks, sounds := SoundAndSubtitles(rw.before.Streams, preferredSound, true)
-	args = append(append(args, tracks...), MP4Out(rw.tmp)...)
+	args = append(append(args, tracks...), []string{"-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", "-y", rw.tmp}...)
 	// How far it's got: ffmpeg's own time, or how far it has read through the original, whichever is further. Its
 	// time stands still between subtitle lines (a film's subtitles can be minutes apart) while the work goes on;
 	// the place it's reading at never does.
@@ -1471,15 +1457,6 @@ var (
 	nightlyPath string
 	nightlyStop context.CancelFunc
 )
-
-// stopNightlyFor stops the nightly job if it's converting this film: it's about to be made ready on the spot.
-func stopNightlyFor(p string) {
-	nightlyMu.Lock()
-	defer nightlyMu.Unlock()
-	if nightlyPath == p && nightlyStop != nil {
-		nightlyStop()
-	}
-}
 
 func (s *server) everywhereNext(ctx context.Context) bool {
 	q := s.queued()
@@ -1677,7 +1654,15 @@ func (s *server) everywhereStatus() map[string]any {
 		out["temp"] = temp
 	}
 	// Helpers (the Mac, phones) converting films' pictures, if any are at it.
-	out["helpers"] = helpersStatus(dir)
+	at, _ := Doc[map[string]macNow]{Path: filepath.Join(dir, helpersNowFile)}.Load()
+	helpers := []macNow{}
+	for _, v := range at {
+		if time.Since(time.Unix(v.At, 0)) <= macStatusLife {
+			helpers = append(helpers, v)
+		}
+	}
+	slices.SortFunc(helpers, func(a, b macNow) int { return strings.Compare(a.Path, b.Path) })
+	out["helpers"] = helpers
 	return out
 }
 
@@ -1685,18 +1670,6 @@ func (s *server) everywhereStatus() map[string]any {
 func (s *server) handleEverywhereStatus(w http.ResponseWriter, r *http.Request) error {
 	WriteJSON(w, s.everywhereStatus())
 	return nil
-}
-
-// everywhereReady says whether something could be converted now, if the NAS were quiet: one asked for by hand, or a
-// nightly one during the night.
-func (s *server) everywhereReady() bool {
-	night := s.nightlyOn() && s.work.Night()
-	for _, a := range s.queued() {
-		if a.runs(night) {
-			return true
-		}
-	}
-	return false
 }
 
 // everywhereWaiting says whether anything is waiting to be written again.
@@ -1714,7 +1687,7 @@ func (s *server) handleEverywhere(w http.ResponseWriter, r *http.Request) error 
 	items := s.queued()
 	waiting := 0
 	for _, a := range items {
-		if a.pending() {
+		if a == askedByHand || a == askedNightly {
 			waiting++
 		}
 	}
@@ -1777,7 +1750,10 @@ func (s *server) handleEverywhereAsk(w http.ResponseWriter, r *http.Request) err
 		}
 	})
 	if queued > 0 {
-		kickJobs()
+		select {
+		case muxKick <- struct{}{}:
+		default:
+		}
 	}
 	WriteJSON(w, map[string]any{"queued": queued, "pending": pending, "bytes": bytes})
 	return nil
@@ -1998,22 +1974,6 @@ func (rw *rewrite) Close() { _ = os.Remove(rw.tmp) }
 func (rw *rewrite) ffmpeg(ctx context.Context, args []string, run ffmpegRun) error {
 	run.src = rw.src
 	return rw.s.runFFmpeg(ctx, args, run)
-}
-
-// receive writes the copy from an upload of length bytes (-1 when not said); a short one is refused.
-func (rw *rewrite) receive(body io.Reader, length int64) error {
-	out, err := os.OpenFile(rw.tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	n, err := io.Copy(out, body)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil || length > 0 && n != length {
-		return httpError{Code: http.StatusBadRequest, Msg: "The copy didn't arrive whole."}
-	}
-	return nil
 }
 
 // check reads the copy and asks ok whether it's right, given the film as it was and the copy; ok says what's
@@ -2255,7 +2215,12 @@ func (s *server) prepareForCast(ctx context.Context, p string, progress JobProgr
 	}
 	defer release()
 	// Wanted now: if the nightly job has this film in hand, it lets go (and tries the rest another night).
-	stopNightlyFor(p)
+	nightlyMu.Lock()
+	if nightlyPath == p && nightlyStop != nil {
+		log.Printf("[everywhere] %s wanted now: the nightly job lets go of it", p)
+		nightlyStop()
+	}
+	nightlyMu.Unlock()
 	time.Sleep(2 * time.Second) // its ffmpeg ends and its half-written copy is cleared
 	end := s.convStart(p)
 	np, err := s.convert(ctx, p, convertOpts{progress: func(f float64) {
@@ -2700,23 +2665,20 @@ type subsClient struct {
 	http  *http.Client
 }
 
-func (c *subsClient) base() string {
-	if c.cfg.APIURL != "" {
-		return strings.TrimSuffix(c.cfg.APIURL, "/")
-	}
-	if c.state.BaseURL != "" {
-		return "https://" + c.state.BaseURL + "/api/v1"
-	}
-	return "https://api.opensubtitles.com/api/v1"
-}
-
 func (c *subsClient) call(method, p string, body any, out any, auth bool) error {
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.base()+p, rd)
+	// The address the owner set, else the one the service gave at sign-in, else its usual one.
+	base := "https://api.opensubtitles.com/api/v1"
+	if c.cfg.APIURL != "" {
+		base = strings.TrimSuffix(c.cfg.APIURL, "/")
+	} else if c.state.BaseURL != "" {
+		base = "https://" + c.state.BaseURL + "/api/v1"
+	}
+	req, err := http.NewRequest(method, base+p, rd)
 	if err != nil {
 		return err
 	}
@@ -3129,12 +3091,6 @@ func insideCacheFile(state, p string, st fs.FileInfo, index int) string {
 // from a fixed set, so it doesn't grow with every film ever played (two tracks may share one, and wait their turn).
 var insidePulls [64]sync.Mutex
 
-func insidePull(cache string) *sync.Mutex {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(cache))
-	return &insidePulls[h.Sum32()%uint32(len(insidePulls))]
-}
-
 // insideVTT is one subtitle track out of a video, as WebVTT, from the cache or pulled out now. slow reads the file
 // no faster than a few times playing speed, for the background, so the drive isn't flat out for long.
 func (s *server) insideVTT(ctx context.Context, p string, index int, slow bool) ([]byte, error) {
@@ -3146,7 +3102,10 @@ func (s *server) insideVTT(ctx context.Context, p string, index int, slow bool) 
 	if b, err := os.ReadFile(cache); err == nil {
 		return b, nil
 	}
-	m := insidePull(cache)
+	// One pull at a time per cache file (by its name's hash), so two viewers don't both run ffmpeg for it.
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(cache))
+	m := &insidePulls[h.Sum32()%uint32(len(insidePulls))]
 	m.Lock()
 	defer m.Unlock()
 	if b, err := os.ReadFile(cache); err == nil {
@@ -3258,13 +3217,6 @@ func (s *server) toDownloads() http.Handler {
 		WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": "The Downloads add-on isn't running."})
 	}
 	return p
-}
-
-// tellAddon asks the Downloads add-on to do something, with the secret they share.
-func (s *server) tellAddon(path string, body any) {
-	if err := Tell(downloadsAddr, s.cfg.state, path, body); err != nil {
-		log.Printf("telling the Downloads add-on %s: %v", path, err)
-	}
 }
 
 // internal answers what add-ons tell Vault, on this machine, with the shared secret: the library changed, new

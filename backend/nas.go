@@ -302,7 +302,12 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) error {
 	// reading is out of date, so a new check starts now, and the page has it in a few seconds.
 	var reading Status
 	if json.Unmarshal(health, &reading) == nil && reading.Drive.State != "" && (reading.Drive.State == "ok") != (s.root != nil) {
-		s.requestCheck()
+		// At most every few seconds, written in place so the path unit sees it.
+		now := time.Now().Unix()
+		if last := LastCheckAsked.Load(); now-last >= 8 && LastCheckAsked.CompareAndSwap(last, now) {
+			log.Printf("[health] reading is out of date (drive %s); asking for a check", reading.Drive.State)
+			_ = os.WriteFile(filepath.Join(s.cfg.state, "refresh"), []byte("1"), 0o644)
+		}
 	}
 	// Whether downloads work, asked of the downloader itself: running isn't enough (another program on its port, or
 	// a changed password, and Vault can't use it). And the warnings the owner has dismissed, each until it changes.
@@ -315,15 +320,6 @@ func (s *server) handleHealth(w http.ResponseWriter, r *http.Request) error {
 	}
 	WriteJSON(w, map[string]any{"now": time.Now().Unix(), "storage": s.root != nil, "health": health, "downloads": downloads, "seen": seen})
 	return nil
-}
-
-// requestCheck asks for a health check now, at most every few seconds, written in place so the path unit sees it.
-func (s *server) requestCheck() {
-	now := time.Now().Unix()
-	if last := LastCheckAsked.Load(); now-last < 8 || !LastCheckAsked.CompareAndSwap(last, now) {
-		return
-	}
-	_ = os.WriteFile(filepath.Join(s.cfg.state, "refresh"), []byte("1"), 0o644)
 }
 
 // handleAlertSeen dismisses a warning as it reads now; it comes back if it changes (more errors, say).
@@ -538,14 +534,6 @@ type Status struct {
 	History     []Sample        `json:"history"`
 }
 
-// staleMount says whether mountPoint is mounted from something other than the drive that's there now.
-func staleMount(mountPoint, devPath string) bool {
-	from, err := RunCommand(DiskLimit, "findmnt", "-no", "SOURCE", mountPoint)
-	now, err2 := filepath.EvalSymlinks(devPath)
-	from = strings.TrimSpace(from)
-	return err == nil && err2 == nil && from != "" && from != now
-}
-
 // The result is named so the spin-down step, which runs last, can still change what is returned.
 func collectDrive(mountPoint string, prev Status) (d DriveStatus) {
 	d = DriveStatus{State: "missing", PeakTempC: prev.Drive.PeakTempC}
@@ -558,7 +546,14 @@ func collectDrive(mountPoint string, prev Status) (d DriveStatus) {
 	_, statErr := os.Stat(devPath)
 	present := devPath != "" && statErr == nil
 	mounted := IsMounted(mountPoint)
-	if mounted && present && staleMount(mountPoint, devPath) {
+	stale := false
+	if mounted && present {
+		from, err := RunCommand(DiskLimit, "findmnt", "-no", "SOURCE", mountPoint)
+		now, err2 := filepath.EvalSymlinks(devPath)
+		from = strings.TrimSpace(from)
+		stale = err == nil && err2 == nil && from != "" && from != now
+	}
+	if stale {
 		// The drive dropped off and came back under a new name (sda became sdb), leaving the old mount dead: every
 		// read fails. Letting go of it lets the drive be mounted again below.
 		log.Printf("%s is mounted from a drive that has gone; mounting it again", mountPoint)
@@ -875,7 +870,8 @@ func BuildAlerts(st *Status, now time.Time) []Alert {
 	d := st.Drive
 	switch d.State {
 	case "missing":
-		if Ejected(st.Care) {
+		var c careState
+		if len(st.Care) > 0 && json.Unmarshal(st.Care, &c) == nil && c.Power.State == "ejected" {
 			add("drive-ejected", "info", "Drive ejected", "It was ejected from V-alt and can be unplugged. Plug it back in and it's ready again within a few minutes.", 0)
 		} else {
 			add("drive-missing", "critical", "Drive not connected", "The storage drive has disappeared. Check its USB cable and power.", 0)
@@ -1811,12 +1807,6 @@ cp "$keep/fstab" /etc/fstab; cp "$keep/cmdline.txt" /boot/firmware/cmdline.txt
 sync; echo "Done. Restarting."; reboot
 `
 
-// Ejected says whether the drive was Ejected from the app, so its absence isn't an alarm.
-func Ejected(raw []byte) bool {
-	var c careState
-	return len(raw) > 0 && json.Unmarshal(raw, &c) == nil && c.Power.State == "ejected"
-}
-
 // careAlerts is what the NAS page warns of from looking after it: a drive that failed its own test, a system copy
 // that failed, updates that failed or wait on a restart.
 func careAlerts(raw []byte) []Alert {
@@ -1954,12 +1944,23 @@ func RunBackup(args []string) {
 		// NAS (a bad sector, a file damaged in copying) is copied again.
 		st.Checking, st.Done = true, 0
 		n.write(BackupFile, st)
-		repaired, err := backupVerify(*root, dest, aside, leave, func(done float64) { st.Done = done; n.write(BackupFile, st) })
+		// Every file compared by its contents, and any that differ copied again.
+		started := time.Now()
+		repaired, errs, err := rsyncFiles([]string{"--checksum"}, *root, dest, aside, leave, func(done float64) {
+			st.Done = done
+			n.write(BackupFile, st)
+		}, reTransferred)
 		st.Checking = false
-		if err != nil {
-			st.CheckErr = err.Error()
-		} else {
-			st.Verified, st.Repaired, st.CheckErr = time.Now().Unix(), repaired, ""
+		switch {
+		case errors.Is(err, errNotStarted):
+			log.Printf("[backup] check couldn't start: %v", err)
+			st.CheckErr = "The check couldn't start."
+		case err != nil && !partly(err):
+			log.Printf("[backup] check stopped after %v: %v: %s", time.Since(started).Round(time.Second), err, Tail(errs, 2000))
+			st.CheckErr = "The check stopped part way. It's tried again next month, or you can start it now."
+		default:
+			log.Printf("[backup] check done in %v, %d files copied again", time.Since(started).Round(time.Second), repaired)
+			st.Verified, st.Repaired, st.CheckErr = time.Now().Unix(), int(repaired), ""
 		}
 	}
 	pruneAside(filepath.Join(dest, "Replaced or deleted"))
@@ -2145,20 +2146,6 @@ func BackupLeaveOut(root, state string) []string {
 
 var reTransferred = regexp.MustCompile(`Number of regular files transferred: ([\d,]+)`)
 
-// backupVerify compares every file on the backup with the NAS by content, copying again any that differ, and
-// says how many did.
-func backupVerify(root, dest, aside string, leaveOut []string, progress func(float64)) (int, error) {
-	repaired, errs, err := rsyncFiles([]string{"--checksum"}, root, dest, aside, leaveOut, progress, reTransferred)
-	if errors.Is(err, errNotStarted) {
-		return 0, errors.New("The check couldn't start.")
-	}
-	if err != nil && !partly(err) {
-		log.Printf("backup: check: %v: %s", err, Tail(errs, 2000))
-		return 0, errors.New("The check stopped part way. It's tried again next month, or you can start it now.")
-	}
-	return int(repaired), nil
-}
-
 // pruneAside removes what was set aside more than a month ago.
 func pruneAside(dir string) {
 	items, err := os.ReadDir(dir)
@@ -2291,25 +2278,22 @@ func (s *server) handleBackupVersions(w http.ResponseWriter, r *http.Request) er
 		}
 	}
 	_, here := s.root.Lstat(p)
-	WriteJSON(w, map[string]any{"available": true, "versions": versions, "onNAS": here == nil, "leftOut": backupLeftOut(s, p)})
-	return nil
-}
-
-// backupLeftOut says why a path isn't backed up, or "" if it is.
-func backupLeftOut(s *server, p string) string {
+	// Why this path isn't on the backup, if it's left out on purpose.
+	leftOut := ""
 	top, _, _ := strings.Cut(p, "/")
 	switch {
 	case top == MoviesDir || top == ShowsDir:
-		return "Films and series aren't backed up: they can be downloaded again."
+		leftOut = "Films and series aren't backed up: they can be downloaded again."
 	case s.netDriveFolder(top):
-		return "This is on a network drive, which isn't part of the backup."
+		leftOut = "This is on a network drive, which isn't part of the backup."
 	}
 	for _, m := range loadMembers(s.cfg.state) {
-		if m.NoBackup && (p == SpaceOf(m.ID) || strings.HasPrefix(p, SpaceOf(m.ID)+"/")) {
-			return m.Name + "'s files are left out of the backup, as set in People."
+		if leftOut == "" && m.NoBackup && (p == SpaceOf(m.ID) || strings.HasPrefix(p, SpaceOf(m.ID)+"/")) {
+			leftOut = m.Name + "'s files are left out of the backup, as set in People."
 		}
 	}
-	return ""
+	WriteJSON(w, map[string]any{"available": true, "versions": versions, "onNAS": here == nil, "leftOut": leftOut})
+	return nil
 }
 
 func (s *server) handleBackupRestore(w http.ResponseWriter, r *http.Request) error {
@@ -3259,15 +3243,6 @@ var (
 
 var unitGroups = map[string][]string{"services": Services, "triggers": Triggers, "drive-checks": DriveChecks,
 	"drive-writers": DriveWriters, "need-drive": NeedDrive}
-
-// UnitsMain prints a group's units, space-separated, for deploy.sh.
-func UnitsMain(args []string) {
-	if len(args) != 1 || unitGroups[args[0]] == nil {
-		fmt.Fprintln(os.Stderr, "usage: vault units services|triggers|drive-checks|drive-writers|need-drive")
-		os.Exit(2)
-	}
-	fmt.Println(strings.Join(unitGroups[args[0]], " "))
-}
 
 // with adds units to a list without changing it.
 func with(list []string, more ...string) []string {

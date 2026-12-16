@@ -143,15 +143,6 @@ func (s *server) macSkipped() map[string]string {
 // lent.
 var helperPortOnce sync.Once
 
-// serveMacHelper listens for helpers on the home network, while there's one.
-func (s *server) serveMacHelper(ctx context.Context) {
-	_, err := os.Stat(filepath.Join(s.cfg.state, macTokenFile))
-	if err != nil && len(s.lentDevices()) == 0 {
-		return
-	}
-	helperPortOnce.Do(func() { go s.listenHelpers(ctx) })
-}
-
 func (s *server) listenHelpers(ctx context.Context) {
 	srv := &http.Server{Addr: macAddr, Handler: s.macHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10}
 	go func() {
@@ -244,37 +235,6 @@ func isNear(r *http.Request) bool {
 	return n
 }
 
-// helperRoutes are a phone's requests over the tailnet, as the person it belongs to: the same as on the helpers'
-// port, under /api/helper/.
-func (s *server) helperRoutes() map[string]helperFn {
-	return map[string]helperFn{
-		"GET /api/helper/next":      s.handleMacNext,
-		"GET /api/helper/file":      s.handleMacFile,
-		"POST /api/helper/progress": s.handleMacProgress,
-		"POST /api/helper/failed":   s.handleMacFailed,
-		"POST /api/helper/release":  s.handleRelease,
-		"PUT /api/helper/picture":   s.handlePicture,
-	}
-}
-
-// overTailnet answers a phone's request over the tailnet: its key must be one its own person lent. The phone says
-// near=1 when it's at home but the helpers' port couldn't be reached.
-func (s *server) overTailnet(fn helperFn) func(http.ResponseWriter, *http.Request) error {
-	return func(w http.ResponseWriter, r *http.Request) error {
-		id, me, mine := s.helperFor(r), who(r), false
-		for _, l := range s.lentDevices() {
-			if l.ID == id && l.Who == me {
-				mine = true
-			}
-		}
-		if !mine {
-			wrongKey()
-			return httpError{Code: http.StatusForbidden, Msg: "This device isn't lent to the NAS."}
-		}
-		return fn(w, withNear(r, r.URL.Query().Get("near") == "1"), s.desk(), id)
-	}
-}
-
 // helperFor is which helper a request's key is (macID, or a phone's id), or "" for none. Keys are read each time, so
 // one can be taken back without a restart, and compared in constant time.
 func (s *server) helperFor(r *http.Request) string {
@@ -328,9 +288,25 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 			}
 		}
 		room, _ := strconv.ParseInt(r.URL.Query().Get("room"), 10, 64) // a device's free space; not said: any
-		pace := paceOf(r)
+		// How fast a phone fetches, converts and sends, and how long it has: a film it can't finish isn't given.
+		num := func(k string) float64 { v, _ := strconv.ParseFloat(r.URL.Query().Get(k), 64); return v }
+		pace := pace{down: num("down"), up: num("up"), conv: num("conv"), budget: num("budget")}
+		tenBit := r.URL.Query().Get("ten") != "0" // older phones say they can't decode 10-bit pictures
 		for _, p := range s.forHelper(q, id == macID || isNear(r)) {
-			if !taken[p] && !d.finishing[p] && fits(s, p, room) && s.decodes(p, r) && s.inTime(r.Context(), p, pace) {
+			if taken[p] || d.finishing[p] {
+				continue
+			}
+			st, err := s.root.Stat(p)
+			if err != nil {
+				continue
+			}
+			if room > 0 && 3*st.Size() > room { // the film, the picture and the copy, side by side
+				continue
+			}
+			if f, _ := s.knownFormat(p, st); !tenBit && strings.Contains(f.Profile, "10") {
+				continue
+			}
+			if s.inTime(r.Context(), p, pace) {
 				c = &claim{path: p}
 				d.claims[id] = c
 				break
@@ -357,7 +333,14 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 		}
 		job.Seconds, job.Rate, job.Height = p.Seconds(), PictureRate(p), height(p)
 	}
-	s.touchLent(id)
+	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+		for i := range *l {
+			if (*l)[i].ID == id && time.Since(time.Unix((*l)[i].Seen, 0)) > 5*time.Minute {
+				(*l)[i].Seen = time.Now().Unix()
+			}
+		}
+		return nil
+	})
 	WriteJSON(w, job)
 	return nil
 }
@@ -387,12 +370,6 @@ type pace struct {
 	down, up float64 // bytes a second, fetching and sending back
 	conv     float64 // seconds of a 1080p film converted in a second
 	budget   float64
-}
-
-func paceOf(r *http.Request) pace {
-	q := r.URL.Query()
-	f := func(k string) float64 { v, _ := strconv.ParseFloat(q.Get(k), 64); return v }
-	return pace{down: f("down"), up: f("up"), conv: f("conv"), budget: f("budget")}
 }
 
 // estimate is how long a device takes for a film, start to end, in seconds: fetching it, converting its picture (in
@@ -443,41 +420,6 @@ func (s *server) inTime(ctx context.Context, p string, pc pace) bool {
 		probedMu.Unlock()
 	}
 	return pc.estimate(st.Size(), pr.Seconds(), height(pr), PictureRate(pr)) <= pc.budget
-}
-
-// decodes says whether the asking device can read p's picture: a phone without a 10-bit decoder says ten=0, and is
-// handed no 10-bit film (it would fail it, and the film would be skipped for every device).
-func (s *server) decodes(p string, r *http.Request) bool {
-	if r.URL.Query().Get("ten") != "0" {
-		return true
-	}
-	st, err := s.root.Stat(p)
-	if err != nil {
-		return false
-	}
-	f, _ := s.knownFormat(p, st)
-	return !strings.Contains(f.Profile, "10")
-}
-
-// fits says whether a film can be converted in room bytes: the film and its new picture, at most twice its size.
-func fits(s *server, p string, room int64) bool {
-	if room <= 0 {
-		return true
-	}
-	st, err := s.root.Stat(p)
-	return err == nil && 3*st.Size() <= room
-}
-
-// touchLent notes when a phone was last heard from, at most every few minutes.
-func (s *server) touchLent(id string) {
-	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
-		for i := range *l {
-			if (*l)[i].ID == id && time.Since(time.Unix((*l)[i].Seen, 0)) > 5*time.Minute {
-				(*l)[i].Seen = time.Now().Unix()
-			}
-		}
-		return nil
-	})
 }
 
 // given says whether p is the film handed to this helper, keeping its claim alive.
@@ -565,8 +507,17 @@ func (s *server) handleMacResult(w http.ResponseWriter, r *http.Request, d *help
 		return err
 	}
 	defer rw.Close()
-	if err := rw.receive(r.Body, r.ContentLength); err != nil {
+	out, err := os.OpenFile(rw.tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
 		return err
+	}
+	n, err := io.Copy(out, r.Body)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || r.ContentLength > 0 && n != r.ContentLength {
+		log.Printf("[helper] %s: copy of %s arrived short: %s of %s (%v)", id, p, HumanBytes(n), HumanBytes(r.ContentLength), err)
+		return httpError{Code: http.StatusBadRequest, Msg: "The copy didn't arrive whole."}
 	}
 	if why := rw.check(r.Context(), func(before, after Probe) string { return macCheck(r.Context(), rw.tmp, before, after) }); why != "" {
 		log.Printf("helper %s: copy of %s refused: %s", id, p, why)
@@ -592,24 +543,6 @@ func macCheck(ctx context.Context, tmp string, before, after Probe) string {
 	f := readFormat(ctx, tmp)
 	if ok, _, why := ForCast(f.plays()); !ok {
 		return "An older Chromecast couldn't play the copy: " + why
-	}
-	return ""
-}
-
-// pictureCheck says what's wrong with a phone's picture, or "": one H.264 picture an older Chromecast shows, as
-// long as the film.
-func pictureCheck(ctx context.Context, file string, before Probe) string {
-	after, err := probe(ctx, file)
-	if err != nil {
-		return "The picture couldn't be read."
-	}
-	if after.Count("video") != 1 || !CloseTo(after.Format.Duration, before.Seconds()) {
-		return "The picture isn't as long as the film."
-	}
-	f := readFormat(ctx, file)
-	f.Audio, f.Container = "aac", "mp4" // the sound is added next: only the picture counts here
-	if ok, _, why := ForCast(f.plays()); !ok {
-		return "An older Chromecast couldn't play the picture: " + why
 	}
 	return ""
 }
@@ -673,7 +606,20 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 	if err != nil {
 		return errRewriteUnreadable
 	}
-	if why := pictureCheck(r.Context(), pic, before); why != "" {
+	// The picture must be one video as long as the film, that an older Chromecast plays once the sound is added.
+	why := ""
+	if after, err := probe(r.Context(), pic); err != nil {
+		why = "The picture couldn't be read."
+	} else if after.Count("video") != 1 || !CloseTo(after.Format.Duration, before.Seconds()) {
+		why = "The picture isn't as long as the film."
+	} else {
+		f := readFormat(r.Context(), pic)
+		f.Audio, f.Container = "aac", "mp4"
+		if ok, _, castWhy := ForCast(f.plays()); !ok {
+			why = "An older Chromecast couldn't play the picture: " + castWhy
+		}
+	}
+	if why != "" {
 		_ = os.Remove(pic)
 		log.Printf("helper %s: picture of %s refused: %s", id, p, why)
 		return httpError{Code: http.StatusUnprocessableEntity, Msg: why}
@@ -706,7 +652,14 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 			log.Printf("helper %s: finishing %s: %v", id, p, err)
 			return
 		}
-		s.creditLent(id)
+		_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+			for i := range *l {
+				if (*l)[i].ID == id {
+					(*l)[i].Done++
+				}
+			}
+			return nil
+		})
 		log.Printf("plays on older Chromecast devices now (converted on %s): %s", device, np)
 	}()
 	WriteJSON(w, map[string]any{"have": have, "done": true})
@@ -745,18 +698,6 @@ func (s *server) finishPicture(ctx context.Context, p, pic string, progress func
 		return "", errors.New(why)
 	}
 	return rw.replaceAsMP4(0)
-}
-
-// creditLent counts a film a phone converted.
-func (s *server) creditLent(id string) {
-	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
-		for i := range *l {
-			if (*l)[i].ID == id {
-				(*l)[i].Done++
-			}
-		}
-		return nil
-	})
 }
 
 // skipFilm keeps a film from being handed out again, with why.
@@ -798,19 +739,6 @@ func (s *server) handleMacFailed(w http.ResponseWriter, r *http.Request, d *help
 	log.Printf("%s couldn't convert %s: %s", s.deviceName(id), req.Path, req.Why)
 	WriteJSON(w, map[string]any{"ok": true})
 	return nil
-}
-
-// helpersStatus is what the helpers are doing now, while their reports are fresh (dir: the owner's state folder).
-func helpersStatus(dir string) []macNow {
-	m, _ := Doc[map[string]macNow]{Path: filepath.Join(dir, helpersNowFile)}.Load()
-	out := []macNow{}
-	for _, v := range m {
-		if time.Since(time.Unix(v.At, 0)) <= macStatusLife {
-			out = append(out, v)
-		}
-	}
-	slices.SortFunc(out, func(a, b macNow) int { return strings.Compare(a.Path, b.Path) })
-	return out
 }
 
 // lanURL is where the helpers' port is on the home network: the NAS's own home address (never the tailnet's).

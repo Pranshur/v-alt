@@ -202,22 +202,10 @@ func notTheirs(q string) bool {
 	return q == "Shared" || library
 }
 
-// roomFor checks a person's storage limit before something new is stored. Only what they keep counts towards it.
-func (s *server) roomFor(size int64) error {
-	if !s.cfg.member || s.cfg.quota <= 0 {
-		return nil
-	}
-	used := s.usageOf(".", time.Minute, notTheirs)
-	if used+size > s.cfg.quota {
-		return httpError{Code: http.StatusInsufficientStorage, Msg: fmt.Sprintf("Your space is full: %s of %s used. Delete something, or ask for more.", HumanBytes(used), HumanBytes(s.cfg.quota))}
-	}
-	return nil
-}
-
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) error {
 	if s.cfg.member {
 		used := s.usageOf(".", time.Minute, notTheirs)
-		WriteJSON(w, map[string]any{"role": "member", "name": s.cfg.name, "quota": s.cfg.quota, "used": used, "shares": s.myShares(), "media": s.hasMedia(), "home": s.hasHome(), "downloads": s.access().Downloads,
+		WriteJSON(w, map[string]any{"role": "member", "name": s.cfg.name, "quota": s.cfg.quota, "used": used, "shares": s.myShares(), "media": s.access().Media, "home": s.access().Home, "downloads": s.access().Downloads,
 			"pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": Words(preferredLang())})
 		return nil
 	}
@@ -537,17 +525,11 @@ func (s *server) moveUsersFolder() {
 	s.changed()
 }
 
-// hasHome says whether this Vault's person was given the house, as `vault users` wrote it.
-func (s *server) hasHome() bool { return s.access().Home }
-
 // access is what this Vault's person was given, as `vault users` wrote it.
 func (s *server) access() MemberAccess {
 	a, _ := AccessFile(s.cfg.state).Load()
 	return a
 }
-
-// hasMedia says whether this Vault's person was given media access, as `vault users` wrote it.
-func (s *server) hasMedia() bool { return s.access().Media }
 
 // freePort is the lowest port from firstPort up that no one's V-alt has and none of V-alt's own parts use.
 func freePort(list []member) int {
@@ -1147,11 +1129,6 @@ func outbox(state string) Doc[[]map[string]string] {
 	return Doc[[]map[string]string]{Path: filepath.Join(state, outboxFile), Perm: 0o600}
 }
 
-// queuePush adds messages to the outbox.
-func queuePush(state string, msgs []map[string]string) error {
-	return outbox(state).Update(func(q *[]map[string]string) error { *q = append(*q, msgs...); return nil })
-}
-
 // sendOutbox runs in the health check. It takes the messages out under the outbox's lock, so one added meanwhile
 // waits for the next run: never lost, never sent twice.
 func sendOutbox(state, subject string) {
@@ -1162,17 +1139,6 @@ func sendOutbox(state, subject string) {
 	for _, m := range msgs {
 		if _, err := sendPush(state, subject, m, false); err != nil {
 			log.Printf("sending %q: %v", m["title"], err)
-		}
-	}
-}
-
-func (s *server) watchNotices(ctx context.Context) {
-	for {
-		s.checkNotices(time.Now())
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(15 * time.Second):
 		}
 	}
 }
@@ -1242,7 +1208,7 @@ func (s *server) addNotices(items []notice, push []map[string]string) {
 func keepNotices(state string, ns noticeState, push []map[string]string) {
 	err := saveNotices(state, ns)
 	if err == nil && len(push) > 0 {
-		err = queuePush(state, push)
+		err = outbox(state).Update(func(q *[]map[string]string) error { *q = append(*q, push...); return nil })
 	}
 	if err != nil {
 		log.Printf("notifications: %v", err)

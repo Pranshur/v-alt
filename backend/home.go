@@ -197,18 +197,6 @@ func (h *homeServer) merge(found []foundDevice) (added int) {
 	return added
 }
 
-// lookAgain searches the home network for devices that have moved, unless it did within the last minute.
-func (h *homeServer) lookAgain() {
-	h.mu.Lock()
-	if time.Since(h.lookedAt) < time.Minute {
-		h.mu.Unlock()
-		return
-	}
-	h.lookedAt = time.Now()
-	h.mu.Unlock()
-	go h.merge(discover())
-}
-
 func (h *homeServer) light(id string) (*magicHome, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -386,7 +374,9 @@ func (h *homeServer) show(m *magicHome, l lightLook) error {
 		speed = 50
 	}
 	if l.Effect != 0 {
-		return m.effect(l.Effect, speed, l.Level)
+		q := []byte{0x42, byte(l.Effect), byte(min(max(speed, 1), 100)), byte(min(max(l.Level, 1), 100))}
+		_, err := m.exchange([][]byte{m.wrap(q)}, false)
+		return err
 	}
 	n, err := m.strip()
 	if err != nil {
@@ -484,19 +474,6 @@ func (h *homeServer) press(buttonID string) error {
 	})
 }
 
-func (h *homeServer) do(a homeAction) error {
-	if a.AC != "" && a.ACState != nil {
-		return h.setAC(a.AC, *a.ACState)
-	}
-	if a.Button != "" {
-		return h.press(a.Button)
-	}
-	if a.Light != "" {
-		return h.setLight(a.Light, a)
-	}
-	return errors.New("Nothing to do.")
-}
-
 // runSchedules does each schedule's action at its time, checking twice a minute.
 func (h *homeServer) runSchedules(ctx context.Context) {
 	for {
@@ -523,9 +500,23 @@ func (h *homeServer) runSchedules(ctx context.Context) {
 		}
 		h.mu.Unlock()
 		for _, s := range acts {
-			if err := h.do(s.Action); err != nil {
-				log.Printf("home: %s: %v", s.Name, err)
+			start := time.Now()
+			var err error
+			switch {
+			case s.Action.AC != "" && s.Action.ACState != nil:
+				err = h.setAC(s.Action.AC, *s.Action.ACState)
+			case s.Action.Button != "":
+				err = h.press(s.Action.Button)
+			case s.Action.Light != "":
+				err = h.setLight(s.Action.Light, s.Action)
+			default:
+				err = errors.New("Nothing to do.")
 			}
+			if err != nil {
+				log.Printf("[schedule] %s failed: %v", s.Name, err)
+				continue
+			}
+			log.Printf("[schedule] %s ran in %v", s.Name, time.Since(start).Round(time.Millisecond))
 		}
 	}
 }
@@ -591,7 +582,16 @@ func (h *homeServer) routes() http.Handler {
 		// looked for in the background, at most once a minute, so the next look at the page finds it.
 		for _, st := range states {
 			if !st.Reachable {
-				h.lookAgain()
+				h.mu.Lock()
+				again := time.Since(h.lookedAt) >= time.Minute
+				if again {
+					h.lookedAt = time.Now()
+				}
+				h.mu.Unlock()
+				if again {
+					log.Printf("[home] a light didn't answer; looking for lights again")
+					go h.merge(discover())
+				}
 				break
 			}
 		}
@@ -1266,13 +1266,6 @@ func (m *magicHome) row(px [][3]byte, motion byte, speed int) error {
 	return err
 }
 
-// effect runs one of the controller's own effects, 1 to 100, at a speed and brightness, each 1 to 100.
-func (m *magicHome) effect(n, speed, level int) error {
-	q := []byte{0x42, byte(n), byte(min(max(speed, 1), 100)), byte(min(max(level, 1), 100))}
-	_, err := m.exchange([][]byte{m.wrap(q)}, false)
-	return err
-}
-
 // ---- Finding them ----
 
 type foundDevice struct {
@@ -1410,12 +1403,10 @@ var (
 	acSwings = []string{"vertical", "horizontal"}
 )
 
-func acKey(mode, fan string, temp int) string { return fmt.Sprintf("%s/%s/%d", mode, fan, temp) }
-
 // acSettingKey is the learned code a setting uses: fan only has a speed and no temperature, and turbo is one press.
 // With swing on, the same settings again, each with its own code: "cool/auto/24@vertical".
 func acSettingKey(s acState) string {
-	k := acKey(s.Mode, s.Fan, s.Temp)
+	k := fmt.Sprintf("%s/%s/%d", s.Mode, s.Fan, s.Temp)
 	switch s.Mode {
 	case "turbo":
 		return "turbo"
@@ -1426,17 +1417,6 @@ func acSettingKey(s acState) string {
 		k += "@" + s.Swing
 	}
 	return k
-}
-
-// acCodeFor is the code for a setting: the one learned for it, or for a mode without a temperature (fan only,
-// dry) the one learned at any temperature.
-func (a homeAC) codeFor(s acState) (string, bool) {
-	if !s.Power {
-		c, ok := a.Codes["off"]
-		return c, ok
-	}
-	c, ok := a.Codes[acSettingKey(s)]
-	return c, ok
 }
 
 func (h *homeServer) acRoutes(mux *http.ServeMux, read func(*http.Request, any) error) {
@@ -1585,7 +1565,11 @@ func (h *homeServer) setAC(id string, s acState) error {
 	if s.Mode == "" {
 		s.Mode, s.Fan, s.Temp = a.State.Mode, a.State.Fan, a.State.Temp
 	}
-	code, ok := a.codeFor(s)
+	key := "off"
+	if s.Power {
+		key = acSettingKey(s)
+	}
+	code, ok := a.Codes[key]
 	if ok && !wellRecorded(code) {
 		// Learned, but recorded badly (its checksum is wrong): the worked-out one, if there is one.
 		if made, mok := a.generate(s); mok {

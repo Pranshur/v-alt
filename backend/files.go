@@ -290,8 +290,10 @@ var searchKinds = map[string]string{
 	"document": "text", "documents": "text", "doc": "text", "docs": "text", "notes": "text",
 }
 
-// searchQuery splits a search into the kind of file it asks for, if any, and the rest of it, a part of a name.
-func searchQuery(q string) (kind, name string) {
+func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) error {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	// A kind of file in the words ("photos beach") picks that kind; the other words are the name.
+	var kind string
 	var rest []string
 	for _, w := range strings.Fields(q) {
 		if k, ok := searchKinds[w]; ok && kind == "" {
@@ -300,12 +302,7 @@ func searchQuery(q string) (kind, name string) {
 		}
 		rest = append(rest, w)
 	}
-	return kind, strings.Join(rest, " ")
-}
-
-func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) error {
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-	kind, name := searchQuery(q)
+	name := strings.Join(rest, " ")
 	out := []entry{}
 	if q != "" {
 		for _, it := range s.library() {
@@ -1167,15 +1164,6 @@ func (s *server) moved(ms []move) {
 		}
 	}
 	s.moveProgress(ms)
-	s.moveRecords(ms)
-	if !s.cfg.member {
-		s.followShares(ms)
-	}
-}
-
-// moveRecords keeps the per-film records in step: what's queued to play everywhere, what the Mac couldn't convert
-// (so it isn't handed out again under a new name), and which subtitles are inside. A film that's gone keeps none.
-func (s *server) moveRecords(ms []move) {
 	if followMoves(s.queued(), ms) {
 		s.changeQueue(func(m map[string]asked) { followMoves(m, ms) })
 	}
@@ -1184,6 +1172,9 @@ func (s *server) moveRecords(ms []move) {
 	}
 	if records := s.loadMux(); followMoves(records, ms) {
 		s.saveMux(records)
+	}
+	if !s.cfg.member {
+		s.followShares(ms)
 	}
 }
 
@@ -1236,8 +1227,18 @@ func (s *server) moveProgress(ms []move) {
 // followShares points the owner's shares and links at things' new places, and ends those of things gone; the
 // Downloads add-on forgets downloads that are gone. Holds s.mu.
 func (s *server) followShares(ms []move) {
-	if gone := gonePaths(ms); len(gone) > 0 && addonsOf(s.cfg.state).Downloads {
-		go s.tellAddon("/internal/forget", gone)
+	var gone []string
+	for _, m := range ms {
+		if m.To == "" {
+			gone = append(gone, m.From)
+		}
+	}
+	if len(gone) > 0 && addonsOf(s.cfg.state).Downloads {
+		go func() {
+			if err := Tell(downloadsAddr, s.cfg.state, "/internal/forget", gone); err != nil {
+				log.Printf("[followShares] telling the Downloads add-on %d paths are gone: %v", len(gone), err)
+			}
+		}()
 	}
 	doc := loadUsers(s.cfg.state)
 	sharesChanged := false
@@ -1263,25 +1264,22 @@ func (s *server) followShares(ms []move) {
 		return slices.ContainsFunc(ms, func(m move) bool { return Under(l.Path, m.From) })
 	}
 	if slices.ContainsFunc(Load(s.cfg.state), touched) {
-		_ = changeLinks(s.cfg.state, func(list []shareLink) ([]shareLink, error) { return followLinks(list, ms), nil })
-	}
-}
-
-// followLinks points links at things' new places, and drops those of things gone.
-func followLinks(list []shareLink, ms []move) []shareLink {
-	for _, m := range ms {
-		if m.To == "" {
-			list = slices.DeleteFunc(list, func(l shareLink) bool { return Under(l.Path, m.From) })
-			continue
-		}
-		for i := range list {
-			if Under(list[i].Path, m.From) {
-				list[i].Path = m.To + strings.TrimPrefix(list[i].Path, m.From)
-				list[i].Name = path.Base(list[i].Path)
+		_ = changeLinks(s.cfg.state, func(list []shareLink) ([]shareLink, error) {
+			for _, m := range ms {
+				if m.To == "" {
+					list = slices.DeleteFunc(list, func(l shareLink) bool { return Under(l.Path, m.From) })
+					continue
+				}
+				for i := range list {
+					if Under(list[i].Path, m.From) {
+						list[i].Path = m.To + strings.TrimPrefix(list[i].Path, m.From)
+						list[i].Name = path.Base(list[i].Path)
+					}
+				}
 			}
-		}
+			return list, nil
+		})
 	}
-	return list
 }
 
 // movesAnswer writes a file operation's answer with the moves it made, for the owner's V-alt to follow.
@@ -1351,16 +1349,6 @@ func (s *server) followAnswer(w http.ResponseWriter, r *http.Request, drive func
 	s.mu.Unlock()
 }
 
-func gonePaths(ms []move) []string {
-	var out []string
-	for _, m := range ms {
-		if m.To == "" {
-			out = append(out, m.From)
-		}
-	}
-	return out
-}
-
 /* Resumable uploads */
 
 // Each upload is a folder under .vault/uploads holding what has arrived so far, so a dropped connection, a closed
@@ -1378,19 +1366,6 @@ type uploadMeta struct {
 	Rel     string `json:"rel"`
 	Size    int64  `json:"size"`
 	Created int64  `json:"created"`
-}
-
-func validRel(rel string) error {
-	parts := strings.Split(rel, "/")
-	if len(parts) > maxRelDepth {
-		return httpError{Code: http.StatusBadRequest, Msg: "That folder is nested too deeply."}
-	}
-	for _, part := range parts {
-		if err := validName(part); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *server) uploadState(id string) (uploadMeta, int64, error) {
@@ -1432,14 +1407,24 @@ func (s *server) handleUploadStart(w http.ResponseWriter, r *http.Request) error
 		rel = strings.ReplaceAll(req.Name, "/", "-")
 	}
 	rel = cleanRel(rel)
-	if err := validRel(rel); err != nil {
-		return err
+	parts := strings.Split(rel, "/")
+	if len(parts) > maxRelDepth {
+		return httpError{Code: http.StatusBadRequest, Msg: "That folder is nested too deeply."}
+	}
+	for _, part := range parts {
+		if err := validName(part); err != nil {
+			return err
+		}
 	}
 	if req.Size < 0 || len(req.Key) > 1024 {
 		return httpError{Code: http.StatusBadRequest, Msg: "That request wasn't understood."}
 	}
-	if err := s.roomFor(req.Size); err != nil {
-		return err
+	// A member's upload must fit their space.
+	if s.cfg.member && s.cfg.quota > 0 {
+		if used := s.usageOf(".", time.Minute, notTheirs); used+req.Size > s.cfg.quota {
+			log.Printf("[upload] %s: %s doesn't fit, %s of %s used", rel, HumanBytes(req.Size), HumanBytes(used), HumanBytes(s.cfg.quota))
+			return httpError{Code: http.StatusInsufficientStorage, Msg: fmt.Sprintf("Your space is full: %s of %s used. Delete something, or ask for more.", HumanBytes(used), HumanBytes(s.cfg.quota))}
+		}
 	}
 	// The same file to the same place picks up where it stopped.
 	if f, err := OpenRead(s.root, uploadsDir); err == nil {
@@ -1595,17 +1580,6 @@ type starStore struct {
 	mu   sync.Mutex
 	root *os.Root
 	set  map[string]bool
-}
-
-func loadStars(root *os.Root) *starStore {
-	st := &starStore{root: root, set: map[string]bool{}}
-	var list []string
-	if b, err := root.ReadFile(starsFile); err == nil && json.Unmarshal(b, &list) == nil {
-		for _, p := range list {
-			st.set[p] = true
-		}
-	}
-	return st
 }
 
 func (st *starStore) saveLocked() {
@@ -1776,17 +1750,6 @@ func (s *server) privatePin() (privatePin, bool) {
 	return p, s.readJSONFile(privatePinFile, &p) && p.Hash != ""
 }
 
-func (s *server) savePin(pin string) error {
-	salt := make([]byte, 16)
-	_, _ = rand.Read(salt)
-	data, _ := json.Marshal(privatePin{hex.EncodeToString(salt), hex.EncodeToString(hashPin(pin, salt, privateIter)), privateIter})
-	tmp := filepath.Join(s.cfg.state, privatePinFile+".tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(s.cfg.state, privatePinFile))
-}
-
 // checkPin compares a PIN, and after five wrong ones makes each further try wait longer (30 s, doubling, up to an hour).
 // Each try counts as wrong before it's checked, so guesses sent all at once can't slip past the wait.
 func (s *server) checkPin(pin string) error {
@@ -1798,7 +1761,11 @@ func (s *server) checkPin(pin string) error {
 	ps.mu.Lock()
 	if wait := time.Until(ps.waitUntil); wait > 0 {
 		ps.mu.Unlock()
-		return httpError{Code: http.StatusTooManyRequests, Msg: "Too many wrong PINs. Try again in " + roundWait(wait) + "."}
+		again := "a few seconds"
+		if wait >= time.Minute {
+			again = wait.Round(time.Minute).String()
+		}
+		return httpError{Code: http.StatusTooManyRequests, Msg: "Too many wrong PINs. Try again in " + again + "."}
 	}
 	ps.fails++
 	if ps.fails >= 5 {
@@ -1814,13 +1781,6 @@ func (s *server) checkPin(pin string) error {
 	ps.fails, ps.waitUntil = 0, time.Time{}
 	ps.mu.Unlock()
 	return nil
-}
-
-func roundWait(d time.Duration) string {
-	if d < time.Minute {
-		return "a few seconds"
-	}
-	return (d.Round(time.Minute)).String()
 }
 
 func (s *server) newPrivateKey() string {
@@ -1915,9 +1875,18 @@ func (s *server) handlePrivatePin(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 	}
-	if err := s.savePin(req.Pin); err != nil {
+	// The PIN is kept only as a salted hash, written whole or not at all.
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	data, _ := json.Marshal(privatePin{hex.EncodeToString(salt), hex.EncodeToString(hashPin(req.Pin, salt, privateIter)), privateIter})
+	tmp := filepath.Join(s.cfg.state, privatePinFile+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
+	if err := os.Rename(tmp, filepath.Join(s.cfg.state, privatePinFile)); err != nil {
+		return err
+	}
+	log.Printf("[private] PIN set")
 	s.priv.mu.Lock()
 	s.priv.keys = nil // every open copy locks
 	s.priv.mu.Unlock()
@@ -2255,7 +2224,12 @@ func (t *Thumbnailer) generate(ctx context.Context, p, dir, cache string, size i
 			out.Close()
 			return ErrNoPreview
 		}
-		err = t.viaPDF(ctx, filepath.Join(t.root.Name(), p), out, size)
+		// The first page as a JPEG, its longer side size pixels, with poppler's pdftoppm.
+		pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		c := exec.CommandContext(pctx, "nice", "-n", "10", "ionice", "-c", "2", "-n", "7", "pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg", "-jpegopt", "quality=82", "-scale-to", strconv.Itoa(size), filepath.Join(t.root.Name(), p))
+		c.Stdout = out
+		err = c.Run()
+		cancel()
 	} else if IsVideo(p) {
 		if !t.hasFFmpeg {
 			out.Close()
@@ -2294,16 +2268,6 @@ func (t *Thumbnailer) generate(ctx context.Context, p, dir, cache string, size i
 }
 
 func isPDF(name string) bool { return strings.EqualFold(path.Ext(name), ".pdf") }
-
-// viaPDF draws a PDF's first page as a JPEG, its longer side size pixels, with poppler's pdftoppm.
-func (t *Thumbnailer) viaPDF(ctx context.Context, file string, out io.Writer, size int) error {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	c := exec.CommandContext(ctx, "nice", "-n", "10", "ionice", "-c", "2", "-n", "7", "pdftoppm", "-f", "1", "-l", "1", "-singlefile", "-jpeg", "-jpegopt", "quality=82",
-		"-scale-to", strconv.Itoa(size), file)
-	c.Stdout = out
-	return c.Run()
-}
 
 // viaTools uses libjpeg-turbo, which decodes at 1/8 scale directly and takes a fraction of the time and memory.
 func (t *Thumbnailer) viaTools(ctx context.Context, src *os.File, out io.Writer, cfg image.Config, size int) error {
@@ -2498,14 +2462,6 @@ type MetaStore struct {
 	root  *os.Root
 	m     map[string]*fileMeta
 	dirty bool
-}
-
-func NewMetaStore(root *os.Root) *MetaStore {
-	ms := &MetaStore{root: root, m: map[string]*fileMeta{}}
-	if b, err := root.ReadFile(metaFile); err == nil {
-		_ = json.Unmarshal(b, &ms.m)
-	}
-	return ms
 }
 
 func (ms *MetaStore) cached(p string, size, mtime int64) (fileMeta, bool) {
@@ -2866,11 +2822,6 @@ func (t *Thumbnailer) Trick(p string, st fs.FileInfo) (TrickMeta, bool) {
 	return m, true
 }
 
-// TrickSheet is the path, inside the root, of sheet n (from 1).
-func (t *Thumbnailer) TrickSheet(p string, st fs.FileInfo, n int) string {
-	return fmt.Sprintf("%s/s%d.jpg", trickDir(p, st), n)
-}
-
 // CanTrick says whether sheets can be made here at all.
 func (t *Thumbnailer) CanTrick() bool { return t.hasFFmpeg }
 
@@ -2892,7 +2843,8 @@ func (t *Thumbnailer) MakeTrick(ctx context.Context, p string, st fs.FileInfo, g
 	}
 	defer t.root.RemoveAll(tmp)
 	src := filepath.Join(t.root.Name(), p)
-	dur := duration(ctx, src)
+	probed, _ := Read(ctx, Command(Idle, "ffprobe"), src)
+	dur := probed.Seconds()
 	if dur <= 0 {
 		return false, ErrNoPreview
 	}
@@ -2950,11 +2902,6 @@ func (t *Thumbnailer) MakeTrick(ctx context.Context, p string, st fs.FileInfo, g
 	}
 	_ = t.root.RemoveAll(dir)
 	return false, t.root.Rename(tmp, dir)
-}
-
-func duration(ctx context.Context, file string) float64 {
-	p, _ := Read(ctx, Command(Idle, "ffprobe"), file)
-	return p.Seconds()
 }
 
 // Trickplay for players: asked for as a film starts, made then if it isn't yet (that film first), and otherwise made
@@ -3015,7 +2962,7 @@ func (s *server) handleTrickSheet(w http.ResponseWriter, r *http.Request) error 
 	if err != nil || !ok || n < 1 || n > m.Sheets {
 		return httpError{Code: http.StatusNotFound, Msg: "Those frames aren't made yet."}
 	}
-	f, err := OpenRead(s.root, s.thumbs.TrickSheet(p, st, n))
+	f, err := OpenRead(s.root, fmt.Sprintf("%s/s%d.jpg", trickDir(p, st), n))
 	if err != nil {
 		return err
 	}

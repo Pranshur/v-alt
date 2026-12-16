@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -214,18 +213,6 @@ func (s *server) handleLinkRemove(w http.ResponseWriter, r *http.Request) error 
 var linkSubtitles = Subtitles{
 	Inside: insideCacheFile,
 	ToVTT:  srtToVTT,
-}
-
-func runLinks(args []string) {
-	fl := flag.NewFlagSet("links", flag.ExitOnError)
-	state := fl.String("state", State, "V-alt's state folder, for links.json")
-	root := fl.String("root", Root, "the storage drive")
-	opens := fl.String("opens", LinksState, "where opens are counted")
-	addr := fl.String("addr", LinksAddr, "where Tailscale Funnel sends link requests")
-	_ = fl.Parse(args)
-	srv := &http.Server{Addr: *addr, Handler: Handler(*state, *root, *opens, linkSubtitles), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
-	log.Printf("links on %s", *addr)
-	log.Fatal(srv.ListenAndServe())
 }
 
 // This part (links) is the share-link server, `vault links`: the one part of the NAS the internet can reach (by Tailscale
@@ -446,12 +433,8 @@ func sizeText(n int64) string {
 var linkTextExt = map[string]bool{".txt": true, ".md": true, ".csv": true, ".json": true, ".log": true, ".srt": true, ".vtt": true,
 	".xml": true, ".yaml": true, ".yml": true, ".ini": true, ".conf": true}
 
-func mimeOf(name string) string {
-	return strings.SplitN(mime.TypeByExtension(strings.ToLower(path.Ext(name))), ";", 2)[0]
-}
-
 func linkKind(name string) string {
-	m := mimeOf(name)
+	m := strings.SplitN(mime.TypeByExtension(strings.ToLower(path.Ext(name))), ";", 2)[0]
 	switch {
 	case m == "application/pdf":
 		return "pdf"
