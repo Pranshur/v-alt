@@ -152,6 +152,12 @@ func Read(ctx context.Context, ffprobe []string, file string) (Probe, error) {
 //
 // It says how many sound tracks the copy will have, for checking it.
 func SoundAndSubtitles(streams []Stream, preferred func(Stream) bool, fast bool) (args []string, sounds int) {
+	return SoundAndSubtitlesOf(0, streams, preferred, fast)
+}
+
+// SoundAndSubtitlesOf is SoundAndSubtitles for the video that is ffmpeg's input number in: a picture converted
+// elsewhere comes first, and the original's sound and subtitles from the second.
+func SoundAndSubtitlesOf(in int, streams []Stream, preferred func(Stream) bool, fast bool) (args []string, sounds int) {
 	order := slices.Clone(streams)
 	rank := func(st Stream) int {
 		if st.CodecType == "audio" && preferred != nil && preferred(st) {
@@ -173,7 +179,7 @@ func SoundAndSubtitles(streams []Stream, preferred func(Stream) bool, fast bool)
 			if hasEasy && !EasySound(st.CodecName) {
 				continue
 			}
-			args = append(args, "-map", fmt.Sprintf("0:%d", st.Index))
+			args = append(args, "-map", fmt.Sprintf("%d:%d", in, st.Index))
 			if EasySound(st.CodecName) {
 				args = append(args, fmt.Sprintf("-c:a:%d", sounds), "copy")
 			} else {
@@ -186,11 +192,28 @@ func SoundAndSubtitles(streams []Stream, preferred func(Stream) bool, fast bool)
 			args = append(args, fmt.Sprintf("-disposition:a:%d", sounds), map[bool]string{true: "default", false: "0"}[sounds == 0])
 			sounds++
 		case st.CodecType == "subtitle" && TextSubtitle(st.CodecName):
-			args = append(args, "-map", fmt.Sprintf("0:%d", st.Index), fmt.Sprintf("-c:s:%d", subs), "mov_text")
+			args = append(args, "-map", fmt.Sprintf("%d:%d", in, st.Index), fmt.Sprintf("-c:s:%d", subs), "mov_text")
 			subs++
 		}
 	}
 	return args, sounds
+}
+
+// PictureRate is the bitrate (bits a second) for a video's picture made again as H.264 for an older Chromecast: H.264
+// takes about 1.7 times HEVC's bitrate for the same look, kept within what such a Chromecast streams comfortably.
+func PictureRate(p Probe) int {
+	height := 0
+	for _, st := range p.Streams {
+		if st.CodecType == "video" && height == 0 {
+			height = st.Height
+		}
+	}
+	src, _ := strconv.ParseFloat(p.Format.BitRate, 64)
+	lo, hi := 3.5e6, 8e6
+	if height > 0 && height <= 720 {
+		lo, hi = 2e6, 5e6
+	}
+	return int(min(hi, max(lo, (src-256e3)*1.7)))
 }
 
 // MP4Out ends an ffmpeg command that writes an MP4 that starts playing at once, keeping the video's details.

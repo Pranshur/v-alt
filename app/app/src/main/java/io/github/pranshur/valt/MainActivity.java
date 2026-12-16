@@ -116,6 +116,10 @@ public class MainActivity extends Activity implements Downloads.Listener {
                 if (url != null && url.startsWith(home)) {
                     Downloads.sync(MainActivity.this);
                     new Thread(() -> NoticeJob.check(MainActivity.this)).start();
+                    new Thread(() -> {
+                        Lender.ensure(MainActivity.this);
+                        runOnUiThread(() -> { if (!isFinishing()) Lender.askToRun(MainActivity.this); });
+                    }).start();
                 }
             }
         });
@@ -477,6 +481,32 @@ public class MainActivity extends Activity implements Downloads.Listener {
         @JavascriptInterface
         public void openDownloads() {
             runOnUiThread(() -> startActivity(new Intent(MainActivity.this, DownloadsActivity.class)));
+        }
+
+        /** This device, lent to the NAS: {joined, id, battery, slow, hasBattery}: the battery level below which it starts
+         *  nothing, and the speed (Mbit/s) below which a transfer waits. */
+        @JavascriptInterface
+        public String lending() {
+            try {
+                return new org.json.JSONObject().put("joined", Lender.joined(MainActivity.this))
+                        .put("id", Lender.prefs(MainActivity.this).getString("id", ""))
+                        .put("battery", Lender.minBattery(MainActivity.this))
+                        .put("slow", Lender.slowMbps(MainActivity.this))
+                        .put("hasBattery", Lender.hasBattery(MainActivity.this)).toString();
+            } catch (org.json.JSONException e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void setLendBattery(int pct) {
+            Lender.setMinBattery(MainActivity.this, pct);
+        }
+
+        /** The speed (Mbit/s, 1 to 1.5) below which fetching or sending a film waits. */
+        @JavascriptInterface
+        public void setLendSlow(float mbps) {
+            Lender.setSlowMbps(MainActivity.this, mbps);
         }
 
         /** V-alt's notifications as the phone's own: "on", "off" or "blocked". */

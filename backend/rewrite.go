@@ -138,7 +138,7 @@ const (
 	macPart     = ".mac-part.mp4" // read as an MP4
 )
 
-var rewriteTemps = []string{convertTemp, muxTemp, macPart}
+var rewriteTemps = []string{convertTemp, muxTemp, macPart, phonePart, phoneDone}
 
 var (
 	errRewriteGone       = httpError{Code: http.StatusConflict, Msg: "The film isn't there any more."}

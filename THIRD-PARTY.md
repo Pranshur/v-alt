@@ -25,6 +25,7 @@ texts.
 |---|---|---|
 | libVLC (`org.videolan.android:libvlc-all` 3.7.2), by VideoLAN | LGPL-2.1 or later | Plays films in the app. Its source is at https://code.videolan.org/videolan/vlc-android and https://code.videolan.org/videolan/vlc; the licence text is at https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. It is linked as an unmodified library, so you can swap in your own build. |
 | Google Cast SDK (`com.google.android.gms:play-services-cast-framework`) | Google's Android SDK terms, not an open-source licence | Casting to Chromecast devices. Builds of the app include it, under the additional permission in `NOTICE.md`. |
+| AndroidX Media3 Transformer, Effect and Common (`androidx.media3:media3-transformer` 1.4.1), by Google | Apache License 2.0 | Converts films for the NAS on a lending device's own video chip. Source: https://github.com/androidx/media |
 | AndroidX MediaRouter (`androidx.mediarouter:mediarouter`) and the AndroidX libraries it brings in | Apache License 2.0 | The Cast device picker. |
 
 ## Used at build time only

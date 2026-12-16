@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"vault/helpers"
+	"vault/macjob"
 	"vault/playable"
 )
 
@@ -341,8 +343,8 @@ func TestMacHelper(t *testing.T) {
 	if w := call("POST", "/mac/progress", key, strings.NewReader(`{"path":"`+next.Path+`","stage":"converting","done":0.5}`)); w.Code != http.StatusOK {
 		t.Errorf("progress: %d %s", w.Code, w.Body)
 	}
-	if m, _ := s.everywhereStatus()["mac"].(*macNow); m == nil || m.Done != 0.5 {
-		t.Errorf("the film's page shows the Mac at it: %v", s.everywhereStatus()["mac"])
+	if hs, _ := s.everywhereStatus()["helpers"].([]macNow); len(hs) != 1 || hs[0].Done != 0.5 || hs[0].Device != "Mac" {
+		t.Errorf("the film's page shows the Mac at it: %v", s.everywhereStatus()["helpers"])
 	}
 	// A copy that's still not something an older Chromecast shows: refused, the film kept.
 	bad := filepath.Join(t.TempDir(), "bad.mp4")
@@ -382,6 +384,141 @@ func TestMacHelper(t *testing.T) {
 	}
 	if w := call("GET", "/mac/next", key, nil); w.Code != http.StatusNoContent {
 		t.Errorf("nothing left to hand out: %d %s", w.Code, w.Body)
+	}
+}
+
+// Phones lent to the NAS: one joins over the tailnet and gets its key; far from home it's handed the smallest film,
+// a second phone the other one; its picture comes in pieces (a piece out of place is told where to carry on); the
+// NAS adds the film's sound, and the film plays on an older Chromecast, the phone credited. A key works only as the
+// person who lent it, and only the owner takes a phone back.
+func TestPhoneHelpers(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg here")
+	}
+	s, h, root := setup(t)
+	calmPi(s)
+	sample := func(out, codec string, secs int, extra ...string) {
+		t.Helper()
+		_ = os.MkdirAll(filepath.Dir(out), 0o755)
+		args := append([]string{"-v", "error", "-y", "-f", "lavfi", "-i", fmt.Sprintf("testsrc=duration=%d:size=320x240:rate=10", secs), "-f", "lavfi", "-i", fmt.Sprintf("sine=duration=%d", secs)}, extra...)
+		args = append(args, "-c:v", codec, "-pix_fmt", "yuv420p", "-shortest", out)
+		if b, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+			t.Fatalf("sample: %v %s", err, b)
+		}
+	}
+	small, big := ".nas_movies/Small 2020/Small.2020.mkv", ".nas_movies/Big 2021/Big.2021.mkv"
+	sample(filepath.Join(root, small), "mpeg4", 3, "-c:a", "ac3", "-b:v", "100k")
+	sample(filepath.Join(root, big), "mpeg4", 8, "-c:a", "ac3", "-b:v", "4M")
+	s.changed()
+	for _, p := range []string{small, big} {
+		st, _ := os.Stat(filepath.Join(root, p))
+		s.formatFor(context.Background(), p, st)
+	}
+	join := func(device string) string {
+		t.Helper()
+		w := post(h, "/api/helpers/join", `{"device":"`+device+`"}`)
+		var got struct{ Key, ID string }
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		if w.Code != http.StatusOK || len(got.Key) < 32 {
+			t.Fatalf("join: %d %s", w.Code, w.Body)
+		}
+		return got.Key
+	}
+	k1, k2 := join("Pixel"), join("Galaxy")
+	call := func(method, target, key string, body io.Reader) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, target, body)
+		r.Host = host
+		r.Header.Set("Tailscale-User-Login", owner)
+		r.Header.Set("Origin", "https://"+host)
+		r.Header.Set("X-Vault", "1")
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := call("GET", "/api/helper/next", strings.Repeat("x", 64), nil); w.Code != http.StatusForbidden {
+		t.Fatalf("a key nobody lent: %d", w.Code)
+	}
+	var job macjob.Job
+	w := call("GET", "/api/helper/next", k1, nil)
+	_ = json.Unmarshal(w.Body.Bytes(), &job)
+	if job.Path != small || job.Rate <= 0 || job.Seconds < 2 {
+		t.Fatalf("far from home, the smallest first: %d %s", w.Code, w.Body)
+	}
+	if w := call("GET", "/api/helper/next?room=10", k2, nil); w.Code != http.StatusNoContent {
+		t.Errorf("a device without room for any film gets none: %d %s", w.Code, w.Body)
+	}
+	// On battery with half an hour: a device too slow for any film in that time gets none.
+	if w := call("GET", "/api/helper/next?down=1000&up=1000&conv=1&budget=1800", k2, nil); w.Code != http.StatusNoContent {
+		t.Errorf("a device that can't finish in its budget gets no film: %d %s", w.Code, w.Body)
+	}
+	// A device whose chip can't decode 10-bit isn't handed a 10-bit film.
+	{
+		st, _ := os.Stat(filepath.Join(root, big))
+		key := fmt.Sprintf("%s|%d|%d", big, st.Size(), st.ModTime().UnixNano())
+		s.formatsMu.Lock()
+		f := s.formats[key]
+		s.formats[key] = videoFormat{Container: f.Container, Video: "hevc", Profile: "Main 10", Audio: f.Audio, Height: f.Height, V: f.V}
+		s.formatsMu.Unlock()
+		if w := call("GET", "/api/helper/next?ten=0", k2, nil); w.Code != http.StatusNoContent {
+			t.Errorf("no 10-bit film for a device that can't decode it: %d %s", w.Code, w.Body)
+		}
+		s.formatsMu.Lock()
+		s.formats[key] = f
+		s.formatsMu.Unlock()
+	}
+	var job2 macjob.Job
+	_ = json.Unmarshal(call("GET", "/api/helper/next", k2, nil).Body.Bytes(), &job2)
+	if job2.Path != big {
+		t.Errorf("a second phone gets the other film: %q", job2.Path)
+	}
+	if w := call("GET", "/api/helper/file?path="+url.QueryEscape(big), k1, nil); w.Code != http.StatusForbidden {
+		t.Errorf("only its own film: %d", w.Code)
+	}
+	// The phone's picture: H.264, no sound.
+	pic := filepath.Join(t.TempDir(), "pic.mp4")
+	sample(pic, "libx264", 3, "-an")
+	b, _ := os.ReadFile(pic)
+	size := len(b)
+	put := func(at, end int) *httptest.ResponseRecorder {
+		return call("PUT", fmt.Sprintf("/api/helper/picture?path=%s&at=%d&size=%d", url.QueryEscape(small), at, size), k1, bytes.NewReader(b[at:end]))
+	}
+	half := size / 2
+	if w := put(0, half); w.Code != http.StatusOK {
+		t.Fatalf("first piece: %d %s", w.Code, w.Body)
+	}
+	if w := put(half+10, size); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), fmt.Sprintf(`"have":%d`, half)) {
+		t.Errorf("a piece out of place is told where to carry on: %d %s", w.Code, w.Body)
+	}
+	if w := put(half, size); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"done":true`) {
+		t.Fatalf("last piece: %d %s", w.Code, w.Body)
+	}
+	done := filepath.Join(root, ".nas_movies/Small 2020/Small.2020.mp4")
+	for i := 0; i < 200; i++ {
+		if _, err := os.Stat(done); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	f := readFormat(context.Background(), done)
+	if ok, _, why := playable.ForCast(f.plays()); !ok {
+		t.Fatalf("the finished film plays on an older Chromecast: %s (%+v)", why, f)
+	}
+	if f.Audio != "aac" {
+		t.Errorf("the NAS added the film's sound as AAC: %q", f.Audio)
+	}
+	for i := 0; i < 100 && s.lentDevices()[0].Done == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if l := s.lentDevices(); l[0].Done != 1 || l[1].Done != 0 {
+		t.Errorf("the phone is credited: %+v", l)
+	}
+	// Taking a phone back is the owner's; a phone taken back can't ask any more.
+	if w := post(h, "/api/helpers/leave", `{"id":"`+s.lentDevices()[1].ID+`"}`); w.Code != http.StatusOK || len(s.lentDevices()) != 1 {
+		t.Errorf("the owner takes a phone back: %d %d", w.Code, len(s.lentDevices()))
+	}
+	if w := call("GET", "/api/helper/next", k2, nil); w.Code != http.StatusForbidden {
+		t.Errorf("a phone taken back can't ask: %d", w.Code)
 	}
 }
 
