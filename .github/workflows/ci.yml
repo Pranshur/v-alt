@@ -21,4 +21,7 @@ jobs:
       - run: cd vault-downloads && go vet ./... && go test -count=1 ./...
       - run: cd mac-helper && go vet ./...
       # The browser tests: V-alt and the add-on built from this commit, driven in the runner's Chrome at phone size.
-      - run: cd frontend/web && CHROME=$(command -v google-chrome) node e2e/run.mjs
+      - run: cd frontend/web && mkdir -p e2e-shots && SHOTS=$PWD/e2e-shots CHROME=$(command -v google-chrome) node e2e/run.mjs
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: e2e-shots, path: frontend/web/e2e-shots, if-no-files-found: ignore }

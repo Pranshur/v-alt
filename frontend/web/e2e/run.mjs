@@ -260,7 +260,8 @@ const ev = async (expr) => {
 const until = async (expr, what, ms = 8000) => {
   const t = Date.now();
   while (Date.now() - t < ms) { try { if (await ev(expr)) return; } catch { /* the page may be mid-navigation */ } await sleep(40); }
-  throw new Error("timed out waiting for: " + what);
+  const seen = await ev(`(document.querySelector('h1')?.textContent || '(no heading)') + ' at ' + location.hash`).catch(() => "?");
+  throw new Error("timed out waiting for: " + what + " (the page shows " + seen + ")");
 };
 const shot = async (n) => { await noOverflow(n); const r = await cdp("Page.captureScreenshot", { format: "png" }); writeFileSync(join(shots, n + ".png"), Buffer.from(r.result.data, "base64")); };
 const q = (s) => JSON.stringify(s);
@@ -1688,7 +1689,8 @@ check(await ev(`!document.querySelector('[aria-label="Get on every title"]').che
 const plainUA = await ev(`navigator.userAgent`);
 const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
 await cdp("Emulation.setUserAgentOverride", { userAgent: ANDROID });
-await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await cdp("Page.reload"); await title("Media");
+await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await cdp("Page.reload");
+await until(`document.querySelector('h1')?.textContent==="Media"`, "page Media", 20000);
 await until(`!!document.querySelector('.app-offer')`, "app offer");
 check(await ev(`/V-alt for Android/.test(document.querySelector('.app-offer').textContent) && document.querySelector('.app-offer-get').getAttribute('href')==="app/vault.apk"`), "an Android phone is offered the app, to download from the NAS");
 check((await fetch(BASE.replace(/#.*$/, "") + "app/vault.apk")).headers.get("content-type") === "application/vnd.android.package-archive", "the APK downloads as an Android app");
