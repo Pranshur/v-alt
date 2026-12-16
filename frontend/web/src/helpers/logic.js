@@ -849,3 +849,7 @@ export const ICONS = {
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   bell: '<path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4"/>',
 };
+
+// A folder's own colour, picked from its name (the same on every visit and every device), so folders without
+// pictures tell apart at a glance: blue, teal, violet, orange, pink, green.
+export const folderHue = (name) => [212, 190, 255, 28, 330, 150][[...(name || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6];

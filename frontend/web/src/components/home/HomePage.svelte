@@ -258,6 +258,8 @@
     <button class="hm-tile hm-nas" class:warn={ui.alertLevel === "warning" || (nas && !nas.storage)} class:crit={ui.alertLevel === "critical"} onclick={() => navigate("#/nas")}>
       <span class="hm-bulb hm-nas-icon"><Icon name="drive" />{#if ui.alertLevel || ui.unread}<i class="dot {ui.alertLevel || 'unread'}"></i>{/if}</span>
       <span class="hm-text"><b>NAS</b><span class="hm-sub">{nasLine || "Checking…"}</span></span>
+      <!-- how full the drive is, as a light's tile shows its brightness -->
+      {#if nas?.storage && nas.health?.drive?.total}<i class="hm-look hm-fill" style:--used="{Math.round(100 - (100 * nas.health.drive.free) / nas.health.drive.total)}%"></i>{/if}
     </button>
   {/if}
   {#if data}

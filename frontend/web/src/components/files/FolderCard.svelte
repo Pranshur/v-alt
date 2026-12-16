@@ -1,5 +1,6 @@
 <script>
   import Icon from "../common/Icon.svelte";
+  import { folderHue } from "../../helpers/logic.js";
   import Check from "../common/Check.svelte";
   import ShareMarks from "../shared/ShareMarks.svelte";
   import { listURL, prefetch, thumbURL } from "../../helpers/state.svelte.js";
@@ -11,6 +12,7 @@
   const selecting = $derived(isSelecting());
   const covers = $derived(entry.covers || []);
   let pick = $state(0);
+  const hue = $derived(entry.starredCard ? 45 : folderHue(entry.name));
   // svelte-ignore state_referenced_locally
   const press = special ? { onclick: special } : pressHandlers(entry, () => openEntry(entry));
 </script>
@@ -22,7 +24,7 @@
       <span class="mosaic">
         {#if covers[pick]}
           {#key covers[pick]}<img src={thumbURL(covers[pick], entry.mtime)} alt="" loading="lazy" decoding="async" onerror={() => pick++} />{/key}
-        {:else}<span class="fglyph"><Icon name={entry.starredCard ? "star" : "folder"} /></span>{/if}
+        {:else}<span class="fglyph" style:--hue={hue}><Icon name={entry.starredCard ? "star" : "folder"} /></span>{/if}
       </span>
     </span>
     <span class="fcard-text">
