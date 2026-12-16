@@ -450,7 +450,8 @@ check((await h1()) === "Trip", "still in the album");
 await setView("List");
 console.log("\n-- Tabs --");
 await clickText(".nav button", "Gallery"); await title("Gallery");
-await until(`document.querySelectorAll('.tile').length>6`, "photos");
+await until(`[...document.querySelectorAll('.fcard-open')].some(b=>b.getAttribute('aria-label')==='Trip')`, "album covers");
+check(await ev(`(()=>{const g=[...document.querySelectorAll('.seg')].find((x)=>/Albums/.test(x.textContent)); const b=[...g.querySelectorAll('button')]; return b[0].textContent==="Albums" && b[0].getAttribute('aria-selected')==="true" && b[1].textContent==="Timeline";})()`), "the Gallery opens on Albums, the first choice; Timeline second");
 await noOverflow("photos"); await sleep(400); await shot("06-photos");
 await clickText(".nav button", "Files"); await title("Trip"); check(true, "Files tab returns to the folder you were in");
 await clickText(".nav button", "Files"); await title("Files"); check(true, "tapping Files again goes to the top");
@@ -731,6 +732,7 @@ check(readFileSync(join(root, "Docs/Up/sub/y.txt"), "utf8") === "y", "folder upl
 
 console.log("\n-- Timeline and storage --");
 await clickText(".nav button", "Gallery"); await title("Gallery");
+await clickText(".seg button", "Timeline");
 await until(`document.querySelectorAll('.tile').length>3`, "photos");
 await ev("scrollTo(0, document.documentElement.scrollHeight)"); await sleep(400);
 await until(`[...document.querySelectorAll('.section-head span')].some(e=>e.textContent==='June 2017')`, "timeline months");
