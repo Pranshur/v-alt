@@ -729,6 +729,48 @@ func TestMacHelper(t *testing.T) {
 	}
 }
 
+// A phone whose joins crossed (three at once as the app opened) is listed three times until it first checks in: then
+// the one whose key it kept stays and the others go. Another device of the same person is left alone.
+func TestLentTwiceCollapses(t *testing.T) {
+	_, h, _ := setup(t)
+	join := func(device string) string {
+		t.Helper()
+		w := post(h, "/api/helpers/join", `{"device":"`+device+`"}`)
+		var got struct{ Key string }
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		if w.Code != http.StatusOK || len(got.Key) < 32 {
+			t.Fatalf("join: %d %s", w.Code, w.Body)
+		}
+		return got.Key
+	}
+	join("Phone")
+	kept := join("Phone")
+	join("Phone")
+	join("Tablet")
+	count := func() int {
+		var d struct{ All []map[string]any }
+		_ = json.Unmarshal(get(h, "/api/helpers").Body.Bytes(), &d)
+		return len(d.All)
+	}
+	if n := count(); n != 4 {
+		t.Fatalf("before checking in: %d listed", n)
+	}
+	r := httptest.NewRequest("GET", "/api/helper/next", nil)
+	r.Host = host
+	r.Header.Set("Tailscale-User-Login", owner)
+	r.Header.Set("Origin", "https://"+host)
+	r.Header.Set("X-Vault", "1")
+	r.Header.Set("Authorization", "Bearer "+kept)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("the key the phone kept should work: %d", w.Code)
+	}
+	if n := count(); n != 2 {
+		t.Errorf("after checking in, the phone once and the tablet: %d listed", n)
+	}
+}
+
 // Phones lent to the NAS: one joins over the tailnet and gets its key; far from home it's handed the smallest film,
 // a second phone the other one; its picture comes in pieces (a piece out of place is told where to carry on); the
 // NAS adds the film's sound, and the film plays on an older Chromecast, the phone credited. A key works only as the

@@ -97,8 +97,9 @@ public final class Lending {
     }
 
     /** Joins the NAS if it hasn't (at most once a day when the NAS says no: this person hasn't the library), and
-     *  keeps the job scheduled. Call it off the main thread, once V-alt has been reached. */
-    static void ensure(Context c) {
+     *  keeps the job scheduled. Call it off the main thread, once V-alt has been reached. One at a time: V-alt opening
+     *  calls it from several places at once, and joins that cross would lend this device to the NAS several times. */
+    static synchronized void ensure(Context c) {
         String base = server(c);
         if (base == null || base.isEmpty()) return;
         SharedPreferences p = prefs(c);
