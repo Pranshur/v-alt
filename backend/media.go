@@ -1,22 +1,40 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"io/fs"
+	"log"
+	"math"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -403,5 +421,2973 @@ func (s *server) handleProgress(w http.ResponseWriter, r *http.Request) error {
 		list[i].ResumeAt = list[i].resumeAt()
 	}
 	WriteJSON(w, map[string]any{"items": list})
+	return nil
+}
+
+// The film and series library: videos in two hidden folders at the top of the drive, with titles worked out from
+// their file names so posters can be found for them. Media shows them; Files and the Gallery never do.
+
+type libItem struct {
+	Path    string `json:"path"`
+	Title   string `json:"title"`
+	Year    string `json:"year,omitempty"`
+	Kind    string `json:"kind"`
+	Season  int    `json:"season,omitempty"`
+	Episode int    `json:"episode,omitempty"`
+	Size    int64  `json:"size"`
+	MTime   int64  `json:"mtime"`
+	// The subtitles to show by default, in the preferred language, for VLC and the TV.
+	Subtitle string `json:"subtitle,omitempty"`
+	// Whether its subtitle files have been put inside the video itself: "inside", "adding" or "failed".
+	SubsInside string `json:"subsInside,omitempty"`
+	// Whether it plays on every device as it is (phones, iPads, browsers, Chromecast devices); left out until the NAS knows.
+	Everywhere *bool `json:"everywhere,omitempty"`
+	// OldCast: an older Chromecast (gen 1–3) can show its picture; HEVC isn't, however it's packaged.
+	OldCast *bool `json:"oldCast,omitempty"`
+	// Its quality from the picture itself ("4K", "1080p", "720p"), for files whose names don't say.
+	Res string `json:"res,omitempty"`
+}
+
+// formatRank: lower plays more reliably on a TV.
+func formatRank(name string) int {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp4", ".m4v":
+		return 0
+	case ".mkv":
+		return 1
+	case ".mov", ".webm":
+		return 2
+	}
+	return 3
+}
+
+// resOf names a picture's quality by its height (a widescreen 1080p film can be 800 lines tall).
+func resOf(h int) string {
+	switch {
+	case h >= 1500:
+		return "4K"
+	case h >= 780:
+		return "1080p"
+	case h >= 520:
+		return "720p"
+	case h > 0:
+		return "SD"
+	}
+	return ""
+}
+
+func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
+	out := []libItem{}
+	picked := map[string]int{}
+	for _, it := range s.library() {
+		if it.Kind != "video" {
+			continue
+		}
+		parts := strings.Split(it.Path, "/")
+		kind := Kind(it.Path)
+		if kind == "" || len(parts) < 2 {
+			continue
+		}
+		// Torrents often carry a short sample clip beside the film.
+		if IsSample(it.Name, it.Size) {
+			continue
+		}
+		title, year, season, episode := ParseTitle(it.Name)
+		item := libItem{Path: it.Path, Title: title, Year: year, Kind: kind, Season: season, Episode: episode, Size: it.Size, MTime: it.MTime}
+		// .nas_tvshows/Briefcase/Season 1/x.mkv: the show's folder is its best name, without a season in it
+		// ("Lantern Coast - Season 1"), so the film database finds the show.
+		if kind == "tv" && len(parts) >= 3 {
+			show, showYear, _, _ := ParseTitle(ReSeasonTail.ReplaceAllString(parts[1], ""))
+			if show != "" {
+				item.Title = show
+				if showYear != "" {
+					item.Year = showYear
+				}
+			}
+		}
+		if item.Title == "" {
+			item.Title = Tidy(strings.TrimSuffix(it.Name, path.Ext(it.Name)))
+		}
+		// The same film in two formats (a torrent with an .avi and an .mp4): one card, the file the TV plays best.
+		key := path.Dir(it.Path) + "|" + strings.ToLower(item.Title) + "|" + strconv.Itoa(item.Season) + "|" + strconv.Itoa(item.Episode)
+		// A series' extras all carry the series' name and no episode: each is its own, told apart by its file name.
+		if kind == "tv" && item.Season == 0 && item.Episode == 0 {
+			key += "|" + strings.ToLower(strings.TrimSuffix(it.Name, path.Ext(it.Name)))
+		}
+		if at, seen := picked[key]; seen {
+			if formatRank(it.Name) < formatRank(out[at].Path) {
+				out[at] = item
+			}
+			continue
+		}
+		picked[key] = len(out)
+		out = append(out, item)
+	}
+	// What each plays on, from the formats already read; the rest are read in the background, for next time.
+	var unknown []string
+	for i := range out {
+		st, err := s.root.Stat(out[i].Path)
+		if err != nil {
+			continue
+		}
+		if f, ok := s.knownFormat(out[i].Path, st); ok {
+			e := Everywhere(f.plays())
+			out[i].Everywhere = &e
+			c := f.Video == "h264" && !strings.Contains(f.Profile, "10")
+			out[i].OldCast = &c
+			out[i].Res = resOf(f.Height)
+		} else {
+			unknown = append(unknown, out[i].Path)
+		}
+	}
+	if len(unknown) > 0 {
+		s.readFormatsLater(unknown)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind == "movie"
+		}
+		if out[i].Title != out[j].Title {
+			return out[i].MTime > out[j].MTime
+		}
+		if out[i].Season != out[j].Season {
+			return out[i].Season < out[j].Season
+		}
+		return out[i].Episode < out[j].Episode
+	})
+	// The subtitles each plays with by default (the best match in the preferred language, if any), and, on the
+	// owner's Vault, which keeps that record, whether they're inside the video yet.
+	var records map[string]muxRecord
+	if !s.cfg.member {
+		records = s.loadMux()
+	}
+	for i := range out {
+		subs := subtitlesFor(s.root, out[i].Path)
+		if len(subs) > 0 && subs[0].Lang == preferredLang() {
+			out[i].Subtitle = subs[0].Path
+		}
+		if text := muxable(subs); records != nil && len(text) > 0 {
+			rec, seen := records[out[i].Path]
+			switch {
+			case seen && rec.Error == "" && rec.Subs == s.subsKey(text):
+				out[i].SubsInside = "inside"
+			case seen && rec.Error != "" && rec.Tries >= muxMaxTries:
+				out[i].SubsInside = "failed"
+			default:
+				out[i].SubsInside = "adding"
+			}
+		}
+	}
+	return writeTagged(w, r, map[string]any{"entries": out})
+}
+
+// moveToMediaFolders brings the older layout up to date: top-level Movies and TV Shows folders move into the hidden
+// media folders, and watch progress, downloads and shares follow them. Something already in the hidden folder under
+// the same name is left where it was. Run by the owner's Vault as it starts; once moved, there's nothing to do.
+func (s *server) moveToMediaFolders() {
+	old := map[string]string{"Movies": MoviesDir, "TV Shows": ShowsDir}
+	moved := false
+	for from, to := range old {
+		if err := s.root.MkdirAll(to, 0o755); err != nil {
+			log.Printf("media folders: %v", err)
+			continue
+		}
+		items, err := fs.ReadDir(s.root.FS(), from)
+		if err != nil {
+			continue
+		}
+		for _, it := range items {
+			if _, err := s.root.Lstat(to + "/" + it.Name()); err == nil {
+				log.Printf("media folders: %s/%s is already in %s; left where it is", from, it.Name(), to)
+				continue
+			}
+			if err := s.root.Rename(from+"/"+it.Name(), to+"/"+it.Name()); err != nil {
+				log.Printf("media folders: %v", err)
+				continue
+			}
+			moved = true
+		}
+		_ = s.root.Remove(from) // only once it's empty
+	}
+	if moved {
+		s.changed()
+		// Where films were left goes with them.
+		var ms []move
+		for from, to := range old {
+			ms = append(ms, move{from, to})
+		}
+		s.moveProgress(ms)
+	}
+	// Sharing Movies or TV Shows as a folder becomes media access.
+	s.mu.Lock()
+	doc := loadUsers(s.cfg.state)
+	kept, media := doc.Shares[:0], map[string]bool{}
+	for _, sh := range doc.Shares {
+		if old[sh.Path] != "" {
+			for _, id := range sh.Members {
+				media[id] = true
+			}
+			continue
+		}
+		kept = append(kept, sh)
+	}
+	if len(media) > 0 {
+		users := UsersFile(s.cfg.state).Path
+		if b, err := os.ReadFile(users); err == nil {
+			_ = os.WriteFile(users+".before-media", b, 0o600)
+		}
+		doc.Shares = kept
+		for i := range doc.Members {
+			doc.Members[i].Media = doc.Members[i].Media || media[doc.Members[i].ID]
+		}
+		if err := saveUsers(s.cfg.state, doc); err != nil {
+			log.Printf("media folders: %v", err)
+		}
+	}
+	s.mu.Unlock()
+}
+
+// My List: films and series someone means to watch, whether they're on the NAS yet or not. Nothing is
+// downloaded for them; it's a list, each person's own, shown at the top of Discover.
+
+const myListFile = "mylist.json"
+
+type myListItem struct {
+	ID     string `json:"id"`   // the film database's, "movie:603" or "tv:1399"
+	Kind   string `json:"kind"` // movie or tv
+	Title  string `json:"title"`
+	Year   string `json:"year,omitempty"`
+	Poster string `json:"poster,omitempty"`
+	Added  int64  `json:"added"`
+}
+
+var myListMu sync.Mutex
+
+func (s *server) loadMyList() map[string][]myListItem {
+	m := map[string][]myListItem{}
+	s.readJSONFile(myListFile, &m)
+	return m
+}
+
+// whose says whose list a request is about: a person a folder is shared with, or the owner.
+func whose(r *http.Request) string {
+	if me, ok := sharer(r); ok {
+		return me.ID
+	}
+	return ownerID
+}
+
+func (s *server) handleMyList(w http.ResponseWriter, r *http.Request) error {
+	myListMu.Lock()
+	items := s.loadMyList()[whose(r)]
+	myListMu.Unlock()
+	if items == nil {
+		items = []myListItem{}
+	}
+	WriteJSON(w, map[string]any{"items": items})
+	return nil
+}
+
+// handleMyListSet adds a title to the list (on) or takes it off.
+func (s *server) handleMyListSet(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		myListItem
+		On bool
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	it := req.myListItem
+	kind, num, ok := strings.Cut(it.ID, ":")
+	if !ok || (kind != "movie" && kind != "tv") || num == "" || len(it.ID) > 40 || strings.TrimSpace(it.Title) == "" || len(it.Title) > 200 || len(it.Year) > 4 {
+		return httpError{Code: http.StatusBadRequest, Msg: "That title doesn't look right."}
+	}
+	it.Kind = kind
+	// Posters only from the film database, so the list can't be made to load anything else.
+	if !strings.HasPrefix(it.Poster, "https://image.tmdb.org/") || len(it.Poster) > 300 {
+		it.Poster = ""
+	}
+	myListMu.Lock()
+	defer myListMu.Unlock()
+	all := s.loadMyList()
+	who := whose(r)
+	list := slices.DeleteFunc(all[who], func(x myListItem) bool { return x.ID == it.ID })
+	if req.On {
+		it.Added = time.Now().Unix()
+		list = append([]myListItem{it}, list...)
+		if len(list) > 500 {
+			list = list[:500]
+		}
+	}
+	all[who] = list
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, myListFile), all, 0o644); err != nil {
+		return err
+	}
+	WriteJSON(w, map[string]any{"items": list})
+	return nil
+}
+
+// The languages wanted, first first: the owner's subtitle languages (NAS → Services → Subtitles), or Default.
+// The first is the one played and turned on by itself: its sound track first when a film is repackaged, its
+// subtitles on when a film starts (on the phone, the TV and the Mac helper's copies alike), and an unlabelled
+// subtitle file is taken to be in it. Every V-alt (a person's too) reads the owner's choice.
+var languages struct {
+	mu   sync.Mutex
+	file string    // the owner's languages.json
+	read time.Time // when they were last read; read again a minute later, or at once after a change
+	list []string
+}
+
+// languagesFile is the languages on their own, readable by everyone's V-alt: the subtitle settings beside them hold
+// a password, so only the owner's may read those.
+const languagesFile = "languages.json"
+
+// useLanguagesOf sets the owner's state folder, where languagesFile is.
+func useLanguagesOf(ownerState string) {
+	languages.mu.Lock()
+	defer languages.mu.Unlock()
+	languages.file, languages.read = filepath.Join(ownerState, languagesFile), time.Time{}
+}
+
+// saveLanguages writes the owner's choice (nil for none: Default) where everyone's V-alt reads it.
+func saveLanguages(state string, list []string) error {
+	languages.mu.Lock()
+	languages.read = time.Time{}
+	languages.mu.Unlock()
+	if list == nil {
+		list = []string{}
+	}
+	return WriteJSONFile(filepath.Join(state, languagesFile), list, 0o644)
+}
+
+func preferredLangs() []string {
+	languages.mu.Lock()
+	defer languages.mu.Unlock()
+	if time.Since(languages.read) > time.Minute {
+		languages.list = nil
+		if languages.file != "" {
+			ReadJSONFile(languages.file, &languages.list)
+		}
+		languages.read = time.Now()
+	}
+	if len(languages.list) == 0 {
+		return Default
+	}
+	return languages.list
+}
+
+func preferredLang() string { return preferredLangs()[0] }
+
+// ownerState is the owner's state folder: this V-alt's own, or for a person's V-alt, the owner's above it.
+func (s *server) ownerState() string {
+	if s.cfg.member {
+		return filepath.Dir(filepath.Dir(s.cfg.state))
+	}
+	return s.cfg.state
+}
+
+// This part (media) knows the film and series library: where it lives on the drive, what a release's file name says
+// (its title, year, season and episode), which files are videos, and how a title may be written when searched for.
+const (
+	MoviesDir = ".nas_movies"
+	ShowsDir  = ".nas_tvshows"
+)
+
+var Dirs = map[string]string{MoviesDir: "movie", ShowsDir: "tv"}
+
+// Kind says whether a path is in the library: "movie", "tv", or "" for anything else.
+func Kind(p string) string {
+	top, _, _ := strings.Cut(p, "/")
+	return Dirs[top]
+}
+
+func Dir(kind string) string {
+	if kind == "tv" {
+		return ShowsDir
+	}
+	return MoviesDir
+}
+
+var reSeries = regexp.MustCompile(`(?i)\bs\d{1,2}(?:[ -]?e\d{1,4})?\b|\bseasons?[ -]?\d|\bcomplete series\b|\b\d{1,2}x\d{2,3}\b`)
+
+// Anime is numbered straight through: "Tide Seekers - 1158 (1080p)", "Tide Seekers EP1158".
+// The number must end the name, or come before a bracket or a resolution, so "- 2.6GB" isn't an episode.
+var reAnimeEp = regexp.MustCompile(`(?i)(?:\s-\s|\bep\s?|\be)(\d{1,4})(?:v\d)?(?:\s*$|\s*[\[(]|\s+\d{3,4}p\b)`)
+
+// More ways an episode is numbered straight through: in words ("Episode 7", "Episodio 051"), a season and a number
+// ("S01 - 05"), or, in a name with a group's tag in front, a bare number before a bracket ("[Raws] Show 546 (TV)").
+var (
+	reEpisodeWord   = regexp.MustCompile(`(?i)\b(?:episodes?|episodios?|cap[ií]tulos?|caps?|eps)\s+(\d{1,4})\b(?:\s*$|\s*[\[(]|\s+\d{3,4}p\b)`)
+	reSeasonNumber  = regexp.MustCompile(`(?i)\bs(\d{1,2})\s+(?:-\s+)?(\d{1,3})(?:\s*$|\s*[\[(]|\s+\d{3,4}p\b)`)
+	reGroupedNumber = regexp.MustCompile(`\s(\d{2,4})(?:v\d)?\s*[\[(]`)
+)
+
+// GuessKind tells a series from a film by its release name: "Show.S01E02", "Show S01 Complete", "Show Season 2".
+func GuessKind(name string) string {
+	spaced := strings.NewReplacer("_", " ", ".", " ").Replace(name)
+	if reSeries.MatchString(spaced) || reAnimeEp.MatchString(spaced+" ") {
+		return "tv"
+	}
+	return "movie"
+}
+
+var (
+	ReEpisode = regexp.MustCompile(`(?i)\bs(\d{1,2})[ ._-]?e(\d{1,4})\b|\b(\d{1,2})x(\d{2,3})\b`)
+	reYear    = regexp.MustCompile(`[\[(]?\b((?:19|20)\d{2})\b[\])]?`)
+	reGroup   = regexp.MustCompile(`^\s*\[[^\]]+\]`)
+	reJunk    = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|480p|4k|uhd|hdr|x264|x265|h ?264|h ?265|hevc|avc|bluray|blu ray|brrip|bdrip|web ?dl|webrip|web|hdrip|dvdrip|dvd|hdtv|remux|proper|repack|extended|unrated|imax|aac|ac3|dts|atmos|10bit|esub|hindi|english|dual audio|surround|stereo|5 1|7 1)\b`)
+	reSpaces  = regexp.MustCompile(`\s+`)
+	// A season in a folder's name, and whatever follows it: "Show - Season 1", "Show S02 1080p".
+	ReSeasonTail = regexp.MustCompile(`(?i)[\s._\-–]*\b(?:season[\s._-]*\d{1,2}|s\d{1,2})\b.*$`)
+)
+
+func Tidy(s string) string {
+	s = strings.NewReplacer(".", " ", "_", " ", "[", " ", "]", " ", "(", " ", ")", " ").Replace(s)
+	s = strings.Trim(reSpaces.ReplaceAllString(s, " "), " -")
+	return s
+}
+
+// Uploaders put adverts in front of the title: "www.site.org - Film (2026)" or "[GRP] Film". Only taken off
+// when a name is left behind.
+var reSitePrefix = regexp.MustCompile(`^\s*(?:\[[^\]]*\]\s*|www\.[^\s_]+\s*(?:[-–:|]\s*)?)+`)
+
+// ParseTitle turns "Lanternfall.2010.1080p.BluRay.x264.mkv" into ("Lanternfall", "2010"), and "Show.S01E02" or
+// "Show - 1158" into the show's title with its season and episode (an episode numbered straight through is filed as
+// season 1). The web app reads release names the same way (frontend/web/src/helpers/titles.js); both are tested on
+// testdata/release-names.json.
+func ParseTitle(file string) (title, year string, season, episode int) {
+	grouped := reGroup.MatchString(file)
+	if rest := reSitePrefix.ReplaceAllString(file, ""); strings.TrimSpace(strings.TrimSuffix(rest, path.Ext(rest))) != "" {
+		file = rest
+	}
+	// Underscores and dots stand for spaces in most release names, and the patterns below look for whole words.
+	name := strings.NewReplacer("_", " ", ".", " ").Replace(strings.TrimSuffix(file, path.Ext(file)))
+	cut := len(name)
+	at := func(i int) {
+		if i > 0 && i < cut {
+			cut = i
+		}
+	}
+	number := func(m []int, g int) int {
+		n, _ := strconv.Atoi(name[m[2*g]:m[2*g+1]])
+		return n
+	}
+	if m := ReEpisode.FindStringSubmatchIndex(name); m != nil {
+		if m[2] >= 0 {
+			season, episode = number(m, 1), number(m, 2)
+		} else {
+			season, episode = number(m, 3), number(m, 4)
+		}
+		at(m[0])
+	} else if m := reSeasonNumber.FindStringSubmatchIndex(name); m != nil {
+		season, episode = number(m, 1), number(m, 2)
+		at(m[0])
+	} else if m := reEpisodeWord.FindStringSubmatchIndex(name); m != nil && !isYear(number(m, 1)) {
+		season, episode = 1, number(m, 1)
+		at(m[0])
+	} else if m := reAnimeEp.FindStringSubmatchIndex(name + " "); m != nil && m[0] > 0 {
+		// Numbered straight through: filed as season 1, its arcs worked out from the film database.
+		season, episode = 1, number(m, 1)
+		at(m[0])
+	} else if m := reGroupedNumber.FindStringSubmatchIndex(name); grouped && m != nil && !isYear(number(m, 1)) {
+		season, episode = 1, number(m, 1)
+		at(m[0])
+	}
+	// The release year: one that has happened (or nearly), and the last such, as a year in a title comes first
+	// ("Glass Harbour 2049 2017", "Glass Harbour 2099 S01E01 2026").
+	release := -1
+	for _, l := range reYear.FindAllStringSubmatchIndex(name, -1) {
+		if y, _ := strconv.Atoi(name[l[2]:l[3]]); l[0] > 0 && y <= time.Now().Year()+1 {
+			year, release = name[l[2]:l[3]], l[0]
+		}
+	}
+	if release >= 0 && !(season > 0 && release > cut) { // a year after the episode doesn't end the title
+		at(release)
+	}
+	name = name[:cut]
+	if j := reJunk.FindStringIndex(name); j != nil && j[0] > 0 {
+		name = name[:j[0]]
+	}
+	return Tidy(name), year, season, episode
+}
+
+func isYear(n int) bool { return n >= 1900 && n <= 2099 }
+
+// IsSample says whether a video is a release's short sample clip, kept beside the film: "sample" in its name and
+// under 300 MB. size < 0 when not known: then the name alone says.
+func IsSample(name string, size int64) bool {
+	return strings.Contains(strings.ToLower(name), "sample") && size < 300<<20
+}
+
+// IsVideo says whether a file is a video, by its extension.
+func IsVideo(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".3gp":
+		return true
+	}
+	return false
+}
+
+// Vague searches: sites match words literally, so "sunfox" misses "Sun-Fox". Each search also tries the
+// spellings people write the same name in: joined-up words split ("sun fox", "sun-fox") and split words joined.
+// The word list is a plain English dictionary, so a name made of real words splits and anything else is left alone.
+
+//go:embed words.txt.gz
+var wordsGz []byte
+
+var (
+	wordsOnce sync.Once
+	words     map[string]bool
+)
+
+func isWord(w string) bool {
+	wordsOnce.Do(func() {
+		words = map[string]bool{}
+		zr, err := gzip.NewReader(bytes.NewReader(wordsGz))
+		if err != nil {
+			return
+		}
+		sc := bufio.NewScanner(zr)
+		for sc.Scan() {
+			words[sc.Text()] = true
+		}
+	})
+	return words[w] || (len(w) > 4 && strings.HasSuffix(w, "s") && words[w[:len(w)-1]])
+}
+
+// split breaks a joined-up word into the fewest real words of 3+ letters, at most three; nil when it can't.
+func split(token string) []string {
+	n := len(token)
+	if n < 6 || n > 30 {
+		return nil
+	}
+	best := make([][]string, n+1)
+	best[0] = []string{}
+	for end := 3; end <= n; end++ {
+		for start := 0; start <= end-3; start++ {
+			// The whole token as one piece isn't a split, even when it's a word itself ("moonman").
+			if best[start] == nil || (start == 0 && end == n) || !isWord(token[start:end]) {
+				continue
+			}
+			cand := append(append([]string{}, best[start]...), token[start:end])
+			if best[end] == nil || len(cand) < len(best[end]) {
+				best[end] = cand
+			}
+		}
+	}
+	if len(best[n]) < 2 || len(best[n]) > 3 {
+		return nil
+	}
+	return best[n]
+}
+
+// squash lowercases and drops everything but letters and digits: "Sun-Fox: No Way Back" -> "sunfoxnowayback".
+func squash(s string) string {
+	var b strings.Builder
+	for _, r := range fold(strings.ToLower(s)) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r > 127 {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// Relevant: a result found by another spelling only counts if its title holds every word typed, ignoring spaces and
+// hyphens, so a split like "net flix" can't bring in noise.
+func Relevant(title, query string) bool {
+	t := squash(title)
+	for _, w := range strings.Fields(strings.NewReplacer("-", "", ".", "", "'", "").Replace(strings.ToLower(query))) {
+		if !strings.Contains(t, squash(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+// fold writes accented letters plainly ("Pokémon" as "Pokemon", "Shippūden" as "Shippuden"): sites spell names
+// both ways, and some match only one.
+func fold(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r > 127 }) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if p, ok := plainLetters[r]; ok {
+			b.WriteString(p)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+var plainLetters = func() map[rune]string {
+	m := map[rune]string{'ß': "ss", 'æ': "ae", 'Æ': "AE", 'œ': "oe", 'Œ': "OE", 'ø': "o", 'Ø': "O", 'ł': "l", 'Ł': "L", 'đ': "d", 'Đ': "D"}
+	for base, accented := range map[string]string{
+		"a": "àáâãäåāăą", "A": "ÀÁÂÃÄÅĀĂĄ", "c": "çćč", "C": "ÇĆČ", "e": "èéêëēėęě", "E": "ÈÉÊËĒĖĘĚ", "i": "ìíîïīį", "I": "ÌÍÎÏĪĮ",
+		"n": "ñńň", "N": "ÑŃŇ", "o": "òóôõöōő", "O": "ÒÓÔÕÖŌŐ", "s": "śšş", "S": "ŚŠŞ", "u": "ùúûüūůű", "U": "ÙÚÛÜŪŮŰ",
+		"y": "ýÿ", "Y": "ÝŸ", "z": "źżž", "Z": "ŹŻŽ", "r": "ř", "R": "Ř", "t": "ť", "T": "Ť", "g": "ğ", "G": "Ğ",
+	} {
+		for _, r := range accented {
+			m[r] = base
+		}
+	}
+	return m
+}()
+
+// QueryVariants returns the search as typed plus up to two other spellings of it: written plainly when it has
+// accents, apart, joined or hyphenated.
+func QueryVariants(q string) []string {
+	q = strings.Join(strings.Fields(strings.ToLower(q)), " ")
+	out := []string{q}
+	if p := fold(q); p != q {
+		out = append(out, p)
+	}
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		for _, have := range out {
+			if have == v {
+				return
+			}
+		}
+		if v != "" && len(out) < 3 {
+			out = append(out, v)
+		}
+	}
+	if strings.Contains(q, "-") {
+		add(strings.ReplaceAll(q, "-", " "))
+		add(strings.ReplaceAll(q, "-", ""))
+		return out
+	}
+	spaced, hyphened, changed := []string{}, []string{}, false
+	for _, tok := range strings.Fields(q) {
+		if parts := split(tok); parts != nil {
+			spaced = append(spaced, strings.Join(parts, " "))
+			hyphened = append(hyphened, strings.Join(parts, "-"))
+			changed = true
+			continue
+		}
+		spaced = append(spaced, tok)
+		hyphened = append(hyphened, tok)
+	}
+	if changed {
+		add(strings.Join(hyphened, " "))
+		add(strings.Join(spaced, " "))
+	} else if f := strings.Fields(q); len(f) == 2 && len(f[0]) >= 3 && len(f[1]) >= 3 {
+		// "sun fox" written apart: also as one word and hyphenated.
+		add(f[0] + "-" + f[1])
+		add(f[0] + f[1])
+	}
+	return out
+}
+
+// This part (playable) knows what plays where, and how a video is written again so it does. It's shared by V-alt
+// (overnight conversions, making a film ready for a TV, putting subtitles inside) and the Mac helper, so they all
+// mean the same thing by "plays everywhere".
+//
+// Plays everywhere: an MP4 (or M4V) whose picture is H.264, or HEVC tagged the way Apple reads it, and whose sound
+// is AAC or MP3 (or none). That plays as it is in browsers, on iPhones and in V-alt's app. Older Chromecast devices also
+// need the picture in 8-bit H.264 (ForCast). A video whose picture already qualifies only needs repackaging
+// (Repackageable), which the Pi does in minutes: its picture is copied as it is, its sound becomes AAC where it
+// isn't AAC or MP3. A picture in anything else needs a computer that can re-encode it, such as the Mac helper.
+// Format is what a video is made of, as far as playing it goes. Container is the file's extension ("mp4", "mkv"),
+// the rest as ffprobe names them.
+type Format struct {
+	Container string
+	Video     string // picture codec: "h264", "hevc", …
+	Tag       string // the picture's codec tag: "hvc1" is HEVC as Apple reads it
+	Profile   string // the picture's profile: "High 10" and other 10-bit ones don't play on older Chromecast devices
+	Audio     string // the first sound track's codec, "" for none
+	Height    int    // the picture's height in pixels, 0 when not known
+}
+
+// castHeight is the tallest picture an older Chromecast shows: 1080p, with the few rows of padding encoders add.
+const castHeight = 1088
+
+// EasySound says whether sound in this codec plays everywhere as it is.
+func EasySound(codec string) bool { return codec == "" || codec == "aac" || codec == "mp3" }
+
+// TextSubtitle says whether subtitles in this codec are text (kept when a video is written again as MP4), not
+// pictures.
+func TextSubtitle(codec string) bool {
+	switch codec {
+	case "subrip", "ass", "ssa", "mov_text", "webvtt", "text":
+		return true
+	}
+	return false
+}
+
+func mp4(container string) bool { return container == "mp4" || container == "m4v" }
+
+// phonePicture says whether phones and browsers decode this picture as it is.
+func phonePicture(f Format) bool { return f.Video == "h264" || (f.Video == "hevc" && f.Tag == "hvc1") }
+
+// Everywhere says whether a video plays as it is in browsers, on iPhones and in V-alt's app.
+func Everywhere(f Format) bool { return mp4(f.Container) && phonePicture(f) && EasySound(f.Audio) }
+
+// Repackageable says whether a video doesn't play everywhere but would once repackaged: its picture is one phones
+// decode, so only its packaging, the way its HEVC is tagged, or its sound is in the way. A repackaged video always
+// plays everywhere, so it's never asked for twice.
+func Repackageable(f Format) bool {
+	return (f.Video == "h264" || f.Video == "hevc") && !Everywhere(f)
+}
+
+// ForCast says whether an older Chromecast plays a video as it is; if not, whether repackaging would make it so,
+// and why not, in a few words for the phone.
+func ForCast(f Format) (ok, fixable bool, why string) {
+	tenBit := strings.Contains(f.Profile, "10")
+	switch {
+	case f.Video == "":
+		return false, false, "The NAS couldn't read this video."
+	case f.Video != "h264" || tenBit:
+		return false, false, "Its picture is " + strings.ToUpper(f.Video) + map[bool]string{true: " 10-bit", false: ""}[tenBit] + ", which older Chromecast devices can't play. VLC can cast it instead."
+	case f.Height > castHeight:
+		return false, false, "Its picture is bigger than 1080p, which older Chromecast devices can't show. VLC can cast it instead."
+	case strings.Contains(f.Profile, "4:"): // 4:2:2 and 4:4:4: colour stored in a way older Chromecast devices can't show
+		return false, false, "Its picture is stored in a way older Chromecast devices can't show (" + f.Profile + "). VLC can cast it instead."
+	case mp4(f.Container) && EasySound(f.Audio):
+		return true, false, ""
+	default:
+		return false, true, "It needs repackaging to play on a Chromecast."
+	}
+}
+
+// Stream is one track of a video, as ffprobe gives it.
+type Stream struct {
+	Index     int               `json:"index"`
+	CodecType string            `json:"codec_type"` // "video", "audio", "subtitle"
+	CodecName string            `json:"codec_name"`
+	CodecTag  string            `json:"codec_tag_string"`
+	Profile   string            `json:"profile"`
+	Height    int               `json:"height"`
+	Tags      map[string]string `json:"tags"`
+}
+
+// Title is a track's name: MKV keeps it as its title, MP4 only as its handler name.
+func (st Stream) Title() string {
+	if t := st.Tags["title"]; t != "" {
+		return t
+	}
+	return st.Tags["handler_name"]
+}
+
+// Probe is what ffprobe reads of a video: its tracks, and how long and how dense it is.
+type Probe struct {
+	Streams []Stream `json:"streams"`
+	Format  struct {
+		Duration string `json:"duration"`
+		BitRate  string `json:"bit_rate"`
+	} `json:"format"`
+}
+
+// Seconds is how long the video is, 0 if ffprobe couldn't say.
+func (p Probe) Seconds() float64 {
+	d, _ := strconv.ParseFloat(p.Format.Duration, 64)
+	return d
+}
+
+// Count is how many tracks of a kind ("video", "audio", "subtitle") the video has.
+func (p Probe) Count(kind string) int {
+	n := 0
+	for _, st := range p.Streams {
+		if st.CodecType == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// Read runs ffprobe on a file. ffprobe is the command to run it with: just the program, or the program behind a
+// wrapper that runs it gently (nice, ionice).
+func Read(ctx context.Context, ffprobe []string, file string) (Probe, error) {
+	var out Probe
+	args := append(slices.Clone(ffprobe), "-v", "error", "-show_entries",
+		"stream=index,codec_type,codec_name,codec_tag_string,profile,height:stream_tags=title,handler_name,language:format=duration,bit_rate",
+		"-of", "json", file)
+	b, err := exec.CommandContext(ctx, args[0], args[1:]...).Output()
+	if err != nil {
+		return out, fmt.Errorf("couldn't read the video: %w", err)
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
+// SoundAndSubtitles is the part of an ffmpeg command that brings a video's sound and subtitles into an MP4 that plays
+// everywhere, after its picture (-map 0:v:0, done by the caller):
+//   - Sound in the preferred language first, and that track the default: a Chromecast, and most TVs, only ever play
+//     the first, which in many releases is another language's dub. preferred says whether a track is in it.
+//   - Where a video carries AAC or MP3 sound beside, say, its Dolby track, only the easy ones are kept, so nothing
+//     is encoded again and a copy takes minutes, not an hour. Otherwise each sound track becomes AAC stereo. fast
+//     uses ffmpeg's fast AAC coder (on the Pi more than twice the speed of the default, sounding no different on a
+//     phone or a TV).
+//   - Text subtitles come along as MP4's own; picture subtitles can't, and are left out (Changes says so).
+//
+// It says how many sound tracks the copy will have, for checking it.
+func SoundAndSubtitles(streams []Stream, preferred func(Stream) bool, fast bool) (args []string, sounds int) {
+	return SoundAndSubtitlesOf(0, streams, preferred, fast)
+}
+
+// SoundAndSubtitlesOf is SoundAndSubtitles for the video that is ffmpeg's input number in: a picture converted
+// elsewhere comes first, and the original's sound and subtitles from the second.
+func SoundAndSubtitlesOf(in int, streams []Stream, preferred func(Stream) bool, fast bool) (args []string, sounds int) {
+	order := slices.Clone(streams)
+	rank := func(st Stream) int {
+		if st.CodecType == "audio" && preferred != nil && preferred(st) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(order, func(a, b Stream) int {
+		if a.CodecType != "audio" || b.CodecType != "audio" {
+			return 0
+		}
+		return rank(a) - rank(b)
+	})
+	hasEasy := slices.ContainsFunc(order, func(st Stream) bool { return st.CodecType == "audio" && EasySound(st.CodecName) })
+	subs := 0
+	for _, st := range order {
+		switch {
+		case st.CodecType == "audio":
+			if hasEasy && !EasySound(st.CodecName) {
+				continue
+			}
+			args = append(args, "-map", fmt.Sprintf("%d:%d", in, st.Index))
+			if EasySound(st.CodecName) {
+				args = append(args, fmt.Sprintf("-c:a:%d", sounds), "copy")
+			} else {
+				args = append(args, fmt.Sprintf("-c:a:%d", sounds), "aac")
+				if fast {
+					args = append(args, "-aac_coder", "fast")
+				}
+				args = append(args, fmt.Sprintf("-b:a:%d", sounds), "192k", fmt.Sprintf("-ac:a:%d", sounds), "2")
+			}
+			args = append(args, fmt.Sprintf("-disposition:a:%d", sounds), map[bool]string{true: "default", false: "0"}[sounds == 0])
+			sounds++
+		case st.CodecType == "subtitle" && TextSubtitle(st.CodecName):
+			args = append(args, "-map", fmt.Sprintf("%d:%d", in, st.Index), fmt.Sprintf("-c:s:%d", subs), "mov_text")
+			subs++
+		}
+	}
+	return args, sounds
+}
+
+// PictureRate is the bitrate (bits a second) for a video's picture made again as H.264 for an older Chromecast: H.264
+// takes about 1.7 times HEVC's bitrate for the same look, kept within what such a Chromecast streams comfortably.
+func PictureRate(p Probe) int {
+	height := 0
+	for _, st := range p.Streams {
+		if st.CodecType == "video" && height == 0 {
+			height = st.Height
+		}
+	}
+	src, _ := strconv.ParseFloat(p.Format.BitRate, 64)
+	lo, hi := 3.5e6, 8e6
+	if height > 0 && height <= 720 {
+		lo, hi = 2e6, 5e6
+	}
+	return int(min(hi, max(lo, (src-256e3)*1.7)))
+}
+
+// MP4Out ends an ffmpeg command that writes an MP4 that starts playing at once, keeping the video's details.
+func MP4Out(file string) []string {
+	return []string{"-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", "-y", file}
+}
+
+// Changes says, for someone about to have a video repackaged, what changes besides its container: the video itself
+// is replaced, so anything left behind is gone.
+func Changes(p Probe) []string {
+	var out []string
+	hasEasy := slices.ContainsFunc(p.Streams, func(st Stream) bool { return st.CodecType == "audio" && EasySound(st.CodecName) })
+	sound, pictureSubs := false, 0
+	for _, st := range p.Streams {
+		switch {
+		case st.CodecType == "audio" && !EasySound(st.CodecName):
+			sound = true
+		case st.CodecType == "subtitle" && !TextSubtitle(st.CodecName):
+			pictureSubs++
+		}
+	}
+	if sound {
+		if hasEasy {
+			out = append(out, "Only its AAC or MP3 sound is kept.")
+		} else {
+			out = append(out, "Its sound becomes AAC stereo.")
+		}
+	}
+	if pictureSubs > 0 {
+		out = append(out, "Its picture subtitles are left out (text ones are kept).")
+	}
+	return out
+}
+
+// CloseTo says whether a length ffprobe gave is within 3 seconds of the one wanted: a copy's length differs a
+// little from its original's, as the tracks are cut to fit.
+func CloseTo(d string, want float64) bool {
+	got, err := strconv.ParseFloat(d, 64)
+	return err == nil && want > 0 && got > want-3 && got < want+3
+}
+
+// SameFilm says what's wrong with a copy of a video (after) compared to its original (before), or "": it must be as
+// long, have one picture, and have sound if the original had. sounds, if not -1, is how many sound tracks it must
+// have.
+func SameFilm(before, after Probe, sounds int) string {
+	switch {
+	case !CloseTo(after.Format.Duration, before.Seconds()):
+		return "The copy isn't as long as the film."
+	case after.Count("video") != 1:
+		return "The copy is missing its picture."
+	case sounds >= 0 && after.Count("audio") != sounds, sounds < 0 && before.Count("audio") > 0 && after.Count("audio") == 0:
+		return "The copy is missing some of its sound."
+	}
+	return ""
+}
+
+// Playing everywhere: a film or episode that only VLC plays (an MKV, HEVC tagged the way Apple won't read, sound
+// other than AAC) written again as an MP4 that browsers and iPhones play. The picture is copied as it is (a Pi can't
+// re-encode video), the sound becomes AAC where it isn't already, and text subtitles come along. Asked for by the
+// owner, a title at a time or all at once; done like subtitles going inside, one at a time, only while the Pi is
+// quiet; checked, and only then put in the original's place, the original going to the Trash for 30 days.
+
+// The queue is everywhere.json: each video asked for, by path, and how it stands.
+const everywhereFile = "everywhere.json"
+
+// asked is how a video stands in the queue.
+type asked string
+
+const (
+	askedByHand  asked = "waiting" // done as soon as the NAS is quiet, the original kept the usual 30 days
+	askedNightly asked = "auto"    // done at night while nightly conversions are on, the original kept a few days
+	askedDone    asked = "done"    // converted, under its new name
+	// Anything else is why it couldn't be done: it isn't tried again by itself.
+)
+
+// pending says whether it's still to be done (whether or not now).
+func (a asked) pending() bool { return a == askedByHand || a == askedNightly }
+
+// runs says whether it's to be done now: by hand any time, nightly ones only at night with them on.
+func (a asked) runs(nightly bool) bool { return a == askedByHand || (a == askedNightly && nightly) }
+
+func everywhereDoc(state string) Doc[map[string]asked] {
+	return Doc[map[string]asked]{Path: filepath.Join(state, everywhereFile), Perm: 0o644}
+}
+
+// queued reads the queue.
+func (s *server) queued() map[string]asked {
+	m, _ := everywhereDoc(s.cfg.state).Load()
+	if m == nil {
+		m = map[string]asked{}
+	}
+	return m
+}
+
+// changeQueue changes the queue under its lock.
+func (s *server) changeQueue(change func(map[string]asked)) {
+	_ = everywhereDoc(s.cfg.state).Update(func(m *map[string]asked) error {
+		if *m == nil {
+			*m = map[string]asked{}
+		}
+		change(*m)
+		return nil
+	})
+}
+
+// How a film is written again: overnight, stepping aside whenever the Pi or the drive is wanted (yield); or now,
+// for someone waiting on it, saying how far it's got (progress, 0 to 1).
+type convertOpts struct {
+	yield    bool
+	progress func(float64)
+	keep     int       // days the original stays in the Trash (the usual 30 when 0)
+	started  func(int) // told ffmpeg's process, so a pause can be shown as one
+}
+
+// preferredSound says whether a sound track is in the language wanted first.
+func preferredSound(st Stream) bool { return Is(st.Tags["language"], preferredLang()) }
+
+// convert repackages a video as an MP4 that plays everywhere (Repackageable says which can be), beside it:
+// the picture copied as it is (HEVC tagged the way Apple reads it), the sound and subtitles as
+// SoundAndSubtitles brings them. Once it checks out it takes the original's place, the original going to
+// the Trash for 30 days. It says where the new file is. Both "play on every device" and getting a film ready for a
+// Chromecast use it.
+func (s *server) convert(ctx context.Context, p string, o convertOpts) (string, error) {
+	rw, err := s.startRewrite(ctx, p, convertTemp, 0)
+	if err != nil {
+		return "", err
+	}
+	defer rw.Close()
+	args := []string{"-nostdin", "-v", "error", "-progress", "pipe:1"}
+	if o.yield {
+		args = append(args, "-readrate", "6") // never flat out for long, overnight
+	}
+	args = append(args, "-i", rw.src, "-map", "0:v:0", "-c:v", "copy")
+	if slices.ContainsFunc(rw.before.Streams, func(st Stream) bool { return st.CodecType == "video" && st.CodecName == "hevc" }) {
+		args = append(args, "-tag:v", "hvc1") // how Apple reads HEVC
+	}
+	tracks, sounds := SoundAndSubtitles(rw.before.Streams, preferredSound, true)
+	args = append(append(args, tracks...), MP4Out(rw.tmp)...)
+	// How far it's got: ffmpeg's own time, or how far it has read through the original, whichever is further. Its
+	// time stands still between subtitle lines (a film's subtitles can be minutes apart) while the work goes on;
+	// the place it's reading at never does.
+	total := rw.before.Seconds()
+	var mu sync.Mutex
+	best := 0.0
+	report := func(f float64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if f > best && o.progress != nil {
+			best = math.Min(0.99, f)
+			o.progress(best)
+		}
+	}
+	err = rw.ffmpeg(ctx, args, ffmpegRun{yield: o.yield, started: o.started, readFrac: report, line: func(l string) {
+		if v, ok := strings.CutPrefix(l, "out_time_us="); ok && total > 0 {
+			if us, err := strconv.ParseFloat(v, 64); err == nil {
+				report(us / 1e6 / total)
+			}
+		}
+	}})
+	if errors.Is(err, errYield) {
+		return "", errYield
+	}
+	if err != nil {
+		log.Printf("convert %s: %v", p, err)
+		return "", httpError{Code: http.StatusConflict, Msg: "Repackaging didn't work for this film."}
+	}
+	// Checked before it takes the original's place: as long, with its picture and all the sound it was meant to keep.
+	if why := rw.check(ctx, func(before, after Probe) string { return SameFilm(before, after, sounds) }); why != "" {
+		log.Printf("convert %s: %s", p, why)
+		return "", httpError{Code: http.StatusConflict, Msg: "The repackaged copy didn't check out, so the original was kept."}
+	}
+	np, err := rw.replaceAsMP4(o.keep)
+	if err != nil {
+		return "", err
+	}
+	log.Printf("plays everywhere now: %s", np)
+	return np, nil
+}
+
+// everywhereNext writes again the next video asked for, if any; it says whether it did something.
+// The film the nightly job is converting now, so one wanted on a TV this minute can take it over.
+var (
+	nightlyMu   sync.Mutex
+	nightlyPath string
+	nightlyStop context.CancelFunc
+)
+
+// stopNightlyFor stops the nightly job if it's converting this film: it's about to be made ready on the spot.
+func stopNightlyFor(p string) {
+	nightlyMu.Lock()
+	defer nightlyMu.Unlock()
+	if nightlyPath == p && nightlyStop != nil {
+		nightlyStop()
+	}
+}
+
+func (s *server) everywhereNext(ctx context.Context) bool {
+	q := s.queued()
+	nightly := s.nightlyOn() && s.work.Night()
+	for _, p := range queueOrder(q) {
+		if !q[p].runs(nightly) {
+			continue
+		}
+		keep := 0
+		if q[p] == askedNightly {
+			keep = autoKeepDays
+		}
+		// Gone meanwhile (deleted, or made ready on the spot for a TV): nothing to do.
+		if _, err := s.root.Stat(p); errors.Is(err, fs.ErrNotExist) {
+			s.changeQueue(func(m map[string]asked) { delete(m, p) })
+			continue
+		}
+		job, cancel := context.WithCancel(ctx)
+		nightlyMu.Lock()
+		nightlyPath, nightlyStop = p, cancel
+		nightlyMu.Unlock()
+		end := s.convStart(p)
+		np, err := s.convert(job, p, convertOpts{yield: true, keep: keep, progress: s.convDone, started: s.convPid})
+		end()
+		urgent := job.Err() != nil && ctx.Err() == nil
+		nightlyMu.Lock()
+		nightlyPath, nightlyStop = "", nil
+		nightlyMu.Unlock()
+		cancel()
+		if errors.Is(err, errYield) || urgent {
+			return false // the Pi got busy, or this one was wanted on a TV now: picked up again later
+		}
+		if err != nil {
+			log.Printf("play everywhere: %s: %v", p, err)
+		}
+		s.changeQueue(func(m map[string]asked) {
+			if err != nil {
+				m[p] = asked(err.Error())
+				return
+			}
+			delete(m, p)
+			m[np] = askedDone
+		})
+		return true
+	}
+	return false
+}
+
+// readPos is where a process is reading a file, from /proc: the offset of its open file (0 if it isn't open).
+func readPos(pid int, file string) int64 {
+	fds, _ := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+	for _, fd := range fds {
+		if to, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd.Name())); err == nil && to == file {
+			b, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", pid, fd.Name()))
+			if err != nil {
+				return 0
+			}
+			for _, l := range strings.Split(string(b), "\n") {
+				if v, ok := strings.CutPrefix(l, "pos:"); ok {
+					n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+					return n
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// queueOrder is the order videos are converted in: those asked for by hand first, then the nightly ones, each by name.
+func queueOrder(q map[string]asked) []string {
+	var hand, night []string
+	for p, a := range q {
+		switch a {
+		case askedByHand:
+			hand = append(hand, p)
+		case askedNightly:
+			night = append(night, p)
+		}
+	}
+	sort.Strings(hand)
+	sort.Strings(night)
+	return append(hand, night...)
+}
+
+// What's being converted this minute, for anyone looking (the owner's Vault and each person's), kept in a small file
+// so a person's own Vault, which can't ask the owner's, reads it too.
+const everywhereNowFile = "everywhere-now.json"
+
+type convNow struct {
+	Path    string  `json:"path"`
+	Done    float64 `json:"done"`
+	Started int64   `json:"started"`
+	Paused  bool    `json:"paused,omitempty"`
+	Why     string  `json:"why,omitempty"` // why it's paused: hot, watching, previews, disk or busy
+	pid     int
+	wrote   time.Time
+}
+
+var (
+	convMu  sync.Mutex
+	convCur *convNow
+)
+
+func (s *server) convWrite(force bool) {
+	// convMu held
+	if convCur == nil {
+		_ = os.Remove(filepath.Join(s.cfg.state, everywhereNowFile))
+		return
+	}
+	if !force && time.Since(convCur.wrote) < 3*time.Second {
+		return
+	}
+	convCur.wrote = time.Now()
+	_ = WriteJSONFile(filepath.Join(s.cfg.state, everywhereNowFile), convCur, 0o644)
+}
+
+// convStart says a conversion has begun; it gives back what ends it, which clears only that one.
+func (s *server) convStart(p string) func() {
+	convMu.Lock()
+	defer convMu.Unlock()
+	mine := &convNow{Path: p, Started: time.Now().Unix()}
+	convCur = mine
+	s.convWrite(true)
+	return func() {
+		convMu.Lock()
+		defer convMu.Unlock()
+		if convCur == mine {
+			convCur = nil
+			s.convWrite(true)
+		}
+	}
+}
+
+func (s *server) convDone(f float64) {
+	convMu.Lock()
+	defer convMu.Unlock()
+	if convCur != nil {
+		convCur.Done = f
+		s.convWrite(false)
+	}
+}
+
+func (s *server) convPid(pid int) {
+	convMu.Lock()
+	defer convMu.Unlock()
+	if convCur != nil {
+		convCur.pid = pid
+	}
+}
+
+// convPaused marks the conversion paused (why: what paused it) or carrying on (""), if it's that process.
+func (s *server) convPaused(pid int, why string) {
+	convMu.Lock()
+	defer convMu.Unlock()
+	if convCur != nil && convCur.pid == pid {
+		convCur.Paused, convCur.Why = why != "", why
+		s.convWrite(true)
+	}
+}
+
+// everywhereStatus is what's converting, what's queued in order, and why nothing is moving if nothing is: "hot" (the
+// drive is cooling), "night" (only nightly ones, outside the night), "busy" (someone is watching) or "soon". A person's
+// Vault reads the owner's state.
+func (s *server) everywhereStatus() map[string]any {
+	dir := s.ownerState()
+	q, _ := everywhereDoc(dir).Load()
+	var now *convNow
+	if st, err := os.Stat(filepath.Join(dir, everywhereNowFile)); err == nil && time.Since(st.ModTime()) < 30*time.Minute {
+		var n convNow
+		if ReadJSONFile(filepath.Join(dir, everywhereNowFile), &n) && n.Path != "" {
+			now = &n
+		}
+	}
+	queue := []map[string]string{}
+	for _, p := range queueOrder(q) {
+		if now != nil && p == now.Path {
+			continue
+		}
+		queue = append(queue, map[string]string{"path": p, "how": string(q[p])})
+	}
+	temp, hasTemp := driveTempIn(dir)
+	wait := "soon"
+	switch {
+	case now != nil && now.Paused && hasTemp && temp >= StopDriveTemp, now == nil && hasTemp && temp > StartDriveMax:
+		wait = "hot"
+	case now != nil && now.Paused:
+		wait = "busy"
+	case now == nil && len(queue) > 0 && queue[0]["how"] == string(askedNightly) && !s.work.Night():
+		wait = "night"
+	case now == nil && !s.cfg.member && s.work.Watching():
+		wait = "busy"
+	}
+	out := map[string]any{"now": now, "queue": queue, "wait": wait, "night": s.work.Night(), "startAt": StartDriveMax, "pauseAt": StopDriveTemp}
+	if hasTemp {
+		out["temp"] = temp
+	}
+	// Helpers (the Mac, phones) converting films' pictures, if any are at it.
+	out["helpers"] = helpersStatus(dir)
+	return out
+}
+
+// handleEverywhereStatus is the conversions as they stand, for anyone with a Vault here.
+func (s *server) handleEverywhereStatus(w http.ResponseWriter, r *http.Request) error {
+	WriteJSON(w, s.everywhereStatus())
+	return nil
+}
+
+// everywhereReady says whether something could be converted now, if the NAS were quiet: one asked for by hand, or a
+// nightly one during the night.
+func (s *server) everywhereReady() bool {
+	night := s.nightlyOn() && s.work.Night()
+	for _, a := range s.queued() {
+		if a.runs(night) {
+			return true
+		}
+	}
+	return false
+}
+
+// everywhereWaiting says whether anything is waiting to be written again.
+func (s *server) everywhereWaiting() bool {
+	nightly := s.nightlyOn()
+	for _, a := range s.queued() {
+		if a.runs(nightly) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) handleEverywhere(w http.ResponseWriter, r *http.Request) error {
+	items := s.queued()
+	waiting := 0
+	for _, a := range items {
+		if a.pending() {
+			waiting++
+		}
+	}
+	out := s.everywhereStatus()
+	out["items"], out["waiting"], out["nightly"] = items, waiting, s.nightlyOn()
+	WriteJSON(w, out)
+	return nil
+}
+
+// handleEverywhereAsk queues videos (a film, a series' episodes), or every one in the library that needs it, to be
+// made to play everywhere.
+func (s *server) handleEverywhereAsk(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Paths []string
+		All   bool
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	var paths []string
+	if req.All {
+		for _, it := range s.library() {
+			if !it.Dir && Kind(it.Path) != "" && IsVideo(it.Name) && !IsSample(it.Name, it.Size) {
+				paths = append(paths, it.Path)
+			}
+		}
+	} else {
+		for _, raw := range req.Paths {
+			p, err := safePath(raw)
+			if err != nil || Kind(p) == "" {
+				return errBadPath
+			}
+			paths = append(paths, p)
+		}
+	}
+	// The formats are read first, outside the lock: reading them can take a while.
+	sizes := map[string]int64{}
+	for _, p := range paths {
+		st, err := s.root.Stat(p)
+		if err == nil && Repackageable(s.formatFor(r.Context(), p, st).plays()) {
+			sizes[p] = st.Size()
+		}
+	}
+	// The whole library: originals kept a short while, as for new arrivals. One asked for by hand (even one waiting
+	// for the night): done as soon as the NAS is quiet, the original kept the usual 30 days.
+	how := askedByHand
+	if req.All {
+		how = askedNightly
+	}
+	queued, pending, bytes := 0, 0, int64(0)
+	s.changeQueue(func(m map[string]asked) {
+		for p, size := range sizes {
+			if m[p] == askedByHand || m[p] == how {
+				pending++ // on its way already
+				continue
+			}
+			m[p] = how
+			queued++
+			bytes += size
+		}
+	})
+	if queued > 0 {
+		kickJobs()
+	}
+	WriteJSON(w, map[string]any{"queued": queued, "pending": pending, "bytes": bytes})
+	return nil
+}
+
+// Nightly conversions, a Media setting the owner switches on: every night while the NAS is quiet, whatever in the
+// library won't play everywhere as it is (what's there and whatever arrives) is converted, a few at a time, until all
+// of it plays on every device, for everyone. Each original stays in the Trash a few days rather than 30.
+
+const (
+	everywhereNightlyFile = "everywhere-nightly.json"
+	autoKeepDays          = 3
+)
+
+type everywhereNightly struct {
+	On bool `json:"on"`
+}
+
+func (s *server) nightlyOn() bool {
+	var n everywhereNightly
+	s.readJSONFile(everywhereNightlyFile, &n)
+	return n.On
+}
+
+// queueNightly adds what in the library needs it to the queue, when nightly conversions are on. One that couldn't be
+// done (its reason kept in the queue) isn't tried again by itself.
+func (s *server) queueNightly(ctx context.Context) {
+	if !s.nightlyOn() {
+		return
+	}
+	q := s.queued()
+	var add []string
+	for _, it := range s.library() {
+		if it.Dir || Kind(it.Path) == "" || !IsVideo(it.Name) || IsSample(it.Name, it.Size) || q[it.Path] != "" {
+			continue
+		}
+		st, err := s.root.Stat(it.Path)
+		if err == nil && Repackageable(s.formatFor(ctx, it.Path, st).plays()) {
+			add = append(add, it.Path)
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	s.changeQueue(func(m map[string]asked) {
+		for _, p := range add {
+			if m[p] == "" {
+				m[p] = askedNightly
+			}
+		}
+	})
+}
+
+// handleNightlySet switches nightly conversions on or off; off, what's waiting is left for when it's on again.
+func (s *server) handleNightlySet(w http.ResponseWriter, r *http.Request) error {
+	var req struct{ On bool }
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, everywhereNightlyFile), everywhereNightly{On: req.On}, 0o644); err != nil {
+		return err
+	}
+	if req.On {
+		go s.queueNightly(s.life)
+	}
+	WriteJSON(w, map[string]bool{"on": req.On})
+	return nil
+}
+
+// Writing a video again beside itself and swapping it in, as V-alt does to make a film play everywhere, to get it
+// ready for a TV, to put subtitles inside, and with a copy the Mac helper made. What plays where, and the ffmpeg
+// recipe, are package playable's; this is the part that runs on the NAS: room on the drive, ffmpeg run gently (and
+// overnight stepping aside whenever the Pi or the drive is wanted), and the checked copy put in the original's place.
+
+// probe reads a video with ffprobe, gently.
+func probe(ctx context.Context, file string) (Probe, error) {
+	return Read(ctx, Command(Idle, "ffprobe"), file)
+}
+
+// roomFor says whether the drive holding dir has room for a copy of size bytes, keeping freeMargin free.
+func roomFor(dir string, size int64) bool {
+	var st syscall.Statfs_t
+	if syscall.Statfs(dir, &st) != nil {
+		return true // can't tell: the copy itself will fail if it doesn't fit
+	}
+	return int64(st.Bavail)*int64(st.Bsize) >= size+freeMargin
+}
+
+// rewriteTemp is where a copy of src is written before it's checked: beside it, hidden, ending in suffix.
+func rewriteTemp(src, suffix string) string {
+	return filepath.Join(filepath.Dir(src), "."+filepath.Base(src)+suffix)
+}
+
+// ffmpegRun is how ffmpeg is run for a rewrite.
+type ffmpegRun struct {
+	src      string          // the video it reads, to watch and to say how far it's got
+	yield    bool            // overnight: as gently as can be, stepping aside (errYield) whenever the Pi is wanted
+	started  func(pid int)   // told ffmpeg's process, so a pause can be shown as one
+	line     func(string)    // each line ffmpeg writes to stdout (its -progress pipe:1 reports)
+	readFrac func(f float64) // every 2 seconds, how far through src ffmpeg is reading, 0 to 1
+}
+
+// runFFmpeg runs ffmpeg with these arguments. Overnight it takes only what nothing else wants; with someone waiting,
+// a fair share. It returns errYield if it stepped aside, or ffmpeg's error with the end of what it said.
+func (s *server) runFFmpeg(ctx context.Context, args []string, r ffmpegRun) error {
+	cmd := Command(Background, append([]string{"ffmpeg"}, args...)...)
+	if r.yield {
+		cmd = Command(Idle, append([]string{"ffmpeg"}, args...)...)
+	}
+	job, stop := context.WithCancel(ctx)
+	defer stop()
+	c := exec.CommandContext(job, cmd[0], cmd[1:]...)
+	var errOut bytes.Buffer
+	c.Stderr = &errOut
+	out, err := c.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("ffmpeg didn't start: %w", err)
+	}
+	if err := c.Start(); err != nil {
+		return fmt.Errorf("ffmpeg didn't start: %w", err)
+	}
+	if r.started != nil {
+		r.started(c.Process.Pid)
+	}
+	yielded := make(chan bool, 1)
+	if r.yield {
+		go func() { yielded <- s.watchMux(job, c.Process.Pid, r.src, stop) }()
+	} else {
+		yielded <- false
+	}
+	if r.readFrac != nil {
+		if info, err := os.Stat(r.src); err == nil && info.Size() > 0 {
+			go func() {
+				for job.Err() == nil {
+					if pos := readPos(c.Process.Pid, r.src); pos > 0 {
+						r.readFrac(float64(pos) / float64(info.Size()))
+					}
+					select {
+					case <-job.Done():
+					case <-time.After(2 * time.Second):
+					}
+				}
+			}()
+		}
+	}
+	sc := bufio.NewScanner(out)
+	for sc.Scan() {
+		if r.line != nil {
+			r.line(sc.Text())
+		}
+	}
+	err = c.Wait()
+	stop()
+	if <-yielded {
+		return errYield
+	}
+	if err != nil {
+		return fmt.Errorf("ffmpeg: %v %s", err, Tail(strings.TrimSpace(errOut.String()), 300))
+	}
+	return nil
+}
+
+// A rewrite is one video being written again beside itself: the copy (from ffmpeg, or uploaded by the Mac helper) is
+// written to a hidden file next to the film, checked against the film as it was, and only then swapped in, if the
+// film hasn't changed meanwhile. Nothing is left behind: the copy goes when the rewrite is closed, and copies a power
+// cut left are swept at start. Every way V-alt rewrites a film (making it play everywhere, putting subtitles in,
+// taking the Mac's copy) goes through it.
+type rewrite struct {
+	s      *server
+	p      string      // the film, from the drive's top
+	src    string      // the film on disk
+	info   os.FileInfo // the film as it was when the rewrite began
+	before Probe       // what it held then
+	tmp    string      // the copy, beside it
+}
+
+// Copies being written beside their films, by kind; any found at start were cut short.
+const (
+	convertTemp = ".vault-convert"
+	muxTemp     = ".vault-subs"
+	macPart     = ".mac-part.mp4" // read as an MP4
+)
+
+var rewriteTemps = []string{convertTemp, muxTemp, macPart, phonePart, phoneDone}
+
+var (
+	errRewriteGone       = httpError{Code: http.StatusConflict, Msg: "The film isn't there any more."}
+	errRewriteUnreadable = httpError{Code: http.StatusConflict, Msg: "The NAS couldn't read the film."}
+	errRewriteChanged    = httpError{Code: http.StatusConflict, Msg: "The film changed while it was being rewritten, so it was left as it is."}
+)
+
+// startRewrite begins rewriting p into a copy named with temp (one of rewriteTemps). need is how big the copy may
+// be (0: as big as the film); without room for it and the drive's margin, it refuses with errNoRoom. Close it when
+// done.
+func (s *server) startRewrite(ctx context.Context, p, temp string, need int64) (*rewrite, error) {
+	src := filepath.Join(s.cfg.root, p)
+	info, err := os.Stat(src)
+	if err != nil {
+		return nil, errRewriteGone
+	}
+	if need <= 0 {
+		need = info.Size()
+	}
+	if !roomFor(filepath.Dir(src), need) {
+		return nil, errNoRoom
+	}
+	before, err := probe(ctx, src)
+	if err != nil {
+		return nil, errRewriteUnreadable
+	}
+	return &rewrite{s: s, p: p, src: src, info: info, before: before, tmp: rewriteTemp(src, temp)}, nil
+}
+
+// Close removes the copy, if it wasn't swapped in.
+func (rw *rewrite) Close() { _ = os.Remove(rw.tmp) }
+
+// ffmpeg writes the copy with ffmpeg, its output being rw.tmp.
+func (rw *rewrite) ffmpeg(ctx context.Context, args []string, run ffmpegRun) error {
+	run.src = rw.src
+	return rw.s.runFFmpeg(ctx, args, run)
+}
+
+// receive writes the copy from an upload of length bytes (-1 when not said); a short one is refused.
+func (rw *rewrite) receive(body io.Reader, length int64) error {
+	out, err := os.OpenFile(rw.tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, body)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || length > 0 && n != length {
+		return httpError{Code: http.StatusBadRequest, Msg: "The copy didn't arrive whole."}
+	}
+	return nil
+}
+
+// check reads the copy and asks ok whether it's right, given the film as it was and the copy; ok says what's
+// wrong, or "".
+func (rw *rewrite) check(ctx context.Context, ok func(before, after Probe) string) string {
+	after, err := probe(ctx, rw.tmp)
+	if err != nil {
+		return "The copy couldn't be read."
+	}
+	return ok(rw.before, after)
+}
+
+// replace puts the checked copy where the film is, under the same name.
+func (rw *rewrite) replace() error {
+	if !unchanged(rw.src, rw.info) {
+		return errRewriteChanged
+	}
+	return settle(rw.tmp, rw.src, rw.info)
+}
+
+// replaceAsMP4 makes the checked copy the film, as an MP4: the original goes to the Trash (back for keep days), and
+// stars, progress, shares and links follow the new name. It says the film's new path.
+func (rw *rewrite) replaceAsMP4(keep int) (string, error) {
+	s, p := rw.s, rw.p
+	if !unchanged(rw.src, rw.info) {
+		return "", errRewriteChanged
+	}
+	np := strings.TrimSuffix(p, path.Ext(p)) + ".mp4"
+	if np != p {
+		if _, err := s.root.Stat(np); err == nil {
+			return "", httpError{Code: http.StatusConflict, Msg: "A file with its new name is there already."}
+		}
+	}
+	s.mu.Lock()
+	_, err := s.trashKeepLocked(p, keep)
+	s.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	if err := settle(rw.tmp, filepath.Join(s.cfg.root, np), rw.info); err != nil {
+		return "", httpError{Code: http.StatusConflict, Msg: "The copy couldn't be put in place."}
+	}
+	// The film is the same, under its new name: stars, how far people got, shares and links go with it.
+	s.mu.Lock()
+	s.moved([]move{{p, np}})
+	s.mu.Unlock()
+	s.changed()
+	return np, nil
+}
+
+// removeRewriteLeftovers deletes copies a power cut or freeze left half-written beside films.
+func (s *server) removeRewriteLeftovers() {
+	for dir := range Dirs {
+		_ = fs.WalkDir(s.root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), ".") && slices.ContainsFunc(rewriteTemps, func(t string) bool { return strings.HasSuffix(d.Name(), t) }) {
+				log.Printf("removing a half-written copy: %s", p)
+				_ = s.root.Remove(p)
+			}
+			return nil
+		})
+	}
+}
+
+// unchanged says whether the video at src is still the one a copy was made from (same size and time).
+func unchanged(src string, info os.FileInfo) bool {
+	cur, err := os.Stat(src)
+	return err == nil && cur.Size() == info.Size() && cur.ModTime().Equal(info.ModTime())
+}
+
+// settle puts a checked copy at dst, with the original's permissions and time, so it keeps its place among the
+// newest titles.
+func settle(tmp, dst string, info os.FileInfo) error {
+	_ = os.Chmod(tmp, info.Mode().Perm())
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
+	return nil
+}
+
+// errNoRoom is said when a copy wouldn't fit on the drive.
+var errNoRoom = httpError{Code: http.StatusConflict, Msg: "There isn't enough free space on the drive for the copy."}
+
+// Casting to a TV that can't reach the NAS itself (an old Chromecast, not on Tailscale): the film goes to it by a
+// private share link, made for the cast, on the same public port as share links and nothing more; the phone is then
+// only a remote. Such a TV plays an MP4 with H.264 picture and AAC or MP3 sound; a film that isn't one but has
+// H.264 picture can be made one here, by copying its picture and sound into an MP4 (and its sound into AAC where
+// needed), which takes minutes, not the hours re-encoding the picture would on the Pi.
+
+const castLinkFor = 8 * time.Hour
+
+// handleCastLink makes the link a TV plays a film from, with its subtitles, in the order the player lists them.
+func (s *server) handleCastLink(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Path  string
+		Track *int // a subtitle track inside the video to have ready for the TV
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.libraryFile(req.Path)
+	if err != nil {
+		return err
+	}
+	st, err := s.root.Stat(p)
+	if err != nil {
+		return err
+	}
+	ok, fixable, why := ForCast(s.formatFor(r.Context(), p, st).plays())
+	if s.cfg.member && fixable {
+		fixable, why = false, why+" Ask the owner to make it play on every device."
+	}
+	if !ok {
+		out := map[string]any{"error": why, "prepare": fixable}
+		if fixable {
+			if pr, err := probe(r.Context(), filepath.Join(s.cfg.root, p)); err == nil {
+				out["changes"] = Changes(pr)
+			}
+		}
+		WriteJSONStatus(w, http.StatusConflict, out)
+		return nil
+	}
+	// A track inside the video the viewer has on: pulled out now if it hasn't been yet, so the TV can have it.
+	if req.Track != nil {
+		_, _ = s.insideVTT(r.Context(), p, *req.Track, false)
+	}
+	by := ownerID
+	if me, ok := sharer(r); ok {
+		by = me.ID
+	}
+	// The subtitles the phone is shown, with the files beside the film recorded on the link in this order, so the
+	// TV is given exactly the one picked.
+	subs := s.subsList(r.Context(), p)
+	var files []string
+	for _, x := range subs {
+		if x.Stream == nil && x.Path != "" {
+			files = append(files, x.Path)
+		}
+	}
+	now := time.Now()
+	l, err := makeLink(s.cfg.state, shareLink{Path: p, Name: path.Base(p), By: by, Created: now.Unix(),
+		Expires: now.Add(castLinkFor).Unix(), Cast: true, Subs: files})
+	// Kept with this V-alt's own links; the link server reads the TV links of the people let in too (theirs are the
+	// owner's library, the same files).
+	if err != nil {
+		return err
+	}
+	base := s.linkURL(l.Token)
+	// Each subtitle by where the link finds it: a file beside the film by its place on the link, a track inside by its
+	// number. path and stream are the player's names for it.
+	tracks := []map[string]any{}
+	for _, x := range subs {
+		t := map[string]any{"lang": x.Lang, "name": x.Label, "path": x.Path, "stream": x.Stream}
+		if x.Stream != nil {
+			t["url"] = fmt.Sprintf("%s/vtt/s/%d", base, *x.Stream)
+		} else if i := slices.Index(files, x.Path); i >= 0 {
+			t["url"] = fmt.Sprintf("%s/vtt/f/%d", base, i)
+		} else {
+			continue
+		}
+		tracks = append(tracks, t)
+	}
+	WriteJSON(w, map[string]any{"url": base + "/raw/" + EscapePath(path.Base(p)), "tracks": tracks, "expires": l.Expires})
+	return nil
+}
+
+// handleCastReport keeps, in the log, how a cast went as the phone saw it: the TV taking the film, or the reason it
+// gave for not playing it. The TV itself tells V-alt nothing, so this is how a failed cast can be looked into.
+func (s *server) handleCastReport(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Path, Stage, TV, Detail string
+		Code                    int
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	who := "owner"
+	if me, ok := sharer(r); ok {
+		who = me.ID
+	}
+	clip := func(x string, n int) string {
+		if len(x) > n {
+			return x[:n]
+		}
+		return x
+	}
+	log.Printf("cast %s: %s on %q, code %d: %s (%s)", clip(req.Stage, 20), who, clip(req.TV, 60), req.Code, clip(req.Detail, 200), clip(path.Base(req.Path), 120))
+	WriteJSON(w, map[string]any{"ok": true})
+	return nil
+}
+
+func (s *server) handleCastPrepare(w http.ResponseWriter, r *http.Request) error {
+	var req struct{ Path string }
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.libraryFile(req.Path)
+	if err != nil {
+		return err
+	}
+	st, err := s.root.Stat(p)
+	if err != nil {
+		return err
+	}
+	if ok, fixable, why := ForCast(s.formatFor(r.Context(), p, st).plays()); ok || !fixable {
+		return httpError{Code: http.StatusBadRequest, Msg: map[bool]string{true: "It plays on a Chromecast already.", false: why}[ok]}
+	}
+	// One at a time: asking again for the film under way just goes on waiting for it.
+	if started, same := s.prep.Start(s.life, p, nil, func(ctx context.Context, progress JobProgress) (map[string]any, error) {
+		return s.prepareForCast(ctx, p, progress)
+	}); !started && !same {
+		return httpError{Code: http.StatusConflict, Msg: "Another film is being prepared. Try again in a few minutes."}
+	}
+	WriteJSON(w, map[string]any{"ok": true})
+	return nil
+}
+
+func (s *server) handleCastPrepareState(w http.ResponseWriter, r *http.Request) error {
+	p, err := safePath(r.URL.Query().Get("path"))
+	if err != nil {
+		return err
+	}
+	WriteJSON(w, s.prep.Status(p))
+	return nil
+}
+
+// prepareForCast gets a film ready for an older Chromecast, now, for whoever asked: the same repackaging as "play on
+// every device", watched as it goes. Its result is the film's new path ("new").
+func (s *server) prepareForCast(ctx context.Context, p string, progress JobProgress) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
+	defer cancel()
+	fail := func(err error) (map[string]any, error) {
+		log.Printf("preparing %s for casting: %v", p, err)
+		return nil, err
+	}
+	release, ok := s.work.Take(ctx)
+	if !ok {
+		return fail(errors.New("The NAS was busy."))
+	}
+	defer release()
+	// Wanted now: if the nightly job has this film in hand, it lets go (and tries the rest another night).
+	stopNightlyFor(p)
+	time.Sleep(2 * time.Second) // its ffmpeg ends and its half-written copy is cleared
+	end := s.convStart(p)
+	np, err := s.convert(ctx, p, convertOpts{progress: func(f float64) {
+		progress(f, 0)
+		s.convDone(f)
+	}})
+	end()
+	if err != nil {
+		return fail(err)
+	}
+	return map[string]any{"new": np}, nil
+}
+
+// Subtitles: each film or episode is paired with the subtitle files that came with it, next to it or in a Subs
+// folder, or that the NAS fetched for it. English comes first. The phone's player gets them as WebVTT; VLC, on the
+// phone and on the TV, is handed the best one.
+
+type subtitle struct {
+	Path  string `json:"path"`
+	Lang  string `json:"lang"`
+	Label string `json:"label"`
+	HI    bool   `json:"hi,omitempty"` // for the hard of hearing (SDH)
+	// Stream: a track inside the video (Path is then the video's), served as text by /api/subtitle.vtt.
+	Stream *int `json:"stream,omitempty"`
+}
+
+var subtitleExts = map[string]bool{".srt": true, ".vtt": true}
+
+var (
+	reWords   = regexp.MustCompile(`[A-Za-z]+`)
+	reHI      = regexp.MustCompile(`(?i)\b(sdh|hi|cc)\b`)
+	reVariant = regexp.MustCompile(`(?i)^(latin american|european|brazilian|canadian|simplified|traditional|mandarin, traditional|mandarin, simplified|cantonese)\b`)
+)
+
+// describeSubtitle reads a subtitle's language from its name: "eng.srt", "2_English.srt", "SDH.eng.HI.srt", "Film.en.srt".
+func describeSubtitle(name string) (code, label string, hi bool) {
+	base := strings.TrimSuffix(name, path.Ext(name))
+	words := reWords.FindAllString(base, -1)
+	// The language is usually last ("Film.en"), so read from the end.
+	for i := len(words) - 1; i >= 0; i-- {
+		w := strings.ToLower(words[i])
+		if w == "hi" && i == len(words)-1 && len(words) > 1 {
+			continue // "eng.HI": the HI means hard of hearing
+		}
+		if c, name, ok := Of(w); ok {
+			code, label = c, name
+			break
+		}
+	}
+	hi = reHI.MatchString(strings.NewReplacer(".", " ", "_", " ", "-", " ").Replace(base)) && !(len(words) == 1 && strings.EqualFold(words[0], "hi"))
+	if code == "" {
+		code, label = "und", "Subtitles"
+	}
+	if v := reVariant.FindString(base); v != "" {
+		label += " (" + v + ")"
+	}
+	if hi {
+		label += " (SDH)"
+	}
+	return code, label, hi
+}
+
+// subtitlesFor lists the subtitles that go with a video, best first.
+func subtitlesFor(root *os.Root, video string) []subtitle {
+	dir := path.Dir(video)
+	base := strings.TrimSuffix(path.Base(video), path.Ext(video))
+	entries := func(d string) []os.DirEntry {
+		f, err := OpenRead(root, d)
+		if err != nil {
+			return nil
+		}
+		defer f.Close()
+		list, _ := f.ReadDir(-1)
+		return list
+	}
+	here := entries(dir)
+	videos := 0
+	for _, e := range here {
+		if e.IsDir() || !IsVideo(e.Name()) {
+			continue
+		}
+		if info, err := e.Info(); err == nil && !IsSample(e.Name(), info.Size()) {
+			videos++
+		}
+	}
+	// A folder holding just this film: its subtitles are its own, whatever they're called.
+	alone := videos <= 1
+	var out []subtitle
+	add := func(p, name string) {
+		code, label, hi := describeSubtitle(name)
+		out = append(out, subtitle{Path: p, Lang: code, Label: label, HI: hi})
+	}
+	for _, e := range here {
+		n := e.Name()
+		if e.IsDir() {
+			if l := strings.ToLower(n); l == "subs" || l == "subtitles" || l == "sub" {
+				for _, s := range entries(dir + "/" + n) {
+					switch {
+					case !s.IsDir() && subtitleExts[strings.ToLower(path.Ext(s.Name()))] && alone:
+						add(dir+"/"+n+"/"+s.Name(), s.Name())
+					case s.IsDir() && s.Name() == base: // series packs: Subs/<episode>/2_English.srt
+						for _, t := range entries(dir + "/" + n + "/" + s.Name()) {
+							if !t.IsDir() && subtitleExts[strings.ToLower(path.Ext(t.Name()))] {
+								add(dir+"/"+n+"/"+s.Name()+"/"+t.Name(), t.Name())
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		if !subtitleExts[strings.ToLower(path.Ext(n))] {
+			continue
+		}
+		stem := strings.TrimSuffix(n, path.Ext(n))
+		switch {
+		case stem == base:
+			code, label, hi := describeSubtitle(n)
+			if code == "und" { // "Film.srt", named after the film: almost always in the language wanted first
+				code = preferredLang()
+				if _, name, ok := Of(code); ok {
+					label = name
+				}
+			}
+			out = append(out, subtitle{Path: dir + "/" + n, Lang: code, Label: label, HI: hi})
+		case strings.HasPrefix(stem, base+".") || alone:
+			add(dir+"/"+n, strings.TrimPrefix(n, base))
+		}
+	}
+	rank := func(s subtitle) int {
+		for i, l := range preferredLangs() {
+			if s.Lang == l {
+				return i
+			}
+		}
+		return len(preferredLangs())
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if rank(out[i]) != rank(out[j]) {
+			return rank(out[i]) < rank(out[j])
+		}
+		if out[i].HI != out[j].HI {
+			return !out[i].HI
+		}
+		if out[i].Label != out[j].Label {
+			return out[i].Label < out[j].Label
+		}
+		return out[i].Path < out[j].Path // the same on every disk: folders list in a different order on Linux and macOS
+	})
+	return out
+}
+
+func (s *server) handleSubtitles(w http.ResponseWriter, r *http.Request) error {
+	p, err := safePath(r.URL.Query().Get("path"))
+	if err != nil {
+		return err
+	}
+	if !IsVideo(p) {
+		return httpError{Code: http.StatusBadRequest, Msg: "Subtitles go with videos."}
+	}
+	WriteJSON(w, map[string]any{"subs": s.subsList(r.Context(), p)})
+	return nil
+}
+
+// subsList is every subtitle a video has: the files beside it, then those inside it in languages no file has.
+func (s *server) subsList(ctx context.Context, p string) []subtitle {
+	subs := subtitlesFor(s.root, p)
+	if subs == nil {
+		subs = []subtitle{}
+	}
+	if st, err := s.root.Stat(p); err == nil {
+		have := map[string]bool{}
+		for _, x := range subs {
+			have[x.Lang+strconv.FormatBool(x.HI)] = true
+		}
+		for _, t := range s.insideTracks(ctx, p, st) {
+			if have[t.Lang+strconv.FormatBool(t.HI)] {
+				continue
+			}
+			i := t.Index
+			subs = append(subs, subtitle{Path: p, Lang: t.Lang, Label: t.Label, HI: t.HI, Stream: &i})
+		}
+	}
+	return subs
+}
+
+var reSRTTime = regexp.MustCompile(`(\d\d:\d\d:\d\d),(\d\d\d)`)
+
+// srtToVTT turns SubRip into WebVTT, which browsers play: a header, and dots for commas in the times.
+func srtToVTT(b []byte) []byte {
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	if bytes.HasPrefix(b, []byte("WEBVTT")) {
+		return b
+	}
+	return append([]byte("WEBVTT\n\n"), reSRTTime.ReplaceAll(b, []byte("$1.$2"))...)
+}
+
+func (s *server) handleSubtitleVTT(w http.ResponseWriter, r *http.Request) error {
+	p, err := safePath(r.URL.Query().Get("path"))
+	if err != nil {
+		return err
+	}
+	// A track inside a video: pulled out (once) and served the same way.
+	if v := r.URL.Query().Get("stream"); v != "" {
+		index, err := strconv.Atoi(v)
+		if err != nil || index < 0 || !IsVideo(p) {
+			return httpError{Code: http.StatusBadRequest, Msg: "That isn't a subtitle track."}
+		}
+		b, err := s.insideVTT(r.Context(), p, index, false)
+		if err != nil {
+			return httpError{Code: http.StatusBadGateway, Msg: err.Error()}
+		}
+		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		_, _ = w.Write(srtToVTT(b))
+		return nil
+	}
+	if !subtitleExts[strings.ToLower(path.Ext(p))] {
+		return httpError{Code: http.StatusBadRequest, Msg: "That isn't a subtitle file."}
+	}
+	f, err := OpenRead(s.root, p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 8<<20))
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(srtToVTT(b))
+	return nil
+}
+
+// handleSubtitlesFetch asks for one film's or episode's subtitles: the health check, which may go online, fetches
+// them within seconds and saves them beside the video. GET says whether they've come, or why not.
+// subsStage is where a video's subtitles are, as one word and, for a problem, why:
+//   - none: none, and none asked for
+//   - asked: being fetched (asked for, by someone or by a finished download, and not yet answered)
+//   - missing: asked for, but none to be had (or a problem fetching), with the reason
+//   - fetched: a subtitle file is here, waiting to go inside the video
+//   - inside: inside the video, put there by Vault (or, with "release" as the why, carried by the release itself)
+//   - alongside: they couldn't go inside this file; players load the file next to it
+func (s *server) subsStage(p string, records map[string]muxRecord, results map[string]subsOutcome) (string, string) {
+	st, err := s.root.Stat(p)
+	if err != nil {
+		return "none", ""
+	}
+	if hasInside(s.formatFor(context.Background(), p, st), preferredLang()) {
+		if text := muxable(subtitlesFor(s.root, p)); len(text) > 0 {
+			if rec, ok := records[p]; ok && rec.Error == "" && rec.Subs != s.subsKey(text) {
+				return "fetched", "" // new subtitle files since, still to go in
+			}
+			if rec, ok := records[p]; ok && rec.Error == "" {
+				return "inside", "" // Vault put them there
+			}
+		}
+		return "inside", "release"
+	}
+	if text := muxable(subtitlesFor(s.root, p)); len(text) > 0 {
+		rec, seen := records[p]
+		switch {
+		case seen && rec.Error == "" && rec.Subs == s.subsKey(text):
+			return "inside", ""
+		case seen && rec.Error != "" && rec.Tries >= muxMaxTries:
+			return "alongside", ""
+		default:
+			return "fetched", ""
+		}
+	}
+	sum := sha1.Sum([]byte(p))
+	name := hex.EncodeToString(sum[:8]) + ".json"
+	for _, dir := range []string{subsWantDir, subsAutoDir} {
+		if _, err := os.Stat(filepath.Join(s.cfg.state, dir, name)); err == nil {
+			return "asked", ""
+		}
+	}
+	if res, ok := results[p]; ok && res.Error != "" && time.Now().Unix()-res.At < 86400 {
+		return "missing", res.Error
+	}
+	return "none", ""
+}
+
+// handleSubtitlesState answers, for each video asked about, where its subtitles are.
+func (s *server) handleSubtitlesState(w http.ResponseWriter, r *http.Request) error {
+	records := map[string]muxRecord{}
+	if !s.cfg.member {
+		records = s.loadMux()
+	}
+	results := map[string]subsOutcome{}
+	ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &results)
+	out := map[string]map[string]string{}
+	for i, q := range r.URL.Query()["path"] {
+		if i >= 60 {
+			break
+		}
+		p, err := s.libraryFile(q)
+		if err != nil {
+			continue
+		}
+		stage, why := s.subsStage(p, records, results)
+		out[p] = map[string]string{"stage": stage, "why": why}
+	}
+	WriteJSON(w, map[string]any{"states": out})
+	return nil
+}
+
+func (s *server) handleSubtitlesFetch(w http.ResponseWriter, r *http.Request) error {
+	if r.Method == http.MethodGet {
+		p, err := s.libraryFile(r.URL.Query().Get("path"))
+		if err != nil {
+			return err
+		}
+		var results map[string]subsOutcome
+		ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &results)
+		subs := subtitlesFor(s.root, p)
+		if subs == nil {
+			subs = []subtitle{}
+		}
+		out := map[string]any{"subs": subs}
+		if res, ok := results[p]; ok {
+			out["result"] = res
+		}
+		WriteJSON(w, out)
+		return nil
+	}
+	var req struct{ Path string }
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.libraryFile(req.Path)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.state, subsConfigFile)); err != nil {
+		return httpError{Code: http.StatusBadRequest, Msg: "Subtitles aren't set up: the NAS owner can add OpenSubtitles in Services."}
+	}
+	dir := filepath.Join(s.cfg.state, subsWantDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	sum := sha1.Sum([]byte(p))
+	if err := WriteJSONFile(filepath.Join(dir, hex.EncodeToString(sum[:8])+".json"), map[string]string{"path": p}, 0o644); err != nil {
+		return err
+	}
+	WriteJSON(w, map[string]int64{"requested": time.Now().Unix()})
+	return nil
+}
+
+// queueSubtitles asks for subtitles for a finished download's videos, unasked, if subtitles are set up: each joins
+// the queue the health check works through, a couple of minutes on, once the files have settled.
+func (s *server) queueSubtitles(dir string, files []string) {
+	if _, err := os.Stat(filepath.Join(s.cfg.state, subsConfigFile)); err != nil {
+		return
+	}
+	rel, err := filepath.Rel(s.cfg.root, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return
+	}
+	queue := filepath.Join(s.cfg.state, subsAutoDir)
+	if err := os.MkdirAll(queue, 0o755); err != nil {
+		return
+	}
+	for _, f := range files {
+		name := filepath.ToSlash(f)
+		if !IsVideo(name) {
+			continue
+		}
+		p := path.Join(filepath.ToSlash(rel), name)
+		// Releases that already carry English subtitles inside need none fetched.
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		f := readFormat(ctx, filepath.Join(s.cfg.root, p))
+		cancel()
+		if hasInside(f, preferredLang()) {
+			continue
+		}
+		sum := sha1.Sum([]byte(p))
+		_ = WriteJSONFile(filepath.Join(queue, hex.EncodeToString(sum[:8])+".json"), subsAuto{Path: p, Due: time.Now().Add(2 * time.Minute).Unix()}, 0o644)
+	}
+}
+
+// Fetching subtitles a film or episode lacks, from OpenSubtitles, in the root health check (the one part of the NAS
+// allowed online). It runs when asked: Vault leaves a note per video (Get subtitles on its page), or one for a check of
+// everything (Check now under Services), and the next health check picks it up. Each finished download is asked for
+// too, on its own: those notes wait in a queue, and stay there past a day whose free downloads are used up.
+// Each video is matched by OpenSubtitles' file hash, so the subtitles fit that exact release, or failing that by its
+// title and year. Saved as "<video name>.<lang>.srt" next to it, where Vault, VLC and the TV find it.
+
+const (
+	subsConfigFile  = "opensubtitles.json"
+	subsStateFile   = "subs-fetch.json"
+	subsWantDir     = "subs-want"         // one file per video someone asked subtitles for, written by Vault
+	subsResultsFile = "subs-results.json" // what came of each ask, for Vault to show
+	subsAutoDir     = "subs-auto"         // one file per video of a finished download, fetched for unasked
+)
+
+// subsAuto is a finished download's video waiting for its subtitles: when to try next, and how often it has.
+type subsAuto struct {
+	Path  string `json:"path"`
+	Due   int64  `json:"due"`
+	Tries int    `json:"tries"`
+}
+
+type subsConfig struct {
+	APIKey    string   `json:"apiKey"`
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
+	Languages []string `json:"languages"` // e.g. ["en"]
+	APIURL    string   `json:"apiURL,omitempty"`
+}
+
+type subsState struct {
+	Token   string `json:"token,omitempty"`
+	BaseURL string `json:"baseURL,omitempty"`
+	TokenAt int64  `json:"tokenAt,omitempty"`
+}
+
+// openSubtitlesHash is the file's size plus the 64-bit little-endian words of its first and last 64 KB, summed.
+func openSubtitlesHash(f io.ReaderAt, size int64) (string, error) {
+	const chunk = 64 << 10
+	if size < chunk {
+		return "", errors.New("too small to hash")
+	}
+	sum := uint64(size)
+	buf := make([]byte, chunk)
+	for _, off := range []int64{0, size - chunk} {
+		if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+		for i := 0; i < chunk; i += 8 {
+			sum += binary.LittleEndian.Uint64(buf[i:])
+		}
+	}
+	return fmt.Sprintf("%016x", sum), nil
+}
+
+type subsClient struct {
+	cfg   subsConfig
+	state *subsState
+	http  *http.Client
+}
+
+func (c *subsClient) base() string {
+	if c.cfg.APIURL != "" {
+		return strings.TrimSuffix(c.cfg.APIURL, "/")
+	}
+	if c.state.BaseURL != "" {
+		return "https://" + c.state.BaseURL + "/api/v1"
+	}
+	return "https://api.opensubtitles.com/api/v1"
+}
+
+func (c *subsClient) call(method, p string, body any, out any, auth bool) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, c.base()+p, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Api-Key", c.cfg.APIKey)
+	req.Header.Set("User-Agent", "V-alt v1")
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if auth && c.state.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.state.Token)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 || !strings.Contains(res.Header.Get("Content-Type"), "json") {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 300))
+		return fmt.Errorf("opensubtitles %s %s: %d %s", method, p, res.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(out)
+}
+
+// login keeps a token for a day; downloads need one.
+func (c *subsClient) login(now time.Time) error {
+	if c.state.Token != "" && now.Unix()-c.state.TokenAt < 20*3600 {
+		return nil
+	}
+	if c.cfg.Username == "" {
+		return nil
+	}
+	var res struct {
+		Token   string `json:"token"`
+		BaseURL string `json:"base_url"`
+	}
+	if err := c.call("POST", "/login", map[string]string{"username": c.cfg.Username, "password": c.cfg.Password}, &res, false); err != nil {
+		return err
+	}
+	c.state.Token, c.state.BaseURL, c.state.TokenAt = res.Token, res.BaseURL, now.Unix()
+	return nil
+}
+
+type subsResult struct {
+	Attributes struct {
+		HearingImpaired bool `json:"hearing_impaired"`
+		HashMatch       bool `json:"moviehash_match"`
+		Files           []struct {
+			FileID int `json:"file_id"`
+		} `json:"files"`
+	} `json:"attributes"`
+}
+
+// find picks the subtitles for a video: a file-hash match first, then a title match; not for the hard of hearing
+// when there's a choice.
+func (c *subsClient) find(hash, title, year, lang string, tv bool, season, episode int) (int, error) {
+	pick := func(list []subsResult, needHash bool) int {
+		for _, wantHI := range []bool{false, true} {
+			for _, r := range list {
+				if (needHash && !r.Attributes.HashMatch) || r.Attributes.HearingImpaired != wantHI || len(r.Attributes.Files) == 0 {
+					continue
+				}
+				return r.Attributes.Files[0].FileID
+			}
+		}
+		return 0
+	}
+	var res struct {
+		Data []subsResult `json:"data"`
+	}
+	// The API wants lowercase values; anything else gets a redirect page rather than results.
+	q := url.Values{"moviehash": {strings.ToLower(hash)}, "languages": {lang}}
+	if err := c.call("GET", "/subtitles?"+q.Encode(), nil, &res, false); err != nil {
+		return 0, err
+	}
+	if id := pick(res.Data, true); id != 0 {
+		return id, nil
+	}
+	q = url.Values{"query": {strings.ToLower(title)}, "languages": {lang}, "order_by": {"download_count"}}
+	if tv && season > 0 {
+		q.Set("type", "episode")
+		q.Set("season_number", fmt.Sprint(season))
+		q.Set("episode_number", fmt.Sprint(episode))
+	} else {
+		q.Set("type", "movie")
+		if year != "" {
+			q.Set("year", year)
+		}
+	}
+	res.Data = nil
+	if err := c.call("GET", "/subtitles?"+q.Encode(), nil, &res, false); err != nil {
+		return 0, err
+	}
+	return pick(res.Data, false), nil
+}
+
+// download fetches a subtitle file's text, and says how many downloads are left today.
+func (c *subsClient) download(fileID int) ([]byte, int, error) {
+	var res struct {
+		Link      string `json:"link"`
+		Remaining int    `json:"remaining"`
+	}
+	if err := c.call("POST", "/download", map[string]int{"file_id": fileID}, &res, true); err != nil {
+		return nil, 0, err
+	}
+	u, err := url.Parse(res.Link)
+	if err != nil || (u.Scheme != "https" && c.cfg.APIURL == "") {
+		return nil, 0, errors.New("opensubtitles: an unexpected download link")
+	}
+	r, err := c.http.Get(res.Link)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer r.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	return b, res.Remaining, err
+}
+
+// fetchSubtitles runs from the health check, only when asked: the subtitles pill on a film or episode asks for that
+// one video's, and the Services panel's "Check now" checks the account. Subtitles are small and seldom wanted, so
+// nothing is fetched ahead of time and the drive is never woken for them. What happened is written for Vault to show.
+func fetchSubtitles(state, mount string, now time.Time) {
+	// Which subtitles a film has already (a file named just after it counts as the first language) follows the
+	// owner's choice, as in V-alt itself.
+	useLanguagesOf(state)
+	nowFile := filepath.Join(state, subsNowFile)
+	_, err := os.Stat(nowFile)
+	forced := err == nil
+	if forced {
+		_ = os.Remove(nowFile)
+	}
+	wantDir := filepath.Join(state, subsWantDir)
+	wants, _ := os.ReadDir(wantDir)
+	// Finished downloads whose turn has come.
+	autoDir := filepath.Join(state, subsAutoDir)
+	autoFiles, _ := os.ReadDir(autoDir)
+	autos := map[string]subsAuto{}
+	autoFile := map[string]string{}
+	for _, e := range autoFiles {
+		var a subsAuto
+		if b, err := os.ReadFile(filepath.Join(autoDir, e.Name())); err != nil || json.Unmarshal(b, &a) != nil {
+			_ = os.Remove(filepath.Join(autoDir, e.Name()))
+			continue
+		}
+		if a.Due <= now.Unix() {
+			autos[a.Path], autoFile[a.Path] = a, e.Name()
+		}
+	}
+	if !forced && len(wants) == 0 && len(autos) == 0 {
+		return
+	}
+	// The asks are used up whatever happens, so a bad one can't keep the health check running.
+	var paths []string
+	for _, e := range wants {
+		var req struct{ Path string }
+		if ReadJSONFile(filepath.Join(wantDir, e.Name()), &req) {
+			if p, err := safePath(req.Path); err == nil && Kind(p) != "" && IsVideo(p) && !slices.Contains(paths, p) {
+				paths = append(paths, p)
+			}
+		}
+		_ = os.Remove(filepath.Join(wantDir, e.Name()))
+	}
+	for p := range autos {
+		if q, err := safePath(p); err == nil && Kind(q) != "" && IsVideo(q) && !slices.Contains(paths, q) {
+			paths = append(paths, q)
+		}
+	}
+	var status subsStatus
+	ReadJSONFile(filepath.Join(state, subsStatusFile), &status)
+	status.At, status.Error, status.Saved = now.Unix(), "", nil
+	results := map[string]subsOutcome{}
+	ReadJSONFile(filepath.Join(state, subsResultsFile), &results)
+	for p, r := range results {
+		if now.Unix()-r.At > 86400 {
+			delete(results, p)
+		}
+	}
+	// What each finished download's turn came to: done, or tried again later (tomorrow, once the day's free downloads
+	// are used up; in a few minutes if it was still being moved), up to a point.
+	defer func() {
+		for p, a := range autos {
+			name := filepath.Join(autoDir, autoFile[p])
+			res, ran := results[p]
+			if !ran || res.At != now.Unix() {
+				continue
+			}
+			a.Tries++
+			switch {
+			case res.Error == "", strings.Contains(res.Error, "has none"), strings.Contains(res.Error, "aren't set up"):
+				_ = os.Remove(name)
+				continue
+			case strings.Contains(res.Error, "used up"):
+				a.Due = now.Add(6 * time.Hour).Unix()
+			case strings.Contains(res.Error, "isn't there") && a.Tries < 6:
+				a.Due = now.Add(10 * time.Minute).Unix()
+			case a.Tries < 4:
+				a.Due = now.Add(time.Hour).Unix()
+			default:
+				_ = os.Remove(name)
+				continue
+			}
+			_ = WriteJSONFile(name, a, 0o644)
+		}
+	}()
+	fail := func(msg string) {
+		status.Error = msg
+		for _, p := range paths {
+			results[p] = subsOutcome{At: now.Unix(), Error: msg}
+		}
+	}
+	defer func() {
+		_ = WriteJSONFile(filepath.Join(state, subsStatusFile), status, 0o644)
+		_ = WriteJSONFile(filepath.Join(state, subsResultsFile), results, 0o644)
+	}()
+	b, err := os.ReadFile(filepath.Join(state, subsConfigFile))
+	var cfg subsConfig
+	if err != nil || json.Unmarshal(b, &cfg) != nil || cfg.APIKey == "" {
+		fail("Subtitles aren't set up: the NAS owner can add OpenSubtitles in Services.")
+		return
+	}
+	if len(cfg.Languages) == 0 {
+		cfg.Languages = Default
+	}
+	var st subsState
+	ReadJSONFile(filepath.Join(state, subsStateFile), &st)
+	defer func() {
+		_ = WriteJSONFile(filepath.Join(state, subsStateFile), st, 0o600)
+	}()
+	c := &subsClient{cfg: cfg, state: &st, http: &http.Client{Timeout: 30 * time.Second}}
+	if forced && cfg.Username != "" {
+		st.Token = "" // a fresh login, to check it
+		ok := c.login(now) == nil
+		status.LoginOK = &ok
+		if !ok {
+			fail("OpenSubtitles didn't accept that username and password.")
+			return
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	root, err := os.OpenRoot(mount)
+	if err != nil {
+		fail("The drive isn't available.")
+		return
+	}
+	defer root.Close()
+	lang := cfg.Languages[0]
+	for _, p := range paths {
+		res := subsOutcome{At: now.Unix()}
+		info, err := root.Stat(p)
+		switch {
+		case err != nil:
+			res.Error = "That video isn't there any more."
+		case slices.ContainsFunc(subtitlesFor(root, p), func(s subtitle) bool { return s.Lang == lang }):
+			// already there
+		case hasInside(readFormat(context.Background(), filepath.Join(mount, p)), lang):
+			// the release carries them inside the file already: films and episodes alike
+		default:
+			remaining, err := c.fetchOne(root, p, info.Size(), lang, Kind(p), now)
+			if remaining >= 0 {
+				status.Remaining = &remaining
+			}
+			switch {
+			case err == nil:
+				status.Saved = append(status.Saved, p)
+			case strings.Contains(err.Error(), ": 401") || strings.Contains(err.Error(), ": 403"):
+				res.Error = "OpenSubtitles refused the API key or login."
+			case strings.Contains(err.Error(), ": 406") || remaining == 0:
+				res.Error = "Today's OpenSubtitles downloads are used up. Try again tomorrow."
+			case err.Error() == "none found":
+				res.Error = "OpenSubtitles has none for this one yet."
+			default:
+				log.Printf("subtitles for %s: %v", p, err)
+				res.Error = "OpenSubtitles didn't answer. Try again in a bit."
+			}
+		}
+		results[p] = res
+	}
+}
+
+type subsOutcome struct {
+	At    int64  `json:"at"`
+	Error string `json:"error,omitempty"`
+}
+
+func (c *subsClient) fetchOne(root *os.Root, p string, size int64, lang, kind string, now time.Time) (int, error) {
+	f, err := OpenRead(root, p)
+	if err != nil {
+		return -1, err
+	}
+	hash, err := openSubtitlesHash(f, size)
+	f.Close()
+	if err != nil {
+		return -1, err
+	}
+	title, year, season, episode := ParseTitle(path.Base(p))
+	if kind == "tv" {
+		if parts := strings.Split(p, "/"); len(parts) >= 3 {
+			if show, _, _, _ := ParseTitle(parts[1]); show != "" {
+				title = show
+			}
+		}
+	}
+	id, err := c.find(hash, title, year, lang, kind == "tv", season, episode)
+	if err != nil {
+		return -1, err
+	}
+	if id == 0 {
+		return -1, errors.New("none found")
+	}
+	if err := c.login(now); err != nil {
+		return -1, err
+	}
+	text, remaining, err := c.download(id)
+	if err != nil {
+		return -1, err
+	}
+	if len(text) < 20 {
+		return remaining, errors.New("an empty subtitle file")
+	}
+	dest := strings.TrimSuffix(p, path.Ext(p)) + "." + lang + ".srt"
+	out, err := OpenFile(root, dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return remaining, err
+	}
+	_, err = out.Write(text)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	// The file belongs to whoever owns the video's folder (Vault's user), not to root.
+	if dirInfo, e := root.Stat(path.Dir(p)); e == nil {
+		if sys, ok := dirInfo.Sys().(*syscall.Stat_t); ok {
+			_ = root.Chown(dest, int(sys.Uid), int(sys.Gid))
+		}
+	}
+	log.Printf("subtitles: saved %s (%d downloads left today)", dest, remaining)
+	return remaining, err
+}
+
+// Subtitles inside a video, as text: the player draws them itself, so their size and colour are the viewer's
+// choice on every device (a browser left to draw a file's own subtitles uses its own look, or can't read them at
+// all). Each track is pulled out once, kept in the state folder, and served like a subtitle file. Pictures of
+// subtitles (Blu-ray's PGS) aren't text, and stay in the file for players that read them.
+
+type insideTrack struct {
+	Index int
+	Lang  string // as a two-letter code where known ("en"), "und" otherwise
+	Label string
+	HI    bool
+}
+
+// insideText lists a video's text subtitles, one per language and kind (the first of each), Vault's own tracks
+// included: they're what was put in from files that may since have gone.
+func insideText(ctx context.Context, file string) ([]insideTrack, error) {
+	pr, err := probe(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	var out []insideTrack
+	seen := map[string]bool{}
+	for _, st := range pr.Streams {
+		if st.CodecType != "subtitle" || !TextSubtitle(st.CodecName) {
+			continue
+		}
+		code, label := "und", "Subtitles"
+		if c, name, ok := Of(st.Tags["language"]); ok {
+			code, label = c, name
+		}
+		title := strings.TrimSuffix(st.Title(), muxSuffix)
+		hi := reHI.MatchString(title)
+		if hi {
+			label += " (SDH)"
+		}
+		key := code + strconv.FormatBool(hi)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, insideTrack{Index: st.Index, Lang: code, Label: label, HI: hi})
+	}
+	return out, nil
+}
+
+// insideTracks remembers each video's list for as long as the video is unchanged: reading it takes a moment.
+func (s *server) insideTracks(ctx context.Context, p string, st fs.FileInfo) []insideTrack {
+	key := fmt.Sprintf("%s|%d|%d", p, st.Size(), st.ModTime().Unix())
+	if v, ok := s.inside.Load(key); ok {
+		return v.([]insideTrack)
+	}
+	list, err := insideText(ctx, filepath.Join(s.cfg.root, p))
+	if err != nil {
+		return nil
+	}
+	s.inside.Store(key, list)
+	return list
+}
+
+func (s *server) insideCache(p string, st fs.FileInfo, index int) string {
+	return insideCacheFile(s.cfg.state, p, st, index)
+}
+
+// insideCacheFile is where a track pulled out of a video is kept; the share-link server reads it there too.
+func insideCacheFile(state, p string, st fs.FileInfo, index int) string {
+	h := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d", p, st.Size(), st.ModTime().Unix(), index)))
+	return filepath.Join(state, "subcache", hex.EncodeToString(h[:10])+".vtt")
+}
+
+// insidePulls keeps two asking for the same track from reading the whole file twice at once: one lock per track,
+// from a fixed set, so it doesn't grow with every film ever played (two tracks may share one, and wait their turn).
+var insidePulls [64]sync.Mutex
+
+func insidePull(cache string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(cache))
+	return &insidePulls[h.Sum32()%uint32(len(insidePulls))]
+}
+
+// insideVTT is one subtitle track out of a video, as WebVTT, from the cache or pulled out now. slow reads the file
+// no faster than a few times playing speed, for the background, so the drive isn't flat out for long.
+func (s *server) insideVTT(ctx context.Context, p string, index int, slow bool) ([]byte, error) {
+	st, err := s.root.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	cache := s.insideCache(p, st, index)
+	if b, err := os.ReadFile(cache); err == nil {
+		return b, nil
+	}
+	m := insidePull(cache)
+	m.Lock()
+	defer m.Unlock()
+	if b, err := os.ReadFile(cache); err == nil {
+		return b, nil
+	}
+	args := []string{"ffmpeg", "-nostdin", "-v", "error"}
+	if slow {
+		args = append(args, "-readrate", "6")
+	}
+	args = append(args, "-i", filepath.Join(s.cfg.root, p), "-map", fmt.Sprintf("0:%d", index), "-f", "webvtt", "-")
+	cmd := Command(Idle, args...)
+	b, err := exec.CommandContext(ctx, cmd[0], cmd[1:]...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("couldn't read the subtitles inside the video: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err == nil {
+		_ = WriteFileAtomic(cache, b, 0o644)
+	}
+	return b, nil
+}
+
+// warmInside pulls out, in the background, the first text subtitle track (English first) of one video that has
+// one and hasn't had it pulled out yet, so playing it needn't wait. It says whether it did one.
+func (s *server) warmInside(ctx context.Context) bool {
+	now := time.Now()
+	for _, it := range s.library() {
+		if it.Kind != "video" || Kind(it.Path) == "" || now.Sub(time.Unix(it.MTime, 0)) < 10*time.Minute {
+			continue
+		}
+		st, err := s.root.Stat(it.Path)
+		if err != nil {
+			continue
+		}
+		tracks := s.insideTracks(ctx, it.Path, st)
+		if len(tracks) == 0 {
+			continue
+		}
+		t := tracks[0]
+		for _, x := range tracks {
+			if x.Lang == preferredLang() && !x.HI {
+				t = x
+				break
+			}
+		}
+		if _, err := os.Stat(s.insideCache(it.Path, st, t.Index)); err == nil {
+			continue
+		}
+		release, ok := s.work.Take(ctx)
+		if !ok {
+			return false
+		}
+		_, err = s.insideVTT(ctx, it.Path, t.Index, true)
+		release()
+		return err == nil
+	}
+	return false
+}
+
+// Add-ons: parts of Vault that are off until the owner turns them on.
+//
+// Downloads: finding films and series and downloading them. Vault ships no sources and hosts nothing; it's a client
+// for services the owner runs and sets up themselves (a Torznab search service and a download client), like any
+// other front end for them. Off, every one of its requests is refused and the app shows none of it.
+
+const addonsFile = "addons.json"
+
+type addons struct {
+	Downloads bool `json:"downloads"`
+}
+
+// addonsOf reads which add-ons are on. Each is off until the owner turns it on in Services: a search service set up
+// by hand doesn't count as a choice.
+func addonsOf(state string) addons {
+	var a addons
+	ReadJSONFile(filepath.Join(state, addonsFile), &a)
+	return a
+}
+
+func (s *server) handleAddons(w http.ResponseWriter, r *http.Request) error {
+	WriteJSON(w, addonsOf(s.cfg.state))
+	return nil
+}
+
+func (s *server) handleAddonsSet(w http.ResponseWriter, r *http.Request) error {
+	var req struct{ Downloads *bool }
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	a := addonsOf(s.cfg.state)
+	if req.Downloads != nil {
+		a.Downloads = *req.Downloads
+	}
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, addonsFile), a, 0o644); err != nil {
+		return err
+	}
+	WriteJSON(w, a)
+	return nil
+}
+
+// ---- The add-on, running beside Vault ----
+
+// downloadsAddr is where the Downloads add-on listens, on this machine.
+var downloadsAddr = DownloadsAddr
+
+// toDownloads passes a request to the Downloads add-on.
+func (s *server) toDownloads() http.Handler {
+	p := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: downloadsAddr})
+	p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": "The Downloads add-on isn't running."})
+	}
+	return p
+}
+
+// tellAddon asks the Downloads add-on to do something, with the secret they share.
+func (s *server) tellAddon(path string, body any) {
+	if err := Tell(downloadsAddr, s.cfg.state, path, body); err != nil {
+		log.Printf("telling the Downloads add-on %s: %v", path, err)
+	}
+}
+
+// internal answers what add-ons tell Vault, on this machine, with the shared secret: the library changed, new
+// notifications, subtitles to fetch for a download. It says whether the request was one of these.
+func (s *server) internal(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/internal/") {
+		return false
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if r.Method != http.MethodPost || s.cfg.member || !net.ParseIP(host).IsLoopback() || r.Header.Get("Tailscale-User-Login") != "" ||
+		!Verify(r, s.cfg.state) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return true
+	}
+	switch r.URL.Path {
+	case "/internal/changed":
+		s.changed()
+	case "/internal/notices":
+		var req struct {
+			Items []notice
+			Push  []map[string]string
+		}
+		if ReadJSON(r, &req) == nil {
+			s.addNotices(req.Items, req.Push)
+		}
+	case "/internal/subtitles":
+		var req struct {
+			Dir   string
+			Files []string
+		}
+		if ReadJSON(r, &req) == nil {
+			s.queueSubtitles(req.Dir, req.Files)
+		}
+	default:
+		http.NotFound(w, r)
+		return true
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return true
+}
+
+// downloadsState is "ok", "off" (turned off, or not set up) or "broken" (set up, but not answering).
+func (s *server) downloadsState() string {
+	if !addonsOf(s.cfg.state).Downloads {
+		return "off"
+	}
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + downloadsAddr + "/api/torrents")
+	if err != nil {
+		return "broken"
+	}
+	res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+		return "ok"
+	case http.StatusServiceUnavailable:
+		return "off"
+	}
+	return "broken"
+}
+
+// This part (addon) is what V-alt and its add-ons share to talk to each other on the Pi: the secret that proves a
+// request comes from one of them, telling V-alt something, and the notices an add-on can add.
+//
+// An add-on is a separate program beside V-alt (the Downloads add-on is one). V-alt passes it the requests for its
+// routes once they have passed every check; the add-on tells V-alt things by POSTing to V-alt's /internal/ routes
+// on this machine.
+// Header carries the secret on every request between V-alt and an add-on.
+const Header = "X-Vault-Addon"
+
+const tokenFile = "addon-token" // in V-alt's state folder, readable only by V-alt and its add-ons
+
+// Token is the shared secret, or "" if V-alt hasn't made one yet.
+func Token(state string) string {
+	b, _ := os.ReadFile(filepath.Join(state, tokenFile))
+	return strings.TrimSpace(string(b))
+}
+
+// MakeToken is the shared secret, made the first time it's asked for. Only V-alt makes it.
+func MakeToken(state string) string {
+	if t := Token(state); len(t) >= 32 {
+		return t
+	}
+	t := RandomID() + RandomID() + RandomID() + RandomID()
+	_ = WriteFileAtomic(filepath.Join(state, tokenFile), []byte(t), 0o600)
+	return t
+}
+
+// Verify says whether a request carries the shared secret. With no secret yet, nothing passes.
+func Verify(r *http.Request, state string) bool {
+	t := Token(state)
+	return t != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get(Header)), []byte(t)) == 1
+}
+
+// Notice is a notification for V-alt to keep and show.
+type Notice struct {
+	ID    string `json:"id"`
+	Time  int64  `json:"time"`
+	Kind  string `json:"kind"`  // download, alert or resolved
+	Level string `json:"level"` // good, warning or critical
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+	Link  string `json:"link,omitempty"`
+}
+
+// Tell POSTs body as JSON to one of the other side's routes at addr (host:port, on this machine), with the secret.
+func Tell(addr, state, path string, body any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest("POST", "http://"+addr+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set(Header, Token(state))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode >= 300 {
+		return fmt.Errorf("%s: %s", path, res.Status)
+	}
 	return nil
 }
