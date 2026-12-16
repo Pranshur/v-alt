@@ -1,5 +1,6 @@
 <script>
   import { tick } from "svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import Empty from "../common/Empty.svelte";
   import Tile from "../files/Tile.svelte";
   import FolderCard from "../files/FolderCard.svelte";
@@ -107,6 +108,7 @@
     <button role="tab" aria-selected={!videos} onclick={() => setPref("galleryKind", "image")}>Photos</button>
     <button role="tab" aria-selected={videos} onclick={() => setPref("galleryKind", "video")}>Videos</button>
   </div>
+  <SettingsButton />
 </header>
 <div class="gallery-bar">
   <button class="searchbar as-link" onclick={() => navigate("#/search/")}><Icon name="search" /><span>Search</span></button>

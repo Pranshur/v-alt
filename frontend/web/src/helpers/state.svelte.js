@@ -268,7 +268,7 @@ function parseHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   // Downloads are part of Media now; links to the old page, in older notifications, open Media.
   if (parts[0] === "downloads") parts.splice(0, parts.length, "library", "movies");
-  const view = ["files", "photos", "nas", "trash", "search", "starred", "insights", "album", "browse", "sites", "mediasettings", "notifications", "people", "library", "services", "shared", "backup", "home", "private", "tv"].includes(parts[0]) ? parts[0] : "files";
+  const view = ["files", "photos", "nas", "trash", "search", "starred", "insights", "album", "browse", "sites", "mediasettings", "settings", "notifications", "people", "library", "services", "shared", "backup", "home", "private", "tv"].includes(parts[0]) ? parts[0] : "files";
   let tail = "";
   try { tail = decodeURIComponent(parts.slice(1).join("/")); } catch { /* a damaged link opens the top level */ }
   return { view, path: view === "files" || view === "album" || view === "library" ? tail : "", query: view === "search" || view === "browse" ? tail : "" };

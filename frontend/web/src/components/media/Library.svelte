@@ -3,6 +3,7 @@
   // what's still on its way, every title as a poster. Both can show films, series or all. Search finds downloads.
   // The TV's Library page shows the same titles.
   import { canDownload, offline, openDownloads } from "../../helpers/state.svelte.js";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import { convOf, watchConversions } from "../../helpers/media.svelte.js";
   import Skeleton from "../common/Skeleton.svelte";
   import { untrack } from "svelte";
@@ -227,6 +228,7 @@
   {#if tab === "mine" && mine}<button class="lib-search" aria-label="Library options" onclick={libraryMenu}><Icon name="more" /></button>{/if}
   {#if ui.me?.downloads}<button class="lib-search" aria-label="Find films and series" onclick={() => navigate("#/browse")}><Icon name="search" /></button>{/if}
   {#if tab === "discover"}<button class="lib-search lib-genres" class:on={genres.picked.length} aria-label={genres.picked.length ? `Genres: ${genres.picked.join(", ")}` : "Genres"} aria-haspopup="dialog" onclick={() => (genres.open = true)}><Icon name="grid" />{#if genres.picked.length}<i>{genres.picked.length}</i>{/if}</button>{/if}
+  <SettingsButton cls="lib-search" />
 </header>
 <div class="lib-filter" class:over={tab === "discover" && !genres.picked.length} role="radiogroup" aria-label="What to show">
   {#each [["all", "All"], ["movie", "Films"], ["tv", "Series"], ["anime", "Anime"]] as [id, label] (id)}<button role="radio" aria-checked={filter === id} onclick={() => setFilter(id)}>{label}</button>{/each}

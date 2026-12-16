@@ -20,6 +20,7 @@
     browse: () => import("./components/media/Browse.svelte"),
     sites: () => import("./components/media/Sites.svelte"),
     mediasettings: () => import("./components/media/MediaSettings.svelte"),
+    settings: () => import("./components/nas/Settings.svelte"),
   };
   const loaded = $state({});
   const pageFor = (view) => {
@@ -156,6 +157,7 @@
     {:else if route.view === "people"}{#if Page}<Page />{/if}
     {:else if route.view === "services"}{#if Page}<Page />{/if}
     {:else if route.view === "mediasettings"}{#if Page}<Page />{/if}
+    {:else if route.view === "settings"}{#if Page}<Page />{/if}
     {:else if route.view === "shared"}{#key route.path}{#if Page}<Page />{/if}{/key}
     {:else if route.view === "library"}{#key route.path}{#if Page}<Page />{/if}{/key}
     {:else}<Files />{/if}

@@ -1,5 +1,6 @@
 <script>
   import Skeleton from "../common/Skeleton.svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import { onMount, tick } from "svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
@@ -187,9 +188,10 @@
     {/if}
   </div>
   {#if path}<button class="square" aria-label="Search" onclick={() => navigate("#/search/")}><Icon name="search" /></button>{/if}
-  {#if !path}<button class="square" aria-label="Private" onclick={() => navigate("#/private")}><Icon name="lock" /></button><button class="square" aria-label="Trash" onclick={() => navigate("#/trash")}><Icon name="trash" /></button>{/if}
+  {#if !path}<button class="square" aria-label="Trash" onclick={() => navigate("#/trash")}><Icon name="trash" /></button>{/if}
   <button class="square" aria-label="View and sort" onclick={viewMenu}><Icon name={view === "grid" ? "grid" : "list"} /></button>
   <button class="square primary" aria-label="Add" onclick={() => addMenu(path)}><Icon name="plus" /></button>
+  {#if !path}<SettingsButton />{/if}
 </header>
 {#if !path && stats && ui.me?.role !== "member"}
   <div class="hairmeter" role="img" aria-label="{usedPct.toFixed(1)}% of storage used"><i style:width="{Math.max(usedPct, 0.6)}%"></i></div>

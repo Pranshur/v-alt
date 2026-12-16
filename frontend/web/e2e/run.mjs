@@ -1543,7 +1543,17 @@ await until(`[...document.querySelectorAll(".share-item")].some((b)=>b.textConte
 const fam = JSON.parse(readFileSync(join(state, "users.json"), "utf8")).shares?.[0];
 check(fam?.members?.join() === "asha" && fam?.editors?.join() === "asha", "a folder is shared only with the people picked, each with their own role", JSON.stringify(fam));
 await sleep(300); await noOverflow("shared"); await shot("50-shared");
-check(await ev(`/AGPL/.test(document.querySelector(".credits")?.textContent||"") && !!document.querySelector('.credits a[href^="https://github.com/"]')`), "Shared, which everyone has, offers V-alt's source");
+// Settings: the same gear at the top right of every tab, one page, in plain words.
+for (const tab of ["Files", "Gallery", "Media", "Shared", "Home"]) {
+  await clickText(".nav button", tab); await sleep(400);
+  check(await ev(`(()=>{const g=document.querySelector('header .settings-btn'); if(!g) return false; const r=g.getBoundingClientRect(); return r.right>innerWidth-40 && r.top<80;})()`), `the Settings gear is at the top right of ${tab}`);
+}
+await click("header .settings-btn"); await title("Settings");
+check(await ev(`[...document.querySelectorAll(".st-row .note-title")].map((e)=>e.textContent).join()==="Private folder,Notifications,Media settings,Storage & health,People,Backup,Remote access"`), "Settings lists everything the owner can set, Media settings among it", await ev(`[...document.querySelectorAll(".st-row .note-title")].map((e)=>e.textContent).join()`));
+await sleep(450); await noOverflow("settings"); await shot("55-settings");
+check(await ev(`/AGPL/.test(document.querySelector(".credits")?.textContent||"") && !!document.querySelector('.credits a[href^="https://github.com/"]')`), "Settings, which everyone reaches, offers V-alt's source");
+await clickText(".st-row .note-title", "Media settings"); await title("Media settings"); check(true, "Media settings is one tap from Settings");
+await back(); await title("Settings"); await back();
 await clickText(".nav button", "Files"); await sleep(200);
 if ((await h1()) !== "Files") { await clickText(".nav button", "Files"); await title("Files"); }
 check(await ev(`![...document.querySelectorAll(".fcard-name, .row-name")].some((e)=>e.textContent.trim()==="Shared")`), "Shared has its own tab, not a folder at the top of Files");
@@ -1635,6 +1645,9 @@ await sleep(300); await shot("44-people");
 await cdp("Page.navigate", { url: "http://127.0.0.1:8128/" }); await title("Files");
 await until(`document.querySelectorAll(".nav button").length === 4`, "their tabs");
 check(await ev(`[...document.querySelectorAll(".nav button")].map((b)=>b.textContent.trim()).join() === "Files,Gallery,Media,Shared"`), "someone with media access gets Media too, and Shared, but never NAS settings");
+await ev(`location.hash='#/settings'`); await title("Settings");
+check(await ev(`[...document.querySelectorAll(".st-row .note-title")].map((e)=>e.textContent).join()==="Private folder" && /AGPL/.test(document.querySelector(".credits")?.textContent||"")`), "someone let in finds their own settings and the source offer, never the NAS's or Media settings");
+await back();
 check(await ev(`/used of 5.0 GB/.test(document.querySelector(".top .readout")?.textContent||"")`), "they see their own storage use and limit", await ev(`document.querySelector(".top .readout")?.textContent`));
 check(await ev(`![...document.querySelectorAll(".row-name, .fcard-name")].some((e)=>e.textContent.trim()==="Shared")`), "their Files top holds only their own things; shares are in the Shared tab");
 await sleep(300); await shot("45-member");

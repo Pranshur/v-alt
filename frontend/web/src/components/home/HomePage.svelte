@@ -2,6 +2,7 @@
   // The house: lights to tap on and off (and their colour and brightness), the buttons learned from the remotes
   // the Broadlink can send, and schedules. The NAS talks to the devices on the home network; this page asks it.
   import Skeleton from "../common/Skeleton.svelte";
+  import SettingsButton from "../common/SettingsButton.svelte";
   import Icon from "../common/Icon.svelte";
   import TimeWheel from "../common/TimeWheel.svelte";
   import LightSheet from "./LightSheet.svelte";
@@ -239,6 +240,7 @@
     <button class="square" aria-label="Find devices" disabled={busy === "scan"} onclick={scan}><Icon name="search" /></button>
     <button class="square" aria-label="Add" onclick={addMenu}><Icon name="plus" /></button>
   {/if}
+  <SettingsButton />
 </header>
 
 {#if problem}
