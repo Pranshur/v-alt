@@ -1,0 +1,9 @@
+# Weekly updates for the server, the add-on, the Mac helper, the web app, the Android app and the workflows.
+version: 2
+updates:
+  - { package-ecosystem: gomod, directory: /backend, schedule: { interval: weekly } }
+  - { package-ecosystem: gomod, directory: /vault-downloads, schedule: { interval: weekly } }
+  - { package-ecosystem: gomod, directory: /mac-helper, schedule: { interval: weekly } }
+  - { package-ecosystem: npm, directory: /frontend/web, schedule: { interval: weekly } }
+  - { package-ecosystem: gradle, directory: /app, schedule: { interval: weekly } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly } }

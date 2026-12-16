@@ -1,0 +1,7 @@
+name: An idea
+description: Something V-alt could do.
+labels: [idea]
+body:
+  - type: textarea
+    attributes: { label: The idea, description: "What you'd like and why." }
+    validations: { required: true }
