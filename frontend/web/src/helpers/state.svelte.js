@@ -546,7 +546,7 @@ const KEY = "vault-prefs";
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { /* defaults below */ }
 
-export const prefs = $state({ view: saved.view ?? null, sort: saved.sort ?? "name", desc: saved.desc ?? false, photoView: saved.photoView ?? "timeline",
+export const prefs = $state({ view: saved.view ?? null, sort: saved.sort ?? "name", desc: saved.desc ?? false, photosBy: saved.photosBy ?? "albums", // Albums first (a new name, so the old Timeline default isn't kept)
   // Subtitles in the player: their size (s, m, l) and colour (white or yellow).
   subSize: saved.subSize ?? "m", subColor: saved.subColor ?? "white" });
 

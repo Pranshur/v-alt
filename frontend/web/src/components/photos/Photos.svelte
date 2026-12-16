@@ -10,7 +10,8 @@
   import { setOrder } from "../../helpers/state.svelte.js";
   import { prefs, setPref } from "../../helpers/state.svelte.js";
 
-  const timeline = $derived(prefs.photoView !== "albums");
+  // Albums first: the NAS holds folders people sorted themselves; by month is the second way in.
+  const timeline = $derived(prefs.photosBy === "timeline");
   // Photos or videos: one at a time, like a phone's gallery. Films and series are Media's, so they're never here.
   const videos = $derived(prefs.galleryKind === "video");
   const monthName = (t) => new Date(t * 1000).toLocaleDateString(undefined, { timeZone: "UTC", month: "long", year: "numeric" });
@@ -110,8 +111,8 @@
 <div class="gallery-bar">
   <button class="searchbar as-link" onclick={() => navigate("#/search/")}><Icon name="search" /><span>Search</span></button>
   <div class="seg small" role="tablist" aria-label="Arrange">
-    <button role="tab" aria-selected={timeline} onclick={() => setPref("photoView", "timeline")}>Timeline</button>
-    <button role="tab" aria-selected={!timeline} onclick={() => setPref("photoView", "albums")}>Albums</button>
+    <button role="tab" aria-selected={!timeline} onclick={() => setPref("photosBy", "albums")}>Albums</button>
+    <button role="tab" aria-selected={timeline} onclick={() => setPref("photosBy", "timeline")}>Timeline</button>
   </div>
 </div>
 <div class:bleed={timeline} bind:clientWidth={width}>
