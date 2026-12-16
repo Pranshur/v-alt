@@ -82,7 +82,7 @@ public final class Lending {
     static final String TAG = "valt-lend";
     private Lending() { }
 
-    private static final int JOB = 12;
+    private static final int JOB = 13, OLD_JOB = 12; // 12 waited for Android's deep idle, which a phone in use never reaches
     private static final long DAY = 24 * 3600 * 1000L;
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("lender", Context.MODE_PRIVATE); }
@@ -124,6 +124,28 @@ public final class Lending {
         if (joined(c)) {
             refreshHome(c);
             schedule(c);
+            startIfAllowed(c);
+        }
+    }
+
+    /** Converting may begin now: on a network that costs nothing, and at 75% or more, or plugged in above its person's
+     *  floor. Used or not, charging or not: the person's rule. */
+    static boolean mayStart(Context c) {
+        if (!onFreeNetwork(c)) return false;
+        if (!hasBattery(c)) return true; // a TV: always on mains
+        int level = battery(c);
+        boolean charging = c.getSystemService(BatteryManager.class).isCharging();
+        return charging ? level >= minBattery(c) : level >= HelperService.ON_BATTERY;
+    }
+
+    /** Starts the conversion now if it may run: the app is open, so Android lets it start. */
+    static void startIfAllowed(Context c) {
+        if (HelperService.running || !mayStart(c)) return;
+        try {
+            c.startForegroundService(new Intent(c, HelperService.class));
+            Log.i(TAG, "[start] converting while the app is open");
+        } catch (Exception notAllowed) {
+            Log.i(TAG, "[start] Android held it back: " + notAllowed);
         }
     }
 
@@ -139,14 +161,15 @@ public final class Lending {
         }
     }
 
-    /** Has Android run HelperJob whenever the device is idle on an unmetered network; HelperService decides the rest. */
+    /** Has Android run HelperJob every 15 minutes on an unmetered network; mayStart decides the rest. */
     static void schedule(Context c) {
         JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js.getPendingJob(OLD_JOB) != null) js.cancel(OLD_JOB);
         if (js.getPendingJob(JOB) != null) return;
+        // Every 15 minutes (Android's shortest) on an unmetered network; HelperService checks the battery rule.
         JobInfo.Builder b = new JobInfo.Builder(JOB, new ComponentName(c, HelperJob.class))
-                .setRequiresDeviceIdle(true)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
-                .setPeriodic(60 * 60 * 1000L)
+                .setPeriodic(15 * 60 * 1000L)
                 .setPersisted(true);
         // Plugged in or not (on battery it works from 75%, HelperService decides); never at a low battery.
         if (hasBattery(c)) b.setRequiresBatteryNotLow(true);
@@ -247,7 +270,7 @@ public final class Lending {
     public static class HelperJob extends JobService {
         @Override
         public boolean onStartJob(JobParameters params) {
-            if (Lending.joined(this) && !HelperService.running) {
+            if (Lending.joined(this) && !HelperService.running && Lending.mayStart(this)) {
                 try {
                     startForegroundService(new Intent(this, HelperService.class));
                 } catch (Exception notAllowed) {
@@ -267,8 +290,8 @@ public final class Lending {
      * picture back in pieces; the NAS adds the film's own sound and subtitles. A film at a time, for as long as the phone
      * stays on a network that costs nothing: on mobile data it stops at once (what it fetched is kept for next time).
      *
-     * It takes a film only when it's idle (Android's job says so), plugged in at or above the battery level its person
-     * chose (30 to 50%) or on battery at 75% or more, and only one the NAS reckons it can finish in half an hour, from the
+     * It takes a film whenever it's on a free network at 75% or more, in use or not, or plugged in at or above the
+     * battery level its person chose (30 to 50%), and only one the NAS reckons it can finish in half an hour, from the
      * speeds the device measured itself (fetching, converting, sending back). That film it finishes, whoever picks the
      * phone up or unplugs it; it waits only while it's warm (and a TV while someone's watching), and stops at Android's
      * low battery. A fetch or a send slower than its person's floor (1 to 1.5 Mbit/s) waits, and carries on once it's quicker again.

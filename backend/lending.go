@@ -457,6 +457,30 @@ func (d *helperDesk) given(id, p string) bool {
 	return true
 }
 
+// holds is given, and more: after V-alt restarts its claims are gone, so a helper carrying on with its film (fetching
+// the rest, reporting, sending the picture) gets it back, when the film still waits and no other helper has it.
+func (s *server) holds(d *helperDesk, id, p string) bool {
+	if d.given(id, p) {
+		return true
+	}
+	if p == "" || !slices.Contains(s.macQueue(), p) {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if c := d.claims[id]; c != nil && time.Since(c.seen) <= macClaimFor {
+		return false // it was handed another film since
+	}
+	for other, oc := range d.claims {
+		if other != id && oc.path == p && time.Since(oc.seen) <= macClaimFor {
+			return false
+		}
+	}
+	d.claims[id] = &claim{path: p, seen: time.Now()}
+	log.Printf("[helper] %s carries on with %s after a restart", id, p)
+	return true
+}
+
 // release lets a film go from a helper.
 func (d *helperDesk) release(id string) {
 	d.mu.Lock()
@@ -466,7 +490,7 @@ func (d *helperDesk) release(id string) {
 
 func (s *server) handleMacFile(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
 	p := r.URL.Query().Get("path")
-	if !d.given(id, p) {
+	if !s.holds(d, id, p) {
 		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
 	}
 	if err := serveFile(w, r, s.root, p, ForCopy); err != nil {
@@ -480,7 +504,7 @@ func (s *server) handleMacProgress(w http.ResponseWriter, r *http.Request, d *he
 	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
-	if !d.given(id, req.Path) {
+	if !s.holds(d, id, req.Path) {
 		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
 	}
 	if !slices.Contains([]string{"downloading", "converting", "uploading"}, req.Stage) {
@@ -521,7 +545,7 @@ func (s *server) setHelperNow(id string, now *macNow) {
 // as long as the film, with its sound), and put in the film's place.
 func (s *server) handleMacResult(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
 	p := r.URL.Query().Get("path")
-	if !d.given(id, p) {
+	if !s.holds(d, id, p) {
 		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
 	}
 	// Room for the copy as said, or, when it isn't said, for one as big as the film.
@@ -577,7 +601,7 @@ func macCheck(ctx context.Context, tmp string, before, after Probe) string {
 func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
 	q := r.URL.Query()
 	p := q.Get("path")
-	if !d.given(id, p) {
+	if !s.holds(d, id, p) {
 		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
 	}
 	at, err1 := strconv.ParseInt(q.Get("at"), 10, 64)
@@ -753,7 +777,7 @@ func (s *server) handleMacFailed(w http.ResponseWriter, r *http.Request, d *help
 	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
-	if !d.given(id, req.Path) {
+	if !s.holds(d, id, req.Path) {
 		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
 	}
 	s.skipFilm(req.Path, req.Why)
@@ -794,7 +818,18 @@ func (s *server) handleHelpers(w http.ResponseWriter, r *http.Request) error {
 	me := who(r)
 	mine, all := []map[string]any{}, []map[string]any{}
 	names := shareNames(loadUsers(s.cfg.state))
+	// One row a device: a device lent more than once (joins that crossed) shows once, its counts together, until the
+	// first time it asks for a film removes the extra ones.
+	var devices []lent
 	for _, l := range s.lentDevices() {
+		if i := slices.IndexFunc(devices, func(x lent) bool { return x.Who == l.Who && x.Device == l.Device }); i >= 0 {
+			devices[i].Done += l.Done
+			devices[i].Seen = max(devices[i].Seen, l.Seen)
+			continue
+		}
+		devices = append(devices, l)
+	}
+	for _, l := range devices {
 		row := map[string]any{"id": l.ID, "device": l.Device, "done": l.Done, "seen": l.Seen, "who": names[l.Who]}
 		if l.Who == me {
 			mine = append(mine, row)
