@@ -696,7 +696,7 @@ func (s *server) purgeOld() {
 		}
 		if it.Deleted < time.Now().AddDate(0, 0, -days).Unix() {
 			if err := s.root.RemoveAll(trashDir + "/" + it.ID); err != nil {
-				log.Printf("trash cleanup: %v", err)
+				log.Printf("[cleanup] trash cleanup: %v", err)
 			}
 		}
 	}
@@ -2939,7 +2939,7 @@ func (s *server) handleTrick(w http.ResponseWriter, r *http.Request) error {
 			ctx, cancel := context.WithTimeout(s.life, 2*time.Hour)
 			defer cancel()
 			if _, err := s.thumbs.MakeTrick(ctx, p, st, false, nil); err != nil {
-				log.Printf("trickplay %s: %v", p, err)
+				log.Printf("[trickplay] trickplay %s: %v", p, err)
 			}
 		}()
 	}
@@ -3007,7 +3007,7 @@ func (s *server) trickNext(ctx context.Context) bool {
 		src := s.cfg.root + "/" + it.Path
 		yielded, err := s.thumbs.MakeTrick(ctx, it.Path, st, true, func(pid int, stop func()) bool { return s.watchMux(ctx, pid, src, stop) })
 		if err != nil {
-			log.Printf("trickplay %s: %v", it.Path, err)
+			log.Printf("[trickplay] trickplay %s: %v", it.Path, err)
 			trickMu.Lock()
 			Cap(trickFailed, 1000)
 			trickFailed[it.Path] = true // not tried again until V-alt restarts (or a thousand others have failed)

@@ -271,7 +271,7 @@ func newServer(cfg config) (*server, error) {
 		}
 	}
 	if cfg.requireMount && !IsMounted(cfg.root) {
-		log.Printf("%s isn't mounted: running without storage", cfg.root)
+		log.Printf("[start] %s isn't mounted: running without storage", cfg.root)
 		return s, nil
 	}
 	root, err := os.OpenRoot(cfg.root)
@@ -485,6 +485,22 @@ func (s *server) routes() http.Handler {
 // guard is the whole security boundary: who may connect, and from which page.
 func (s *server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Every change is logged, with how it ended and how long it took; a read only when it fails or is slow (a
+		// film or a zip streams for as long as it's watched or fetched, so those aren't slow). Only the route is
+		// written, never the query: that holds people's file names.
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+		w = sw
+		defer func() {
+			took := time.Since(start)
+			tag, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/"), "/"), "/")
+			streams := r.URL.Path == "/api/file" || r.URL.Path == "/api/zip" || r.URL.Path == "/api/subtitle.vtt"
+			change := r.Method != http.MethodGet && r.Method != http.MethodHead
+			failed := sw.code >= 500 || (sw.code >= 400 && sw.code != http.StatusNotFound)
+			if change || failed || (took > time.Second && !streams) {
+				log.Printf("[%s] %s %s %d in %v", tag, r.Method, r.URL.Path, sw.code, took.Round(time.Millisecond))
+			}
+		}()
 		h := w.Header()
 		h.Set("Content-Security-Policy", appCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -594,11 +610,31 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		case errors.Is(err, fs.ErrNotExist):
 			WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": "That item no longer exists."})
 		default:
-			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+			log.Printf("[%s] %s %s failed: %v", strings.TrimPrefix(r.URL.Path, "/api/"), r.Method, r.URL.Path, err)
 			WriteJSONStatus(w, http.StatusInternalServerError, map[string]string{"error": "Something went wrong on the NAS."})
 		}
 	}
 }
+
+// statusWriter remembers the status a request was answered with, for its log line. Unwrap lets streaming reach
+// the connection underneath (http.NewResponseController), and Flush passes through for answers sent in parts.
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.code = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // writeTagged lets the browser ask "has this changed?" and get a tiny answer when it hasn't.
 func writeTagged(w http.ResponseWriter, r *http.Request, v any) error {
@@ -689,6 +725,14 @@ func (s *server) background(ctx context.Context) {
 }
 
 func main() {
+	log.SetFlags(0) // journald stamps each line with the time already
+	// The jobs systemd starts (health, care, backup, netdrives, users) each end with a line saying how long they took.
+	if len(os.Args) > 1 && slices.Contains([]string{"health", "care", "backup", "netdrives", "users"}, os.Args[1]) {
+		start := time.Now()
+		defer func() {
+			log.Printf("[%s] %s finished in %v", os.Args[1], strings.Join(os.Args[2:], " "), time.Since(start).Round(time.Millisecond))
+		}()
+	}
 	if len(os.Args) > 1 && os.Args[1] == "health" {
 		RunHealth(os.Args[2:], HealthHooks{SendPush: sendPush, SendOutbox: sendOutbox, FetchSubtitles: fetchSubtitles})
 		return
@@ -702,7 +746,7 @@ func main() {
 		addr := fl.String("addr", LinksAddr, "where Tailscale Funnel sends link requests")
 		_ = fl.Parse(args)
 		srv := &http.Server{Addr: *addr, Handler: Handler(*state, *root, *opens, linkSubtitles), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
-		log.Printf("links on %s", *addr)
+		log.Printf("[links] listening on %s", *addr)
 		log.Fatal(srv.ListenAndServe())
 		return
 	}
@@ -750,10 +794,10 @@ func main() {
 	flag.Parse()
 	if cfg.dev {
 		if !strings.HasPrefix(cfg.addr, "127.0.0.1:") {
-			log.Fatal("-dev only runs on 127.0.0.1")
+			log.Fatal("[start] -dev only runs on 127.0.0.1")
 		}
 	} else if cfg.owner == "" || cfg.host == "" {
-		log.Fatal("-owner and -host are required")
+		log.Fatal("[start] -owner and -host are required")
 	}
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	_ = mime.AddExtensionType(".mjs", "text/javascript")
@@ -806,7 +850,7 @@ func main() {
 					return
 				case <-time.After(10 * time.Second):
 					if IsMounted(cfg.root) != had {
-						log.Printf("drive state changed: restarting")
+						log.Printf("[start] drive state changed: restarting")
 						os.Exit(75)
 					}
 				}
@@ -830,7 +874,7 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(shut)
 	}()
-	log.Printf("V-alt on %s", cfg.addr)
+	log.Printf("[start] V-alt on %s", cfg.addr)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
@@ -858,7 +902,7 @@ func (s *server) handleLayoutReport(w http.ResponseWriter, r *http.Request) erro
 		}
 		return v
 	}
-	log.Printf("layout: %q is wider than the screen (%d px): %q reaches %d px", clean(req.Page), req.Width, clean(req.Element), req.Right)
+	log.Printf("[layout] %q is wider than the screen (%d px): %q reaches %d px", clean(req.Page), req.Width, clean(req.Element), req.Right)
 	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
@@ -1037,7 +1081,7 @@ func (s *server) muxNext(ctx context.Context) muxStep {
 		}
 		r := muxRecord{Subs: key, At: now.Unix()}
 		if err != nil {
-			log.Printf("subtitles into %s: %v", it.Path, err)
+			log.Printf("[everywhere] subtitles into %s: %v", it.Path, err)
 			r.Error = err.Error()
 			if rec.Subs == key {
 				r.Tries = rec.Tries + 1
@@ -1076,14 +1120,14 @@ func (s *server) watchMux(ctx context.Context, pid int, src string, stop func())
 		}
 		lastDisk, lastOwn = disk, own
 		if why := s.work.PauseReason(others >= 2); why != "" {
-			log.Printf("%s: pausing (%s)", filepath.Base(src), why)
+			log.Printf("[everywhere] %s: pausing (%s)", filepath.Base(src), why)
 			// Paused, not lost: the job is frozen where it is and carries on once what paused it has passed, unless
 			// that takes longer than maxPause, when it gives up (and starts again another night).
 			if !s.pauseUntilQuiet(ctx, pid, why) {
 				stop()
 				return true
 			}
-			log.Printf("%s: carrying on", filepath.Base(src))
+			log.Printf("[everywhere] %s: carrying on", filepath.Base(src))
 			others = 0
 			lastDisk, lastOwn = diskReadBytes(part), procReadBytes(pid)
 		}
@@ -1227,7 +1271,7 @@ func (s *server) mux(ctx context.Context, p string, subs []subtitle) error {
 	if err := rw.replace(); err != nil {
 		return err
 	}
-	log.Printf("subtitles into %s: %d %s", p, len(subs), map[bool]string{true: "track", false: "tracks"}[len(subs) == 1])
+	log.Printf("[everywhere] subtitles into %s: %d %s", p, len(subs), map[bool]string{true: "track", false: "tracks"}[len(subs) == 1])
 	return nil
 }
 
@@ -1542,7 +1586,7 @@ func runUsers(args []string) {
 	units := fl.String("units", Units, "where each person's shared-folder settings are written")
 	_ = fl.Parse(args)
 	if !IsMounted(*root) {
-		log.Print("users: the drive isn't mounted; nothing to do until it is")
+		log.Print("[users] the drive isn't mounted; nothing to do until it is")
 		return
 	}
 	// Files belong to the user Vault runs as, the owner of its state folder.
@@ -1554,7 +1598,7 @@ func runUsers(args []string) {
 	uid, gid := int(sys.Uid), int(sys.Gid)
 	mk := func(p string, mode os.FileMode) {
 		if err := os.MkdirAll(p, mode); err != nil {
-			log.Printf("users: %v", err)
+			log.Printf("[users] %v", err)
 		}
 		_ = os.Chown(p, uid, gid)
 	}
@@ -1575,7 +1619,7 @@ func runUsers(args []string) {
 	want := map[string]bool{}
 	for _, m := range list {
 		if !regexp.MustCompile(`^[a-z0-9-]{1,24}$`).MatchString(m.ID) || m.Port < firstPort || m.Port > 65535 {
-			log.Printf("users: skipping a bad entry %q", m.ID)
+			log.Printf("[users] skipping a bad entry %q", m.ID)
 			continue
 		}
 		want[m.ID] = true
@@ -1625,7 +1669,7 @@ func runUsers(args []string) {
 		if have, _ := os.ReadFile(filepath.Join(dropDir, "shares.conf")); string(have) != drop {
 			_ = os.MkdirAll(dropDir, 0o755)
 			if err := WriteFileAtomic(filepath.Join(dropDir, "shares.conf"), []byte(drop), 0o644); err != nil {
-				log.Printf("users: %v", err)
+				log.Printf("[users] %v", err)
 				continue
 			}
 			dropChanged = true
@@ -1640,7 +1684,7 @@ func runUsers(args []string) {
 		access, want := AccessFile(dir), MemberAccess{Media: m.Media, Home: m.Home, Downloads: m.Media && addonsOf(*state).Downloads}
 		if have, ok := access.Load(); !ok || have != want {
 			if err := WriteJSONFile(access.Path, want, access.Perm); err != nil {
-				log.Printf("users: %v", err)
+				log.Printf("[users] %v", err)
 			}
 			_ = os.Chown(access.Path, uid, gid)
 		}
@@ -1661,7 +1705,7 @@ func runUsers(args []string) {
 		old, _ := os.ReadFile(envPath)
 		if string(old) != env || dropChanged {
 			if err := WriteFileAtomic(envPath, []byte(env), 0o644); err != nil {
-				log.Printf("users: %v", err)
+				log.Printf("[users] %v", err)
 				continue
 			}
 			systemctl("enable", "vault@"+m.ID+".service")
@@ -1691,7 +1735,7 @@ func runUsers(args []string) {
 
 func systemctl(args ...string) {
 	if err := Systemctl(args...); err != nil {
-		log.Printf("%v", err)
+		log.Printf("[systemctl] %v", err)
 	}
 }
 

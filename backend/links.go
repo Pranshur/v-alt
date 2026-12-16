@@ -315,7 +315,7 @@ func ReadOpens(dir string) map[string]int {
 func (o *linkOpens) admit(w http.ResponseWriter, r *http.Request, l Link, live []Link) bool {
 	if l.Cast {
 		if _, seen := o.castSeen.LoadOrStore(l.Token, true); !seen {
-			log.Printf("cast link opened by the TV: %s (%s)", l.Name, r.UserAgent())
+			log.Printf("[admit] cast link opened by the TV: %s (%s)", l.Name, r.UserAgent())
 		}
 		return true
 	}
@@ -485,7 +485,7 @@ func Handler(state, rootDir, opensDir string, subs Subtitles) http.Handler {
 		page := func(code int, p linkPage) {
 			// A file refused (a TV's film or subtitles, or a download): kept in the log, as nobody sees this page.
 			if strings.Contains(r.URL.Path, "/raw/") || strings.Contains(r.URL.Path, "/vtt/") {
-				log.Printf("link refused a file (%d %s): %s", code, p.Title, r.UserAgent())
+				log.Printf("[handler] link refused a file (%d %s): %s", code, p.Title, r.UserAgent())
 			}
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(code)
@@ -621,7 +621,7 @@ func Handler(state, rootDir, opensDir string, subs Subtitles) http.Handler {
 				return
 			}
 			if err := writeZip(w, root, target, name); err != nil {
-				log.Printf("links: zip of %s: %v", target, err)
+				log.Printf("[links] zip of %s: %v", target, err)
 			}
 		case info.Mode().IsRegular() && ((action == "" && !link.Dir) || action == "f"):
 			name := path.Base(target)

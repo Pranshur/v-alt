@@ -149,9 +149,9 @@ func (s *server) listenHelpers(ctx context.Context) {
 		<-ctx.Done()
 		_ = srv.Close()
 	}()
-	log.Printf("helpers' port on %s", macAddr)
+	log.Printf("[helper] helpers' port on %s", macAddr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Printf("helpers' port: %v", err)
+		log.Printf("[helper] helpers' port: %v", err)
 	}
 }
 
@@ -162,21 +162,30 @@ func (s *server) macHandler() http.Handler {
 	d := s.desk()
 	handle := func(pattern string, fn helperFn) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
 			id := s.helperFor(r)
 			if id == "" {
+				log.Printf("[helper] %s from %s: wrong key", pattern, r.RemoteAddr)
 				wrongKey()
 				http.Error(w, "Not allowed", http.StatusForbidden)
 				return
 			}
 			r = withNear(r, true) // on the home network
-			if err := fn(w, r, d, id); err != nil {
-				var he httpError
-				if errors.As(err, &he) {
-					http.Error(w, he.Msg, he.Code)
-					return
-				}
-				log.Printf("helper %s %s: %v", id, pattern, err)
-				http.Error(w, "Something went wrong", http.StatusInternalServerError)
+			sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+			err := fn(sw, r, d, id)
+			var he httpError
+			switch {
+			case err == nil:
+			case errors.As(err, &he):
+				http.Error(sw, he.Msg, he.Code)
+			default:
+				log.Printf("[helper] %s %s failed: %v", id, pattern, err)
+				http.Error(sw, "Something went wrong", http.StatusInternalServerError)
+			}
+			// Progress comes every few seconds and "nothing to do" every few minutes: those only when they fail.
+			routine := strings.HasSuffix(pattern, "progress") || strings.HasSuffix(pattern, "here") || sw.code == http.StatusNoContent
+			if !routine || sw.code >= 400 {
+				log.Printf("[helper] %s %s %d in %v", id, pattern, sw.code, time.Since(start).Round(time.Millisecond))
 			}
 		})
 	}
@@ -520,7 +529,7 @@ func (s *server) handleMacResult(w http.ResponseWriter, r *http.Request, d *help
 		return httpError{Code: http.StatusBadRequest, Msg: "The copy didn't arrive whole."}
 	}
 	if why := rw.check(r.Context(), func(before, after Probe) string { return macCheck(r.Context(), rw.tmp, before, after) }); why != "" {
-		log.Printf("helper %s: copy of %s refused: %s", id, p, why)
+		log.Printf("[helper] helper %s: copy of %s refused: %s", id, p, why)
 		return httpError{Code: http.StatusUnprocessableEntity, Msg: why}
 	}
 	np, err := rw.replaceAsMP4(0)
@@ -529,7 +538,7 @@ func (s *server) handleMacResult(w http.ResponseWriter, r *http.Request, d *help
 	}
 	d.release(id)
 	s.setHelperNow(id, nil)
-	log.Printf("plays on older Chromecast devices now (converted on the %s): %s", s.deviceName(id), np)
+	log.Printf("[helper] plays on older Chromecast devices now (converted on the %s): %s", s.deviceName(id), np)
 	WriteJSON(w, map[string]any{"ok": true, "path": np})
 	return nil
 }
@@ -621,7 +630,7 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 	}
 	if why != "" {
 		_ = os.Remove(pic)
-		log.Printf("helper %s: picture of %s refused: %s", id, p, why)
+		log.Printf("[helper] helper %s: picture of %s refused: %s", id, p, why)
 		return httpError{Code: http.StatusUnprocessableEntity, Msg: why}
 	}
 	d.mu.Lock()
@@ -649,7 +658,7 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 			if ctx.Err() == nil {
 				s.skipFilm(p, err.Error())
 			}
-			log.Printf("helper %s: finishing %s: %v", id, p, err)
+			log.Printf("[helper] helper %s: finishing %s: %v", id, p, err)
 			return
 		}
 		_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
@@ -660,7 +669,7 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 			}
 			return nil
 		})
-		log.Printf("plays on older Chromecast devices now (converted on %s): %s", device, np)
+		log.Printf("[helper] plays on older Chromecast devices now (converted on %s): %s", device, np)
 	}()
 	WriteJSON(w, map[string]any{"have": have, "done": true})
 	return nil
@@ -736,7 +745,7 @@ func (s *server) handleMacFailed(w http.ResponseWriter, r *http.Request, d *help
 	s.skipFilm(req.Path, req.Why)
 	d.release(id)
 	s.setHelperNow(id, nil)
-	log.Printf("%s couldn't convert %s: %s", s.deviceName(id), req.Path, req.Why)
+	log.Printf("[helper] %s couldn't convert %s: %s", s.deviceName(id), req.Path, req.Why)
 	WriteJSON(w, map[string]any{"ok": true})
 	return nil
 }
@@ -826,7 +835,7 @@ func (s *server) handleHelperJoin(w http.ResponseWriter, r *http.Request) error 
 	if s.life != nil {
 		helperPortOnce.Do(func() { go s.listenHelpers(s.life) })
 	}
-	log.Printf("a device was lent to the NAS: %s", l.Device)
+	log.Printf("[helperJoin] a device was lent to the NAS: %s", l.Device)
 	WriteJSON(w, map[string]any{"id": l.ID, "key": key, "lan": lan})
 	return nil
 }

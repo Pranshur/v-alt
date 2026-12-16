@@ -584,7 +584,7 @@ func (s *server) moveToMediaFolders() {
 	moved := false
 	for from, to := range old {
 		if err := s.root.MkdirAll(to, 0o755); err != nil {
-			log.Printf("media folders: %v", err)
+			log.Printf("[moveToMediaFolders] media folders: %v", err)
 			continue
 		}
 		items, err := fs.ReadDir(s.root.FS(), from)
@@ -593,11 +593,11 @@ func (s *server) moveToMediaFolders() {
 		}
 		for _, it := range items {
 			if _, err := s.root.Lstat(to + "/" + it.Name()); err == nil {
-				log.Printf("media folders: %s/%s is already in %s; left where it is", from, it.Name(), to)
+				log.Printf("[moveToMediaFolders] media folders: %s/%s is already in %s; left where it is", from, it.Name(), to)
 				continue
 			}
 			if err := s.root.Rename(from+"/"+it.Name(), to+"/"+it.Name()); err != nil {
-				log.Printf("media folders: %v", err)
+				log.Printf("[moveToMediaFolders] media folders: %v", err)
 				continue
 			}
 			moved = true
@@ -636,7 +636,7 @@ func (s *server) moveToMediaFolders() {
 			doc.Members[i].Media = doc.Members[i].Media || media[doc.Members[i].ID]
 		}
 		if err := saveUsers(s.cfg.state, doc); err != nil {
-			log.Printf("media folders: %v", err)
+			log.Printf("[moveToMediaFolders] media folders: %v", err)
 		}
 	}
 	s.mu.Unlock()
@@ -1434,19 +1434,19 @@ func (s *server) convert(ctx context.Context, p string, o convertOpts) (string, 
 		return "", errYield
 	}
 	if err != nil {
-		log.Printf("convert %s: %v", p, err)
+		log.Printf("[everywhere] convert %s: %v", p, err)
 		return "", httpError{Code: http.StatusConflict, Msg: "Repackaging didn't work for this film."}
 	}
 	// Checked before it takes the original's place: as long, with its picture and all the sound it was meant to keep.
 	if why := rw.check(ctx, func(before, after Probe) string { return SameFilm(before, after, sounds) }); why != "" {
-		log.Printf("convert %s: %s", p, why)
+		log.Printf("[everywhere] convert %s: %s", p, why)
 		return "", httpError{Code: http.StatusConflict, Msg: "The repackaged copy didn't check out, so the original was kept."}
 	}
 	np, err := rw.replaceAsMP4(o.keep)
 	if err != nil {
 		return "", err
 	}
-	log.Printf("plays everywhere now: %s", np)
+	log.Printf("[everywhere] plays everywhere now: %s", np)
 	return np, nil
 }
 
@@ -1490,7 +1490,7 @@ func (s *server) everywhereNext(ctx context.Context) bool {
 			return false // the Pi got busy, or this one was wanted on a TV now: picked up again later
 		}
 		if err != nil {
-			log.Printf("play everywhere: %s: %v", p, err)
+			log.Printf("[everywhereNext] play everywhere: %s: %v", p, err)
 		}
 		s.changeQueue(func(m map[string]asked) {
 			if err != nil {
@@ -2029,7 +2029,7 @@ func (s *server) removeRewriteLeftovers() {
 	for dir := range Dirs {
 		_ = fs.WalkDir(s.root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), ".") && slices.ContainsFunc(rewriteTemps, func(t string) bool { return strings.HasSuffix(d.Name(), t) }) {
-				log.Printf("removing a half-written copy: %s", p)
+				log.Printf("[cleanup] removing a half-written copy: %s", p)
 				_ = s.root.Remove(p)
 			}
 			return nil
@@ -2160,7 +2160,7 @@ func (s *server) handleCastReport(w http.ResponseWriter, r *http.Request) error 
 		}
 		return x
 	}
-	log.Printf("cast %s: %s on %q, code %d: %s (%s)", clip(req.Stage, 20), who, clip(req.TV, 60), req.Code, clip(req.Detail, 200), clip(path.Base(req.Path), 120))
+	log.Printf("[castReport] cast %s: %s on %q, code %d: %s (%s)", clip(req.Stage, 20), who, clip(req.TV, 60), req.Code, clip(req.Detail, 200), clip(path.Base(req.Path), 120))
 	WriteJSON(w, map[string]any{"ok": true})
 	return nil
 }
@@ -2206,7 +2206,7 @@ func (s *server) prepareForCast(ctx context.Context, p string, progress JobProgr
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
 	defer cancel()
 	fail := func(err error) (map[string]any, error) {
-		log.Printf("preparing %s for casting: %v", p, err)
+		log.Printf("[everywhere] preparing %s for casting: %v", p, err)
 		return nil, err
 	}
 	release, ok := s.work.Take(ctx)
@@ -2952,7 +2952,7 @@ func fetchSubtitles(state, mount string, now time.Time) {
 			case err.Error() == "none found":
 				res.Error = "OpenSubtitles has none for this one yet."
 			default:
-				log.Printf("subtitles for %s: %v", p, err)
+				log.Printf("[fetchSubtitles] subtitles for %s: %v", p, err)
 				res.Error = "OpenSubtitles didn't answer. Try again in a bit."
 			}
 		}
@@ -3015,7 +3015,7 @@ func (c *subsClient) fetchOne(root *os.Root, p string, size int64, lang, kind st
 			_ = root.Chown(dest, int(sys.Uid), int(sys.Gid))
 		}
 	}
-	log.Printf("subtitles: saved %s (%d downloads left today)", dest, remaining)
+	log.Printf("[subtitles] saved %s (%d downloads left today)", dest, remaining)
 	return remaining, err
 }
 

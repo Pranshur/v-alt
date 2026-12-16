@@ -556,7 +556,7 @@ func collectDrive(mountPoint string, prev Status) (d DriveStatus) {
 	if stale {
 		// The drive dropped off and came back under a new name (sda became sdb), leaving the old mount dead: every
 		// read fails. Letting go of it lets the drive be mounted again below.
-		log.Printf("%s is mounted from a drive that has gone; mounting it again", mountPoint)
+		log.Printf("[health] %s is mounted from a drive that has gone; mounting it again", mountPoint)
 		_, _ = RunCommand(UnmountLimit, "umount", "-l", mountPoint)
 		mounted = false
 	}
@@ -567,7 +567,7 @@ func collectDrive(mountPoint string, prev Status) (d DriveStatus) {
 		mounted = false
 	case !mounted && present:
 		if _, err := RunCommand(MountLimit, "mount", mountPoint); err != nil {
-			log.Printf("couldn't mount %s: %v", mountPoint, err)
+			log.Printf("[health] couldn't mount %s: %v", mountPoint, err)
 		}
 		mounted = IsMounted(mountPoint)
 		if mounted {
@@ -1004,7 +1004,7 @@ func RunHealth(args []string, hooks HealthHooks) {
 
 	if b, err := json.Marshal(tracked); err == nil {
 		if err := WriteFileAtomic(alertsPath, b, 0o644); err != nil {
-			log.Printf("saving alert state: %v", err)
+			log.Printf("[health] saving alert state: %v", err)
 		}
 	}
 	data, err := json.Marshal(st)
@@ -1018,7 +1018,7 @@ func RunHealth(args []string, hooks HealthHooks) {
 	for _, a := range toSend {
 		payload := map[string]string{"title": a.Title, "body": a.Detail, "tag": a.Key}
 		if _, err := hooks.SendPush(*state, *subject, payload, a.Level == "critical"); err != nil {
-			log.Printf("sending alert: %v", err)
+			log.Printf("[health] sending alert: %v", err)
 		}
 	}
 	hooks.SendOutbox(*state, *subject)
@@ -1029,9 +1029,9 @@ func RunHealth(args []string, hooks HealthHooks) {
 	if _, err := os.Stat(testFile); err == nil {
 		_ = os.Remove(testFile)
 		sent, err := hooks.SendPush(*state, *subject, map[string]string{"title": "V-alt alerts are on", "body": "This is how you'll hear if something's wrong with the NAS.", "tag": "test"}, false)
-		log.Printf("test alert: reached %d device(s), error: %v", sent, err)
+		log.Printf("[health] test alert: reached %d device(s), error: %v", sent, err)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		log.Printf("test alert: %v", err)
+		log.Printf("[health] test alert: %v", err)
 	}
 }
 
@@ -1231,9 +1231,9 @@ func RunCare(args []string) {
 	case "app":
 		// The installer, once V-alt is in: the Android app from the same release, for phones to get from the NAS.
 		if r, err := latestValt(); err != nil {
-			log.Printf("care: app: %v", err)
+			log.Printf("[care] app: %v", err)
 		} else if err := updateApp(*state, r); err != nil {
-			log.Printf("care: app: %v", err)
+			log.Printf("[care] app: %v", err)
 		}
 	case "eject":
 		safeStop(*state, *root, false)
@@ -1245,7 +1245,7 @@ func RunCare(args []string) {
 		// Asked from the NAS page, after updates that need it: a clean restart in a moment, so the answer gets back.
 		_, _ = RunCommand(DiskLimit, "systemd-run", "--on-active=5", "--unit=vault-restart", "systemctl", "reboot")
 	default:
-		log.Fatalf("care: unknown job %q", fl.Arg(0))
+		log.Fatalf("[care] unknown job %q", fl.Arg(0))
 	}
 }
 
@@ -1262,7 +1262,7 @@ func safeStop(state, root string, off bool) {
 		_ = Systemctl(append([]string{"start"}, with(DriveChecks, "vault.service", "vault-links.service")...)...)
 	}
 	giveUp := func(msg string, err error) {
-		log.Printf("care: letting go of the drive: %v", err)
+		log.Printf("[care] letting go of the drive: %v", err)
 		restartAll()
 		_ = Systemctl(append([]string{"start"}, NeedDrive...)...)
 		setPower("failed", msg)
@@ -1352,7 +1352,7 @@ func remount(state, root string) {
 		return
 	}
 	if _, err := RunCommand(MountLimit, "mount", root); err != nil || !IsMounted(root) {
-		log.Printf("care: mount: %v", err)
+		log.Printf("[care] mount: %v", err)
 		setPower("ejected", "The drive was found but couldn't be mounted. It may need a disk check; restarting the NAS runs one.")
 		return
 	}
@@ -1439,7 +1439,7 @@ func driveTest(state, root, kind string) {
 	dev := mainDrive(root)
 	fail := func(msg string) {
 		updateCare(state, func(c *careState) { c.Drive.Running, c.Drive.Error = "", msg })
-		log.Printf("care: drive test: %s", msg)
+		log.Printf("[care] drive test: %s", msg)
 	}
 	if dev == "" {
 		fail("The drive isn't connected.")
@@ -1488,7 +1488,7 @@ func sdBackup(state string) {
 	setSD := func(f func(c *careState)) { updateCare(state, f) }
 	fail := func(msg string) {
 		setSD(func(c *careState) { c.SD.State, c.SD.Error = "failed", msg })
-		log.Printf("care: sd backup: %s", msg)
+		log.Printf("[care] sd backup: %s", msg)
 	}
 	setSD(func(c *careState) { c.SD.State, c.SD.Started, c.SD.Error = "running", start.Unix(), "" })
 	if !IsMounted(BackupMount) {
@@ -1527,7 +1527,7 @@ func sdBackup(state string) {
 		cancel()
 		var exit *exec.ExitError
 		if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
-			log.Printf("care: sd backup: %v %s", err, Tail(string(msg), 1000))
+			log.Printf("[care] sd backup: %v %s", err, Tail(string(msg), 1000))
 			_ = os.RemoveAll(tmp)
 			fail("The copy didn't finish. The backup drive may be full or was disconnected.")
 			return
@@ -1625,7 +1625,7 @@ func checkUpdates(state string) {
 	cmd := exec.CommandContext(ctx, "apt-get", "-q", "update")
 	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		log.Printf("care: updates: check: %v %s", err, Tail(string(out), 1000))
+		log.Printf("[care] updates: check: %v %s", err, Tail(string(out), 1000))
 		updateCare(state, func(c *careState) {
 			c.Updates.Checking, c.Updates.Error = false, "The NAS couldn't reach the update servers. Check its internet connection."
 		})
@@ -1634,7 +1634,7 @@ func checkUpdates(state string) {
 	list := waitingUpdates()
 	r, verr := latestValt()
 	if verr != nil {
-		log.Printf("care: updates: V-alt: %v", verr)
+		log.Printf("[care] updates: V-alt: %v", verr)
 	}
 	updateCare(state, func(c *careState) {
 		c.Updates.Checking, c.Updates.Checked, c.Updates.Available, c.Updates.Error = false, time.Now().Unix(), list, ""
@@ -1731,7 +1731,7 @@ func installUpdates(state string) {
 	}
 	fail := func(msg, out string) {
 		updateCare(state, func(c *careState) { c.Updates.State, c.Updates.Error = "failed", msg })
-		log.Printf("care: updates: %s %s", msg, Tail(out, 1500))
+		log.Printf("[care] updates: %s %s", msg, Tail(out, 1500))
 	}
 	if out, err := runApt("update"); err != nil {
 		fail("The update list couldn't be fetched. The NAS tries again next week.", out)
@@ -1915,7 +1915,7 @@ func RunBackup(args []string) {
 	fail := func(msg string) {
 		st.State, st.Error, st.Done = "failed", msg, 0
 		n.write(BackupFile, st)
-		log.Printf("backup: %s", msg)
+		log.Printf("[backup] %s", msg)
 	}
 	if !IsMounted(*root) {
 		fail("The NAS's own drive isn't connected.")
@@ -1990,10 +1990,10 @@ func backupCopy(root, state, dest, aside string, leaveOut []string, progress fun
 		return 0, 0, errors.New("The backup drive is full. Use a bigger drive, or free some room on it.")
 	case partly(err):
 		// Some files couldn't be copied (a name the drive can't hold) or vanished while copying: the rest is done.
-		log.Printf("backup: partly: %s", Tail(errs, 2000))
+		log.Printf("[backup] partly: %s", Tail(errs, 2000))
 		return copied, max(1, strings.Count(errs, "failed:")), nil
 	default:
-		log.Printf("backup: %v: %s", err, Tail(errs, 2000))
+		log.Printf("[backup] %v: %s", err, Tail(errs, 2000))
 		return 0, 0, errors.New("The copy stopped part way. It's tried again tonight, or you can start it now.")
 	}
 }
@@ -2643,7 +2643,7 @@ func (s *server) removeRestoreLeftovers() {
 		return
 	}
 	if p := string(b); strings.HasPrefix(path.Base(p), ".vault-restoring-") {
-		log.Printf("removing a restore cut short: %s", p)
+		log.Printf("[cleanup] removing a restore cut short: %s", p)
 		_ = s.root.RemoveAll(p)
 	}
 	_ = os.Remove(filepath.Join(s.cfg.state, restoringFile))
@@ -2780,7 +2780,7 @@ func RunNetDrives(args []string) {
 		}
 	}
 	if !mounted {
-		log.Print("netdrives: the main drive isn't mounted; the drives are checked once it is")
+		log.Print("[netdrives] the main drive isn't mounted; the drives are checked once it is")
 		return
 	}
 	for i := range drives {
@@ -2806,7 +2806,7 @@ func (n *NetRoot) write(name string, v any) {
 	b, _ := json.Marshal(v)
 	p := filepath.Join(n.state, name)
 	if err := WriteFileAtomic(p, b, 0o644); err != nil {
-		log.Printf("netdrives: %v", err)
+		log.Printf("[netdrives] %v", err)
 		return
 	}
 	_ = os.Chown(p, n.uid, n.gid)
@@ -2837,7 +2837,7 @@ func (n *NetRoot) do(req NetRequest, drives []NetDrive, res NetResult) ([]NetDri
 		}
 		d.Version = v
 		if out, err := exec.Command("mount", "-t", "cifs", smbWhat(d), netTestDir, "-o", n.options(d, creds, v)).CombinedOutput(); err != nil {
-			log.Printf("netdrives: %s", out)
+			log.Printf("[netdrives] %s", out)
 			_ = os.Remove(creds)
 			return fail("The NAS couldn't open that drive.")
 		}
@@ -2922,7 +2922,7 @@ func (n *NetRoot) do(req NetRequest, drives []NetDrive, res NetResult) ([]NetDri
 		// Deleting tens of thousands of files over the network takes a while, so it runs on its own.
 		if out, err := exec.Command("systemd-run", "--unit=vault-erase-"+drives[i].ID, "--collect", "--quiet", "--nice=10",
 			"find", n.where(drives[i]), "-mindepth", "1", "-delete").CombinedOutput(); err != nil {
-			log.Printf("netdrives: erase: %v %s", err, out)
+			log.Printf("[netdrives] erase: %v %s", err, out)
 			return fail("The drive couldn't be erased.")
 		}
 		drives[i].Erasing = true
@@ -3088,7 +3088,7 @@ func (n *NetRoot) tryVersions(d NetDrive, creds string) (string, error) {
 			return "", errors.New("That drive isn't shared any more.")
 		}
 	}
-	log.Printf("netdrives: couldn't mount %s: %s", smbWhat(d), last)
+	log.Printf("[netdrives] couldn't mount %s: %s", smbWhat(d), last)
 	return "", errors.New("The NAS couldn't open that drive.")
 }
 
@@ -3139,7 +3139,7 @@ WantedBy=remote-fs.target
 	}
 	_ = Systemctl("daemon-reload")
 	if err := Systemctl("enable", "--now", unit); err != nil {
-		log.Printf("netdrives: %s: %v", unit, err)
+		log.Printf("[netdrives] %s: %v", unit, err)
 		_ = Systemctl("disable", unit)
 		_ = os.Remove(filepath.Join(n.units, unit))
 		_ = Systemctl("daemon-reload")
@@ -3481,7 +3481,7 @@ func updateApp(state string, r valtRelease) error {
 			return err
 		}
 	}
-	log.Printf("care: updates: the app is now %s", r.App.Name)
+	log.Printf("[care] updates: the app is now %s", r.App.Name)
 	return nil
 }
 
@@ -3518,7 +3518,7 @@ func upgradeValt(state string, r valtRelease) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("installer: %v %s", err, Tail(string(out), 1500))
 	}
-	log.Printf("care: updates: V-alt is now %s", r.Version)
+	log.Printf("[care] updates: V-alt is now %s", r.Version)
 	return nil
 }
 
@@ -3535,11 +3535,11 @@ func checkValt(c *careState, r valtRelease, err error) {
 func installValt(state string) (valtRelease, error) {
 	r, err := latestValt()
 	if err != nil {
-		log.Printf("care: updates: V-alt: %v", err)
+		log.Printf("[care] updates: V-alt: %v", err)
 		return r, errors.New("The NAS couldn't reach GitHub for V-alt's updates. It tries again next week.")
 	}
 	if err := updateApp(state, r); err != nil {
-		log.Printf("care: updates: the app: %v", err)
+		log.Printf("[care] updates: the app: %v", err)
 		return r, errors.New("V-alt's app didn't update. The NAS tries again next week.")
 	}
 	if !newerValt(r.Version, Version) {
@@ -3549,7 +3549,7 @@ func installValt(state string) (valtRelease, error) {
 		if errors.Is(err, errConverting) {
 			return r, err
 		}
-		log.Printf("care: updates: V-alt %s: %v", r.Version, err)
+		log.Printf("[care] updates: V-alt %s: %v", r.Version, err)
 		return r, errors.New("V-alt's update didn't install. The NAS tries again next week.")
 	}
 	return r, nil

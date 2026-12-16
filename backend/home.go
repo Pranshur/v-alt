@@ -151,13 +151,13 @@ func RunHome(args []string) {
 			log.Fatal(err)
 		}
 	}()
-	log.Printf("home on %s", *addr)
+	log.Printf("[home] home on %s", *addr)
 	<-ctx.Done()
 	shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shut)
 	h.mu.Lock() // a schedule's save, finished
-	log.Print("home stopped")
+	log.Print("[home] home stopped")
 }
 
 func (h *homeServer) save() error {

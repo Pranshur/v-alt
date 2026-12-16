@@ -145,7 +145,7 @@ func (ms *members) forLogin(login string) (member, *httputil.ReverseProxy, bool)
 				p.FlushInterval = -1 // streamed answers pass straight through
 				name := m.Name
 				p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-					log.Printf("%s's V-alt: %v", name, err)
+					log.Printf("[forLogin] %s's V-alt: %v", name, err)
 					http.Error(w, "Your space on this NAS is starting up. Try again in a minute.", http.StatusServiceUnavailable)
 				}
 				ms.proxies[m.ID] = p
@@ -477,7 +477,7 @@ func (s *server) purgeRemoved(now time.Time) {
 		switch {
 		case !now.Before(ends):
 			if err := s.root.RemoveAll(removedDir + "/" + x.Folder); err != nil {
-				log.Printf("removed people: %v", err)
+				log.Printf("[cleanup] removed people: %v", err)
 				kept = append(kept, x)
 				continue
 			}
@@ -499,7 +499,7 @@ func (s *server) purgeRemoved(now time.Time) {
 	}
 	doc.Removed = kept
 	if err := saveUsers(s.cfg.state, doc); err != nil {
-		log.Printf("removed people: %v", err)
+		log.Printf("[cleanup] removed people: %v", err)
 	}
 	if len(notes) > 0 {
 		s.addNotices(notes, push)
@@ -516,7 +516,7 @@ func (s *server) moveUsersFolder() {
 		return
 	}
 	if err := s.root.Rename("Users", usersDir); err != nil {
-		log.Printf("people's spaces: %v", err)
+		log.Printf("[moveUsersFolder] people's spaces: %v", err)
 		return
 	}
 	s.mu.Lock()
@@ -1134,11 +1134,11 @@ func outbox(state string) Doc[[]map[string]string] {
 func sendOutbox(state, subject string) {
 	msgs, _, err := outbox(state).Take()
 	if err != nil {
-		log.Printf("outbox: %v", err)
+		log.Printf("[push] %v", err)
 	}
 	for _, m := range msgs {
 		if _, err := sendPush(state, subject, m, false); err != nil {
-			log.Printf("sending %q: %v", m["title"], err)
+			log.Printf("[push] sending %q: %v", m["title"], err)
 		}
 	}
 }
@@ -1211,7 +1211,7 @@ func keepNotices(state string, ns noticeState, push []map[string]string) {
 		err = outbox(state).Update(func(q *[]map[string]string) error { *q = append(*q, push...); return nil })
 	}
 	if err != nil {
-		log.Printf("notifications: %v", err)
+		log.Printf("[notifications] %v", err)
 	}
 }
 
