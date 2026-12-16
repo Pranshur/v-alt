@@ -17,10 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"vault/helpers"
-	"vault/macjob"
-	"vault/playable"
 )
 
 // An MKV with AC-3 sound becomes an MP4 with AAC, keeping its date and its subtitles; the original goes to the Trash.
@@ -43,7 +39,7 @@ func TestPlayEverywhere(t *testing.T) {
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	_ = os.Chtimes(film, old, old)
 	ctx := context.Background()
-	if f := readFormat(ctx, film); !playable.Repackageable(f.plays()) {
+	if f := readFormat(ctx, film); !Repackageable(f.plays()) {
 		t.Fatalf("an MKV with AC-3 should need it: %+v", f)
 	}
 	s.changeQueue(func(m map[string]asked) {
@@ -58,7 +54,7 @@ func TestPlayEverywhere(t *testing.T) {
 	}
 	mp4 := filepath.Join(dir, "Film.2020.mp4")
 	f := readFormat(ctx, mp4)
-	if f.Video != "h264" || f.Audio != "aac" || playable.Repackageable(f.plays()) {
+	if f.Video != "h264" || f.Audio != "aac" || Repackageable(f.plays()) {
 		t.Fatalf("new file: %+v", f)
 	}
 	p, _ := probe(ctx, mp4)
@@ -92,7 +88,7 @@ func TestPlayEverywhereNightly(t *testing.T) {
 	}
 	s, h, root := setup(t)
 	s.work.Sensors.Night = func() bool { return true }
-	_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, everywhereNightlyFile), everywhereNightly{On: true}, 0o644)
+	_ = WriteJSONFile(filepath.Join(s.cfg.state, everywhereNightlyFile), everywhereNightly{On: true}, 0o644)
 	dir := filepath.Join(root, ".nas_movies/New 2026")
 	_ = os.MkdirAll(dir, 0o755)
 	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=10", "-f", "lavfi", "-i", "sine=duration=3",
@@ -237,7 +233,7 @@ func TestPauseResumesForItsReason(t *testing.T) {
 	s, _, _ := setup(t)
 	calmPi(s)
 	temp := func(c int) {
-		_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, "health.json"), map[string]any{"drive": map[string]any{"tempC": c}}, 0o644)
+		_ = WriteJSONFile(filepath.Join(s.cfg.state, "health.json"), map[string]any{"drive": map[string]any{"tempC": c}}, 0o644)
 	}
 	stopped := func(pid int) bool {
 		b, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
@@ -439,7 +435,7 @@ func TestPhoneHelpers(t *testing.T) {
 	if w := call("GET", "/api/helper/next", strings.Repeat("x", 64), nil); w.Code != http.StatusForbidden {
 		t.Fatalf("a key nobody lent: %d", w.Code)
 	}
-	var job macjob.Job
+	var job HelperJob
 	w := call("GET", "/api/helper/next", k1, nil)
 	_ = json.Unmarshal(w.Body.Bytes(), &job)
 	if job.Path != small || job.Rate <= 0 || job.Seconds < 2 {
@@ -467,7 +463,7 @@ func TestPhoneHelpers(t *testing.T) {
 		s.formats[key] = f
 		s.formatsMu.Unlock()
 	}
-	var job2 macjob.Job
+	var job2 HelperJob
 	_ = json.Unmarshal(call("GET", "/api/helper/next", k2, nil).Body.Bytes(), &job2)
 	if job2.Path != big {
 		t.Errorf("a second phone gets the other film: %q", job2.Path)
@@ -501,7 +497,7 @@ func TestPhoneHelpers(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	f := readFormat(context.Background(), done)
-	if ok, _, why := playable.ForCast(f.plays()); !ok {
+	if ok, _, why := ForCast(f.plays()); !ok {
 		t.Fatalf("the finished film plays on an older Chromecast: %s (%+v)", why, f)
 	}
 	if f.Audio != "aac" {

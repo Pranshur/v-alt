@@ -9,10 +9,6 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"vault/addon"
-	"vault/helpers"
-	"vault/nas"
 )
 
 // The notification trail: finished downloads, and alerts from the health check as they start and clear.
@@ -25,7 +21,7 @@ const (
 	maxNotices  = 200
 )
 
-type notice = addon.Notice
+type notice = Notice
 
 type noticeState struct {
 	Items    []notice          `json:"items"`
@@ -39,7 +35,7 @@ var noticeMu sync.Mutex
 
 func loadNotices(state string) noticeState {
 	var ns noticeState
-	helpers.ReadJSONFile(filepath.Join(state, noticesFile), &ns)
+	ReadJSONFile(filepath.Join(state, noticesFile), &ns)
 	if ns.Alerts == nil {
 		ns.Alerts = map[string]string{}
 	}
@@ -60,13 +56,13 @@ func saveNotices(state string, ns noticeState) error {
 	if err != nil {
 		return err
 	}
-	return helpers.WriteFileAtomic(filepath.Join(state, noticesFile), b, 0o600)
+	return WriteFileAtomic(filepath.Join(state, noticesFile), b, 0o600)
 }
 
 // outbox holds push messages for the health check, which may go online, to send. V-alt and each person's V-alt add
 // to it; the health check's path unit notices and takes them.
-func outbox(state string) helpers.Doc[[]map[string]string] {
-	return helpers.Doc[[]map[string]string]{Path: filepath.Join(state, outboxFile), Perm: 0o600}
+func outbox(state string) Doc[[]map[string]string] {
+	return Doc[[]map[string]string]{Path: filepath.Join(state, outboxFile), Perm: 0o600}
 }
 
 // queuePush adds messages to the outbox.
@@ -114,12 +110,12 @@ func (s *server) checkNotices(now time.Time) {
 	}
 
 	// Alerts are pushed by the health check already; here they only join the trail, and say when they clear.
-	if h, _, ok := nas.LoadStatus(s.cfg.state); ok {
+	if h, _, ok := LoadStatus(s.cfg.state); ok {
 		active, levels := map[string]string{}, map[string]string{}
 		for _, a := range h.Alerts {
 			active[a.Key], levels[a.Key] = a.Title, a.Level
 			// New, and not just back after clearing a little while ago (a drive hovering around a line).
-			if _, seen := ns.Alerts[a.Key]; !seen && now.Unix()-ns.Cleared[a.Key] >= nas.QuietAfterClear {
+			if _, seen := ns.Alerts[a.Key]; !seen && now.Unix()-ns.Cleared[a.Key] >= QuietAfterClear {
 				add(notice{Kind: "alert", Level: a.Level, Title: a.Title, Body: a.Detail, Link: "#/nas"})
 			}
 		}
@@ -128,8 +124,8 @@ func (s *server) checkNotices(now time.Time) {
 				ns.Cleared[key] = now.Unix()
 				changed = true
 				// Only a serious one's going away is said; a warning that passes just leaves.
-				if nas.AnnounceRecovery(ns.Levels[key]) {
-					t, body := nas.Recovered(key, title)
+				if AnnounceRecovery(ns.Levels[key]) {
+					t, body := Recovered(key, title)
 					add(notice{Kind: "resolved", Level: "good", Title: t, Body: body, Link: "#/nas"})
 				}
 			}
@@ -184,7 +180,7 @@ func (s *server) handleNotices(w http.ResponseWriter, r *http.Request) error {
 	if ns.Items == nil {
 		ns.Items = []notice{}
 	}
-	helpers.WriteJSON(w, map[string]any{"items": ns.Items, "unread": unread, "readUpTo": ns.ReadUpTo})
+	WriteJSON(w, map[string]any{"items": ns.Items, "unread": unread, "readUpTo": ns.ReadUpTo})
 	return nil
 }
 
@@ -198,7 +194,7 @@ func (s *server) handleNoticesRead(w http.ResponseWriter, r *http.Request) error
 	if err := saveNotices(s.cfg.state, ns); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -211,6 +207,6 @@ func (s *server) handleNoticesClear(w http.ResponseWriter, r *http.Request) erro
 	if err := saveNotices(s.cfg.state, ns); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }

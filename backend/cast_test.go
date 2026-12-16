@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"vault/install"
-	"vault/links"
 )
 
 // "Play on TV" leaves a request the TV takes once; progress from either device lets the other carry on.
@@ -174,13 +172,13 @@ func TestCastToOldChromecast(t *testing.T) {
 		}
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &link)
-	if w.Code != 200 || !strings.Contains(link.URL, ":"+install.LinksPort+"/s/") || !strings.HasSuffix(link.URL, "/raw/Old.TV.2020.mp4") || len(link.Tracks) != 2 {
+	if w.Code != 200 || !strings.Contains(link.URL, ":"+LinksPort+"/s/") || !strings.HasSuffix(link.URL, "/raw/Old.TV.2020.mp4") || len(link.Tracks) != 2 {
 		t.Fatalf("link: %d %s", w.Code, w.Body)
 	}
 	if b := get(h, "/api/links?path="+url.QueryEscape(np)).Body.String(); strings.Contains(b, "Old.TV") {
 		t.Errorf("a cast's link is listed among the person's links: %s", b)
 	}
-	pub := links.Handler(s.cfg.state, root, t.TempDir(), linkSubtitles)
+	pub := Handler(s.cfg.state, root, t.TempDir(), linkSubtitles)
 	open := func(u string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", u[strings.Index(u, "/s/"):], nil)
@@ -231,7 +229,7 @@ func TestCastLinkSubtitlesFollowThePhone(t *testing.T) {
 	// The link server runs on its own, with no language choice: English first.
 	useLanguagesOf(t.TempDir())
 	defer useLanguagesOf(s.cfg.state)
-	pub := links.Handler(s.cfg.state, root, t.TempDir(), linkSubtitles)
+	pub := Handler(s.cfg.state, root, t.TempDir(), linkSubtitles)
 	for _, tr := range link.Tracks {
 		r := httptest.NewRequest("GET", tr.URL[strings.Index(tr.URL, "/s/"):], nil)
 		rec := httptest.NewRecorder()

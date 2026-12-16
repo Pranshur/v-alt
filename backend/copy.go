@@ -7,8 +7,6 @@ import (
 	"os"
 	"path"
 	"strings"
-
-	"vault/helpers"
 )
 
 /* Copy */
@@ -19,7 +17,7 @@ func (s *server) treeSize(p string) int64 {
 		if err != nil {
 			return nil
 		}
-		if cur != p && !helpers.VisibleName(d.Name()) {
+		if cur != p && !VisibleName(d.Name()) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -36,12 +34,12 @@ func (s *server) treeSize(p string) int64 {
 }
 
 func (s *server) copyFile(src, dst string, info fs.FileInfo) error {
-	in, err := helpers.OpenRead(s.root, src)
+	in, err := OpenRead(s.root, src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := helpers.OpenFile(s.root, dst, os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := OpenFile(s.root, dst, os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
@@ -57,7 +55,7 @@ func (s *server) copyFile(src, dst string, info fs.FileInfo) error {
 
 // copyInto copies the contents of a folder. The destination folder already exists.
 func (s *server) copyInto(src, dst string) error {
-	f, err := helpers.OpenRead(s.root, src)
+	f, err := OpenRead(s.root, src)
 	if err != nil {
 		return err
 	}
@@ -67,7 +65,7 @@ func (s *server) copyInto(src, dst string) error {
 		return err
 	}
 	for _, it := range items {
-		if !helpers.VisibleName(it.Name()) {
+		if !VisibleName(it.Name()) {
 			continue
 		}
 		info, err := it.Info()
@@ -160,6 +158,6 @@ func (s *server) handleCopy(w http.ResponseWriter, r *http.Request) error {
 		copied++
 	}
 	s.changed()
-	helpers.WriteJSON(w, map[string]int{"copied": copied, "failed": failed})
+	WriteJSON(w, map[string]int{"copied": copied, "failed": failed})
 	return nil
 }

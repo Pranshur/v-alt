@@ -4,12 +4,9 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"vault/helpers"
-	"vault/lang"
 )
 
-// The languages wanted, first first: the owner's subtitle languages (NAS → Services → Subtitles), or lang.Default.
+// The languages wanted, first first: the owner's subtitle languages (NAS → Services → Subtitles), or Default.
 // The first is the one played and turned on by itself: its sound track first when a film is repackaged, its
 // subtitles on when a film starts (on the phone, the TV and the Mac helper's copies alike), and an unlabelled
 // subtitle file is taken to be in it. Every V-alt (a person's too) reads the owner's choice.
@@ -31,7 +28,7 @@ func useLanguagesOf(ownerState string) {
 	languages.file, languages.read = filepath.Join(ownerState, languagesFile), time.Time{}
 }
 
-// saveLanguages writes the owner's choice (nil for none: lang.Default) where everyone's V-alt reads it.
+// saveLanguages writes the owner's choice (nil for none: Default) where everyone's V-alt reads it.
 func saveLanguages(state string, list []string) error {
 	languages.mu.Lock()
 	languages.read = time.Time{}
@@ -39,7 +36,7 @@ func saveLanguages(state string, list []string) error {
 	if list == nil {
 		list = []string{}
 	}
-	return helpers.WriteJSONFile(filepath.Join(state, languagesFile), list, 0o644)
+	return WriteJSONFile(filepath.Join(state, languagesFile), list, 0o644)
 }
 
 func preferredLangs() []string {
@@ -48,12 +45,12 @@ func preferredLangs() []string {
 	if time.Since(languages.read) > time.Minute {
 		languages.list = nil
 		if languages.file != "" {
-			helpers.ReadJSONFile(languages.file, &languages.list)
+			ReadJSONFile(languages.file, &languages.list)
 		}
 		languages.read = time.Now()
 	}
 	if len(languages.list) == 0 {
-		return lang.Default
+		return Default
 	}
 	return languages.list
 }

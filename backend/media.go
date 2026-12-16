@@ -18,11 +18,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"vault/lang"
-
-	"vault/helpers"
-	"vault/media"
-	"vault/playable"
 )
 
 // The phone and the TV as one system: "Play on TV" leaves a request the TV picks up, and both report how far into a
@@ -75,7 +70,7 @@ func (s *server) libraryFile(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if media.Kind(p) == "" || !media.IsVideo(p) {
+	if Kind(p) == "" || !IsVideo(p) {
 		return "", httpError{Code: http.StatusBadRequest, Msg: "Only films and series from the library can be played this way."}
 	}
 	if st, err := s.root.Stat(p); err != nil || !st.Mode().IsRegular() {
@@ -103,7 +98,7 @@ const formatVersion = 3
 
 // hasInside says whether a video already carries subtitles in a language (by its code), by its format.
 func hasInside(f videoFormat, code string) bool {
-	return slices.ContainsFunc(f.Subs, func(l string) bool { return lang.Is(l, code) })
+	return slices.ContainsFunc(f.Subs, func(l string) bool { return Is(l, code) })
 }
 
 // readFormat reads a video's format from the start of the file.
@@ -141,7 +136,7 @@ func (s *server) loadFormats() {
 		return
 	}
 	s.formats = map[string]videoFormat{}
-	helpers.ReadJSONFile(filepath.Join(s.cfg.state, formatsFile), &s.formats)
+	ReadJSONFile(filepath.Join(s.cfg.state, formatsFile), &s.formats)
 }
 
 // knownFormat is a video's format if it has been read already; nothing is read now.
@@ -172,8 +167,8 @@ func (s *server) readFormatsLater(paths []string) {
 }
 
 // plays is what the video is made of, for package playable's rules.
-func (f videoFormat) plays() playable.Format {
-	return playable.Format{Container: f.Container, Video: f.Video, Tag: f.Tag, Profile: f.Profile, Audio: f.Audio, Height: f.Height}
+func (f videoFormat) plays() Format {
+	return Format{Container: f.Container, Video: f.Video, Tag: f.Tag, Profile: f.Profile, Audio: f.Audio, Height: f.Height}
 }
 
 // formatFor is a video's format, kept or read: only the start of the file, once per version of it.
@@ -192,7 +187,7 @@ func (s *server) formatFor(ctx context.Context, p string, st fs.FileInfo) videoF
 	f = readFormat(ctx, filepath.Join(s.cfg.root, p))
 	if f.Video != "" {
 		s.formatsMu.Lock()
-		helpers.Cap(s.formats, 5000)
+		Cap(s.formats, 5000)
 		s.formats[key] = f
 		// Written a little later, once for however many were read meanwhile (a whole library's, at first): not the
 		// whole file again for each one. One read just before a restart is read again after it.
@@ -201,7 +196,7 @@ func (s *server) formatFor(ctx context.Context, p string, st fs.FileInfo) videoF
 				s.formatsMu.Lock()
 				defer s.formatsMu.Unlock()
 				s.formatsSave = nil
-				_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, formatsFile), s.formats, 0o600)
+				_ = WriteJSONFile(filepath.Join(s.cfg.state, formatsFile), s.formats, 0o600)
 			})
 		}
 		s.formatsMu.Unlock()
@@ -221,10 +216,10 @@ func (s *server) handleFormat(w http.ResponseWriter, r *http.Request) error {
 	}
 	f := s.formatFor(r.Context(), p, st)
 	// Whether it plays everywhere is the NAS's to say, so the app never keeps its own copy of the rule.
-	helpers.WriteJSON(w, struct {
+	WriteJSON(w, struct {
 		videoFormat
 		Everywhere bool `json:"everywhere"`
-	}{f, playable.Everywhere(f.plays())})
+	}{f, Everywhere(f.plays())})
 	return nil
 }
 
@@ -234,7 +229,7 @@ func (s *server) handleCast(w http.ResponseWriter, r *http.Request) error {
 		Resume   *float64
 		Subtitle *string
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := s.libraryFile(req.Path)
@@ -257,10 +252,10 @@ func (s *server) handleCast(w http.ResponseWriter, r *http.Request) error {
 	data, _ := json.Marshal(c)
 	mediaMu.Lock()
 	defer mediaMu.Unlock()
-	if err := helpers.WriteFileAtomic(filepath.Join(s.cfg.state, castFile), data, 0o600); err != nil {
+	if err := WriteFileAtomic(filepath.Join(s.cfg.state, castFile), data, 0o600); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]string{"id": c.ID})
+	WriteJSON(w, map[string]string{"id": c.ID})
 	return nil
 }
 
@@ -269,14 +264,14 @@ func (s *server) handleCastPending(w http.ResponseWriter, r *http.Request) error
 	now := time.Now().Unix()
 	// Noted on the drive now and then too, so a TV is known after Vault restarts.
 	if now-s.tvSeen.Swap(now) > 60 {
-		_ = helpers.WriteFileAtomic(filepath.Join(s.cfg.state, tvSeenFile), []byte(strconv.FormatInt(now, 10)), 0o644)
+		_ = WriteFileAtomic(filepath.Join(s.cfg.state, tvSeenFile), []byte(strconv.FormatInt(now, 10)), 0o644)
 	}
 	mediaMu.Lock()
 	defer mediaMu.Unlock()
 	var c castRequest
 	b, err := os.ReadFile(filepath.Join(s.cfg.state, castFile))
 	if err != nil || json.Unmarshal(b, &c) != nil || time.Since(time.Unix(c.At, 0)) > castFor {
-		helpers.WriteJSON(w, map[string]any{"cast": nil})
+		WriteJSON(w, map[string]any{"cast": nil})
 		return nil
 	}
 	pr := s.loadProgress()[c.Path]
@@ -289,7 +284,7 @@ func (s *server) handleCastPending(w http.ResponseWriter, r *http.Request) error
 	} else if subs := subtitlesFor(s.root, c.Path); len(subs) > 0 && subs[0].Lang == preferredLang() {
 		out["subtitle"] = subs[0].Path
 	}
-	helpers.WriteJSON(w, map[string]any{"cast": out})
+	WriteJSON(w, map[string]any{"cast": out})
 	return nil
 }
 
@@ -312,24 +307,24 @@ func (s *server) handleCastStatus(w http.ResponseWriter, r *http.Request) error 
 	if t > 0 {
 		seen = time.Now().Unix() - t
 	}
-	helpers.WriteJSON(w, map[string]any{"taken": id != "" && !pending && s.castTaken.Load() == id, "pending": pending, "tvSeen": seen})
+	WriteJSON(w, map[string]any{"taken": id != "" && !pending && s.castTaken.Load() == id, "pending": pending, "tvSeen": seen})
 	return nil
 }
 
 func (s *server) handleCastTaken(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ ID string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	mediaMu.Lock()
 	defer mediaMu.Unlock()
 	var c castRequest
 	p := filepath.Join(s.cfg.state, castFile)
-	if helpers.ReadJSONFile(p, &c) && c.ID == req.ID {
+	if ReadJSONFile(p, &c) && c.ID == req.ID {
 		_ = os.Remove(p)
 		s.castTaken.Store(req.ID)
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -352,7 +347,7 @@ func (s *server) handleProgressSave(w http.ResponseWriter, r *http.Request) erro
 		Position, Duration float64
 		Device             string
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := s.libraryFile(req.Path)
@@ -382,10 +377,10 @@ func (s *server) handleProgressSave(w http.ResponseWriter, r *http.Request) erro
 	if len(list) > maxProgress {
 		list = list[:maxProgress]
 	}
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, progressFile), list, 0o600); err != nil {
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, progressFile), list, 0o600); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"watched": watched})
+	WriteJSON(w, map[string]bool{"watched": watched})
 	return nil
 }
 
@@ -407,6 +402,6 @@ func (s *server) handleProgress(w http.ResponseWriter, r *http.Request) error {
 	for i := range list {
 		list[i].ResumeAt = list[i].resumeAt()
 	}
-	helpers.WriteJSON(w, map[string]any{"items": list})
+	WriteJSON(w, map[string]any{"items": list})
 	return nil
 }

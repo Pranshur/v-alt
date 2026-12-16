@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"vault/helpers"
 )
 
 // Private: a folder behind a PIN. Its files live in the internal folder, which Files, Search, Photos, Media, previews
@@ -179,7 +177,7 @@ func (s *server) handlePrivate(w http.ResponseWriter, r *http.Request) error {
 		}
 		out["open"], out["entries"] = true, items
 	}
-	helpers.WriteJSON(w, out)
+	WriteJSON(w, out)
 	return nil
 }
 
@@ -203,7 +201,7 @@ func (s *server) handlePrivatePin(w http.ResponseWriter, r *http.Request) error 
 	s.priv.mu.Lock()
 	s.priv.keys = nil // every open copy locks
 	s.priv.mu.Unlock()
-	helpers.WriteJSON(w, map[string]string{"key": s.newPrivateKey()})
+	WriteJSON(w, map[string]string{"key": s.newPrivateKey()})
 	return nil
 }
 
@@ -215,7 +213,7 @@ func (s *server) handlePrivateUnlock(w http.ResponseWriter, r *http.Request) err
 	if err := s.checkPin(req.Pin); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]string{"key": s.newPrivateKey()})
+	WriteJSON(w, map[string]string{"key": s.newPrivateKey()})
 	return nil
 }
 
@@ -225,7 +223,7 @@ func (s *server) handlePrivateLock(w http.ResponseWriter, r *http.Request) error
 		delete(s.priv.keys, k)
 		s.priv.mu.Unlock()
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -322,7 +320,7 @@ func (s *server) handlePrivateOut(w http.ResponseWriter, r *http.Request) error 
 	}
 	s.mu.Unlock()
 	s.changed()
-	helpers.WriteJSON(w, map[string]int{"done": done, "failed": failed})
+	WriteJSON(w, map[string]int{"done": done, "failed": failed})
 	return nil
 }
 
@@ -335,5 +333,5 @@ func (s *server) handlePrivateFile(w http.ResponseWriter, r *http.Request) error
 	if err != nil || p == privateDir {
 		return errBadPath
 	}
-	return serveFile(w, r, s.root, p, helpers.ForPrivate)
+	return serveFile(w, r, s.root, p, ForPrivate)
 }

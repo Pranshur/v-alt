@@ -17,11 +17,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"vault/media"
-	"vault/workload"
-
-	"vault/helpers"
-	"vault/playable"
 )
 
 // Writing a video again beside itself and swapping it in, as V-alt does to make a film play everywhere, to get it
@@ -30,8 +25,8 @@ import (
 // overnight stepping aside whenever the Pi or the drive is wanted), and the checked copy put in the original's place.
 
 // probe reads a video with ffprobe, gently.
-func probe(ctx context.Context, file string) (playable.Probe, error) {
-	return playable.Read(ctx, workload.Command(workload.Idle, "ffprobe"), file)
+func probe(ctx context.Context, file string) (Probe, error) {
+	return Read(ctx, Command(Idle, "ffprobe"), file)
 }
 
 // roomFor says whether the drive holding dir has room for a copy of size bytes, keeping freeMargin free.
@@ -60,9 +55,9 @@ type ffmpegRun struct {
 // runFFmpeg runs ffmpeg with these arguments. Overnight it takes only what nothing else wants; with someone waiting,
 // a fair share. It returns errYield if it stepped aside, or ffmpeg's error with the end of what it said.
 func (s *server) runFFmpeg(ctx context.Context, args []string, r ffmpegRun) error {
-	cmd := workload.Command(workload.Background, append([]string{"ffmpeg"}, args...)...)
+	cmd := Command(Background, append([]string{"ffmpeg"}, args...)...)
 	if r.yield {
-		cmd = workload.Command(workload.Idle, append([]string{"ffmpeg"}, args...)...)
+		cmd = Command(Idle, append([]string{"ffmpeg"}, args...)...)
 	}
 	job, stop := context.WithCancel(ctx)
 	defer stop()
@@ -112,7 +107,7 @@ func (s *server) runFFmpeg(ctx context.Context, args []string, r ffmpegRun) erro
 		return errYield
 	}
 	if err != nil {
-		return fmt.Errorf("ffmpeg: %v %s", err, helpers.Tail(strings.TrimSpace(errOut.String()), 300))
+		return fmt.Errorf("ffmpeg: %v %s", err, Tail(strings.TrimSpace(errOut.String()), 300))
 	}
 	return nil
 }
@@ -124,11 +119,11 @@ func (s *server) runFFmpeg(ctx context.Context, args []string, r ffmpegRun) erro
 // taking the Mac's copy) goes through it.
 type rewrite struct {
 	s      *server
-	p      string         // the film, from the drive's top
-	src    string         // the film on disk
-	info   os.FileInfo    // the film as it was when the rewrite began
-	before playable.Probe // what it held then
-	tmp    string         // the copy, beside it
+	p      string      // the film, from the drive's top
+	src    string      // the film on disk
+	info   os.FileInfo // the film as it was when the rewrite began
+	before Probe       // what it held then
+	tmp    string      // the copy, beside it
 }
 
 // Copies being written beside their films, by kind; any found at start were cut short.
@@ -195,7 +190,7 @@ func (rw *rewrite) receive(body io.Reader, length int64) error {
 
 // check reads the copy and asks ok whether it's right, given the film as it was and the copy; ok says what's
 // wrong, or "".
-func (rw *rewrite) check(ctx context.Context, ok func(before, after playable.Probe) string) string {
+func (rw *rewrite) check(ctx context.Context, ok func(before, after Probe) string) string {
 	after, err := probe(ctx, rw.tmp)
 	if err != nil {
 		return "The copy couldn't be read."
@@ -243,7 +238,7 @@ func (rw *rewrite) replaceAsMP4(keep int) (string, error) {
 
 // removeRewriteLeftovers deletes copies a power cut or freeze left half-written beside films.
 func (s *server) removeRewriteLeftovers() {
-	for dir := range media.Dirs {
+	for dir := range Dirs {
 		_ = fs.WalkDir(s.root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasPrefix(d.Name(), ".") && slices.ContainsFunc(rewriteTemps, func(t string) bool { return strings.HasSuffix(d.Name(), t) }) {
 				log.Printf("removing a half-written copy: %s", p)

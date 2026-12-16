@@ -8,9 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"vault/links"
-
-	"vault/helpers"
 )
 
 /* Records that follow a file when it moves */
@@ -54,7 +51,7 @@ func (s *server) moveRecords(ms []move) {
 		s.changeQueue(func(m map[string]asked) { followMoves(m, ms) })
 	}
 	if skip := s.macSkipped(); followMoves(skip, ms) {
-		_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, macSkipFile), skip, 0o644)
+		_ = WriteJSONFile(filepath.Join(s.cfg.state, macSkipFile), skip, 0o644)
 	}
 	if records := s.loadMux(); followMoves(records, ms) {
 		s.saveMux(records)
@@ -68,7 +65,7 @@ func followMoves[V any](m map[string]V, ms []move) bool {
 	for _, mv := range ms {
 		var hit []string
 		for p := range m {
-			if helpers.Under(p, mv.From) {
+			if Under(p, mv.From) {
 				hit = append(hit, p)
 			}
 		}
@@ -96,14 +93,14 @@ func (s *server) moveProgress(ms []move) {
 	changed := false
 	for _, m := range ms {
 		for i := range list {
-			if m.To != "" && helpers.Under(list[i].Path, m.From) {
+			if m.To != "" && Under(list[i].Path, m.From) {
 				list[i].Path = m.To + strings.TrimPrefix(list[i].Path, m.From)
 				changed = true
 			}
 		}
 	}
 	if changed {
-		_ = helpers.WriteJSONFile(pf, list, 0o600)
+		_ = WriteJSONFile(pf, list, 0o600)
 	}
 }
 
@@ -117,14 +114,14 @@ func (s *server) followShares(ms []move) {
 	sharesChanged := false
 	for _, m := range ms {
 		if m.To == "" {
-			gone := func(p string) bool { return helpers.Under(p, m.From) }
+			gone := func(p string) bool { return Under(p, m.From) }
 			if kept := slices.DeleteFunc(doc.Shares, func(sh share) bool { return gone(sh.Source()) }); len(kept) != len(doc.Shares) {
 				doc.Shares, sharesChanged = kept, true
 			}
 			continue
 		}
 		for i := range doc.Shares {
-			if src := doc.Shares[i].Source(); helpers.Under(src, m.From) {
+			if src := doc.Shares[i].Source(); Under(src, m.From) {
 				doc.Shares[i].Path = m.To + strings.TrimPrefix(src, m.From)
 				sharesChanged = true
 			}
@@ -134,9 +131,9 @@ func (s *server) followShares(ms []move) {
 		_ = saveUsers(s.cfg.state, doc)
 	}
 	touched := func(l shareLink) bool {
-		return slices.ContainsFunc(ms, func(m move) bool { return helpers.Under(l.Path, m.From) })
+		return slices.ContainsFunc(ms, func(m move) bool { return Under(l.Path, m.From) })
 	}
-	if slices.ContainsFunc(links.Load(s.cfg.state), touched) {
+	if slices.ContainsFunc(Load(s.cfg.state), touched) {
 		_ = changeLinks(s.cfg.state, func(list []shareLink) ([]shareLink, error) { return followLinks(list, ms), nil })
 	}
 }
@@ -145,11 +142,11 @@ func (s *server) followShares(ms []move) {
 func followLinks(list []shareLink, ms []move) []shareLink {
 	for _, m := range ms {
 		if m.To == "" {
-			list = slices.DeleteFunc(list, func(l shareLink) bool { return helpers.Under(l.Path, m.From) })
+			list = slices.DeleteFunc(list, func(l shareLink) bool { return Under(l.Path, m.From) })
 			continue
 		}
 		for i := range list {
-			if helpers.Under(list[i].Path, m.From) {
+			if Under(list[i].Path, m.From) {
 				list[i].Path = m.To + strings.TrimPrefix(list[i].Path, m.From)
 				list[i].Name = path.Base(list[i].Path)
 			}
@@ -164,7 +161,7 @@ func movesAnswer(w http.ResponseWriter, answer map[string]any, ms []move) {
 		ms = []move{}
 	}
 	answer["moves"] = ms
-	helpers.WriteJSON(w, answer)
+	WriteJSON(w, answer)
 }
 
 // answerWriter keeps a copy of a (small) answer as it's sent, to read the moves in it.

@@ -15,8 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"vault/install"
-	"vault/links"
 )
 
 // A link opens just what it names, read-only, until it runs out or is stopped; nothing else on the drive is reachable.
@@ -34,13 +32,13 @@ func TestShareLinks(t *testing.T) {
 	var made struct{ URL, Token string }
 	w := post(h, "/api/links", `{"path":"Trip","hours":24}`)
 	_ = json.Unmarshal(w.Body.Bytes(), &made)
-	if w.Code != 200 || !strings.HasPrefix(made.URL, "https://"+host+":"+install.LinksPort+"/s/") || len(made.Token) != 22 {
+	if w.Code != 200 || !strings.HasPrefix(made.URL, "https://"+host+":"+LinksPort+"/s/") || len(made.Token) != 22 {
 		t.Fatalf("make: %d %s", w.Code, w.Body.String())
 	}
 	if b := get(h, "/api/links?path=Trip").Body.String(); !strings.Contains(b, made.Token) {
 		t.Errorf("listed: %s", b)
 	}
-	pub := links.Handler(s.cfg.state, root, t.TempDir(), linkSubtitles)
+	pub := Handler(s.cfg.state, root, t.TempDir(), linkSubtitles)
 	open := func(p string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		pub.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
@@ -75,7 +73,7 @@ func TestShareLinks(t *testing.T) {
 		t.Errorf("file page: %s", b)
 	}
 	// Expired, and stopped.
-	list := links.Load(s.cfg.state)
+	list := Load(s.cfg.state)
 	list[1].Expires = time.Now().Add(-time.Minute).Unix()
 	seedLinks(s.cfg.state, list)
 	if open("/s/"+one.Token).Code != http.StatusGone {
@@ -101,7 +99,7 @@ func TestShareLinks(t *testing.T) {
 		}
 		return 200
 	}
-	if mk(`{"path":"Docs","hours":24}`) != 200 || links.Load(s.cfg.state)[len(links.Load(s.cfg.state))-1].Path != ".nas_users/asha/Docs" {
+	if mk(`{"path":"Docs","hours":24}`) != 200 || Load(s.cfg.state)[len(Load(s.cfg.state))-1].Path != ".nas_users/asha/Docs" {
 		t.Error("Asha links his own folder")
 	}
 	if mk(`{"path":"Shared/Family","hours":24}`) == 200 || mk(`{"path":".nas_movies","hours":24}`) == 200 {
@@ -116,7 +114,7 @@ func TestLinkLimits(t *testing.T) {
 	var made struct{ Token string }
 	_ = json.Unmarshal(post(h, "/api/links", `{"path":"notes.txt","hours":24,"opens":1}`).Body.Bytes(), &made)
 	opens := t.TempDir()
-	pub := links.Handler(s.cfg.state, root, opens, linkSubtitles)
+	pub := Handler(s.cfg.state, root, opens, linkSubtitles)
 	visit := func(p string, cookies []*http.Cookie) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", p, nil)
 		for _, c := range cookies {
@@ -145,7 +143,7 @@ func TestLinkLimits(t *testing.T) {
 	if w := post(h, "/api/links/change", `{"token":"`+made.Token+`","opens":5,"hours":720}`); w.Code != 200 {
 		t.Fatalf("change: %d %s", w.Code, w.Body.String())
 	}
-	if l := links.Load(s.cfg.state)[0]; l.MaxOpens != 5 || l.Expires < time.Now().Add(700*time.Hour).Unix() {
+	if l := Load(s.cfg.state)[0]; l.MaxOpens != 5 || l.Expires < time.Now().Add(700*time.Hour).Unix() {
 		t.Errorf("changed: %+v", l)
 	}
 	if visit("/s/"+made.Token, nil).Code != 200 {
@@ -168,13 +166,13 @@ func TestLinkStatusAndBadges(t *testing.T) {
 	if b := get(h, "/api/shared-paths").Body.String(); !strings.Contains(b, `"people":["Trip"]`) || !strings.Contains(b, `"links":["Trip/a.jpg"]`) {
 		t.Errorf("shared paths: %s", b)
 	}
-	pub := links.Handler(s.cfg.state, root, s.cfg.opens, linkSubtitles)
+	pub := Handler(s.cfg.state, root, s.cfg.opens, linkSubtitles)
 	w := httptest.NewRecorder()
 	pub.ServeHTTP(w, httptest.NewRequest("GET", "/s/"+made.Token, nil))
 	if b := get(h, "/api/links").Body.String(); !strings.Contains(b, `"usedUp":true`) || !strings.Contains(b, `"opens":1`) {
 		t.Errorf("used up: %s", b)
 	}
-	list := links.Load(s.cfg.state)
+	list := Load(s.cfg.state)
 	list[0].Expires = time.Now().Add(-time.Hour).Unix()
 	seedLinks(s.cfg.state, list)
 	if b := get(h, "/api/links").Body.String(); !strings.Contains(b, `"expired":true`) {
@@ -187,10 +185,10 @@ func TestLinkStatusAndBadges(t *testing.T) {
 	if b := get(h, "/api/links").Body.String(); !strings.Contains(b, `"expired":false`) || !strings.Contains(b, `"usedUp":false`) {
 		t.Errorf("changing it brings it back: %s", b)
 	}
-	list = links.Load(s.cfg.state)
+	list = Load(s.cfg.state)
 	list[0].Expires = time.Now().Add(-31 * 24 * time.Hour).Unix()
 	seedLinks(s.cfg.state, list)
-	if get(h, "/api/links"); len(links.Load(s.cfg.state)) != 0 {
+	if get(h, "/api/links"); len(Load(s.cfg.state)) != 0 {
 		t.Error("a month after ending, it's tidied away")
 	}
 	// The recipient's folder page: its size, and a download on each tile.
@@ -213,7 +211,7 @@ func TestMemberCastLinksReachLinkServer(t *testing.T) {
 		{Token: "cast-token-0000000000a", Path: ".nas_movies/Film/Film.mp4", Cast: true, Expires: time.Now().Add(time.Hour).Unix()},
 		{Token: "share-token-000000000b", Path: "Documents/tax.pdf", Expires: time.Now().Add(time.Hour).Unix()},
 	})
-	got := links.MembersCast(state)
+	got := MembersCast(state)
 	if len(got) != 1 || got[0].Token != "cast-token-0000000000a" {
 		t.Fatalf("found %+v", got)
 	}
@@ -221,7 +219,7 @@ func TestMemberCastLinksReachLinkServer(t *testing.T) {
 
 // seedLinks puts list in state's links file as it is, for a test to start from.
 func seedLinks(state string, list []shareLink) {
-	_ = links.Doc(state).Update(func(l *[]shareLink) error { *l = list; return nil })
+	_ = LinkDoc(state).Update(func(l *[]shareLink) error { *l = list; return nil })
 }
 
 // Links made at once are all kept, and what's over is tidied away whenever the links change.
@@ -244,7 +242,7 @@ func TestLinkStoreKeepsEveryChange(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	list := links.Load(state)
+	list := Load(state)
 	if len(list) != 21 {
 		t.Fatalf("kept %d links, want the 20 made and the one only just ended", len(list))
 	}

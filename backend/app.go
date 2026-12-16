@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"vault/helpers"
 )
 
 // The Android app: Vault's pages with VLC built in. Its newest APK sits in the state folder, fetched from V-alt's
@@ -41,7 +39,7 @@ func (s *server) handleApp(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpError{Code: http.StatusNotFound, Msg: "The app isn't on this NAS yet."}
 	}
-	helpers.WriteJSON(w, a)
+	WriteJSON(w, a)
 	return nil
 }
 

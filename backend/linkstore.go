@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"time"
-
-	"vault/links"
 )
 
 // The owner-side link store: this V-alt's links (links.json in its state folder), which the link server serves. Every
@@ -27,7 +25,7 @@ func linkOver(now time.Time) func(shareLink) bool {
 // changeLinks reads the links in state, without those over, lets change alter them, and writes them back, all under
 // the file's lock. If change returns an error, nothing is written.
 func changeLinks(state string, change func([]shareLink) ([]shareLink, error)) error {
-	return links.Doc(state).Update(func(list *[]shareLink) error {
+	return LinkDoc(state).Update(func(list *[]shareLink) error {
 		out, err := change(slices.DeleteFunc(*list, linkOver(time.Now())))
 		if err != nil {
 			return err

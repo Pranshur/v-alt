@@ -14,12 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"vault/lang"
-	"vault/workload"
-
-	"vault/helpers"
-	"vault/media"
-	"vault/playable"
 )
 
 // Subtitles inside a video, as text: the player draws them itself, so their size and colour are the viewer's
@@ -44,11 +38,11 @@ func insideText(ctx context.Context, file string) ([]insideTrack, error) {
 	var out []insideTrack
 	seen := map[string]bool{}
 	for _, st := range pr.Streams {
-		if st.CodecType != "subtitle" || !playable.TextSubtitle(st.CodecName) {
+		if st.CodecType != "subtitle" || !TextSubtitle(st.CodecName) {
 			continue
 		}
 		code, label := "und", "Subtitles"
-		if c, name, ok := lang.Of(st.Tags["language"]); ok {
+		if c, name, ok := Of(st.Tags["language"]); ok {
 			code, label = c, name
 		}
 		title := strings.TrimSuffix(st.Title(), muxSuffix)
@@ -122,13 +116,13 @@ func (s *server) insideVTT(ctx context.Context, p string, index int, slow bool) 
 		args = append(args, "-readrate", "6")
 	}
 	args = append(args, "-i", filepath.Join(s.cfg.root, p), "-map", fmt.Sprintf("0:%d", index), "-f", "webvtt", "-")
-	cmd := workload.Command(workload.Idle, args...)
+	cmd := Command(Idle, args...)
 	b, err := exec.CommandContext(ctx, cmd[0], cmd[1:]...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("couldn't read the subtitles inside the video: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err == nil {
-		_ = helpers.WriteFileAtomic(cache, b, 0o644)
+		_ = WriteFileAtomic(cache, b, 0o644)
 	}
 	return b, nil
 }
@@ -138,7 +132,7 @@ func (s *server) insideVTT(ctx context.Context, p string, index int, slow bool) 
 func (s *server) warmInside(ctx context.Context) bool {
 	now := time.Now()
 	for _, it := range s.library() {
-		if it.Kind != "video" || media.Kind(it.Path) == "" || now.Sub(time.Unix(it.MTime, 0)) < 10*time.Minute {
+		if it.Kind != "video" || Kind(it.Path) == "" || now.Sub(time.Unix(it.MTime, 0)) < 10*time.Minute {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)

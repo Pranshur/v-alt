@@ -19,7 +19,7 @@ app/local.properties
 *.key
 *.env
 !deploy.env.example
-!backend/install/profile.env
+!backend/profile.env
 signing*.properties
 local.properties
 *.log

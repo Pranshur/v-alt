@@ -14,10 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"vault/helpers"
-	"vault/media"
-	"vault/nas"
 )
 
 // Getting files back from the backup: a file's or folder's copies on the backup drive (the latest, and the ones a
@@ -36,10 +32,10 @@ type backupVersion struct {
 
 // openBackup is the backup's folder on the backup drive, read-only, or an error if there's no backup drive.
 func openBackup() (*os.Root, error) {
-	if !nas.BackupMounted() {
+	if !BackupMounted() {
 		return nil, errors.New("The backup drive isn't connected.")
 	}
-	return os.OpenRoot(filepath.Join(nas.BackupMount, nas.BackupDir))
+	return os.OpenRoot(filepath.Join(BackupMount, BackupDir))
 }
 
 // asideTimes lists the nights things were set aside, newest first.
@@ -72,11 +68,11 @@ func (s *server) handleBackupVersions(w http.ResponseWriter, r *http.Request) er
 	}
 	b, err := openBackup()
 	if err != nil {
-		helpers.WriteJSON(w, map[string]any{"available": false, "error": err.Error()})
+		WriteJSON(w, map[string]any{"available": false, "error": err.Error()})
 		return nil
 	}
 	defer b.Close()
-	last := nas.LoadBackupState(s.cfg.state).Last
+	last := LoadBackupState(s.cfg.state).Last
 	versions := []backupVersion{}
 	if st, err := b.Lstat("Files/" + p); err == nil {
 		versions = append(versions, backupVersion{At: last, Size: st.Size(), MTime: st.ModTime().Unix(), Dir: st.IsDir()})
@@ -87,7 +83,7 @@ func (s *server) handleBackupVersions(w http.ResponseWriter, r *http.Request) er
 		}
 	}
 	_, here := s.root.Lstat(p)
-	helpers.WriteJSON(w, map[string]any{"available": true, "versions": versions, "onNAS": here == nil, "leftOut": backupLeftOut(s, p)})
+	WriteJSON(w, map[string]any{"available": true, "versions": versions, "onNAS": here == nil, "leftOut": backupLeftOut(s, p)})
 	return nil
 }
 
@@ -95,13 +91,13 @@ func (s *server) handleBackupVersions(w http.ResponseWriter, r *http.Request) er
 func backupLeftOut(s *server, p string) string {
 	top, _, _ := strings.Cut(p, "/")
 	switch {
-	case top == media.MoviesDir || top == media.ShowsDir:
+	case top == MoviesDir || top == ShowsDir:
 		return "Films and series aren't backed up: they can be downloaded again."
 	case s.netDriveFolder(top):
 		return "This is on a network drive, which isn't part of the backup."
 	}
 	for _, m := range loadMembers(s.cfg.state) {
-		if m.NoBackup && (p == helpers.SpaceOf(m.ID) || strings.HasPrefix(p, helpers.SpaceOf(m.ID)+"/")) {
+		if m.NoBackup && (p == SpaceOf(m.ID) || strings.HasPrefix(p, SpaceOf(m.ID)+"/")) {
 			return m.Name + "'s files are left out of the backup, as set in People."
 		}
 	}
@@ -110,7 +106,7 @@ func backupLeftOut(s *server, p string) string {
 
 func (s *server) handleBackupRestore(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Path, Version string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := safePath(req.Path)
@@ -133,11 +129,11 @@ func (s *server) handleBackupRestore(w http.ResponseWriter, r *http.Request) err
 	when := time.Now()
 	if req.Version != "" {
 		when = time.Unix(asideAt(req.Version), 0)
-	} else if last := nas.LoadBackupState(s.cfg.state).Last; last > 0 {
+	} else if last := LoadBackupState(s.cfg.state).Last; last > 0 {
 		when = time.Unix(last, 0)
 	}
-	dest, id := s.restoreDest(p, when), helpers.RandomID()
-	if started, _ := s.restoring.Start(s.life, id, map[string]any{"dest": dest}, func(ctx context.Context, progress helpers.JobProgress) (map[string]any, error) {
+	dest, id := s.restoreDest(p, when), RandomID()
+	if started, _ := s.restoring.Start(s.life, id, map[string]any{"dest": dest}, func(ctx context.Context, progress JobProgress) (map[string]any, error) {
 		defer b.Close()
 		defer s.changed()
 		return nil, s.restore(ctx, b, src, dest, progress)
@@ -145,12 +141,12 @@ func (s *server) handleBackupRestore(w http.ResponseWriter, r *http.Request) err
 		b.Close()
 		return httpError{Code: http.StatusConflict, Msg: "Something is being restored already. Try again when it's done."}
 	}
-	helpers.WriteJSON(w, map[string]string{"id": id, "dest": dest})
+	WriteJSON(w, map[string]string{"id": id, "dest": dest})
 	return nil
 }
 
 func (s *server) handleBackupRestoreState(w http.ResponseWriter, r *http.Request) error {
-	helpers.WriteJSON(w, s.restoring.Status(r.URL.Query().Get("id")))
+	WriteJSON(w, s.restoring.Status(r.URL.Query().Get("id")))
 	return nil
 }
 
@@ -180,7 +176,7 @@ func (s *server) restoreDest(p string, when time.Time) string {
 
 // restore copies from the backup into a hidden folder beside the destination, then moves it into place, so a
 // restore that fails part way leaves nothing half-made.
-func (s *server) restore(ctx context.Context, b *os.Root, src, dest string, progress helpers.JobProgress) error {
+func (s *server) restore(ctx context.Context, b *os.Root, src, dest string, progress JobProgress) error {
 	var total, done int64
 	_ = fs.WalkDir(b.FS(), src, func(_ string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {
@@ -197,7 +193,7 @@ func (s *server) restore(ctx context.Context, b *os.Root, src, dest string, prog
 			return errors.New("The folder it was in couldn't be made again.")
 		}
 	}
-	tmp := path.Join(parent, ".vault-restoring-"+helpers.RandomID())
+	tmp := path.Join(parent, ".vault-restoring-"+RandomID())
 	// Noted, so a power cut mid-restore doesn't leave the half-made copy on the drive for good.
 	_ = os.WriteFile(filepath.Join(s.cfg.state, restoringFile), []byte(tmp), 0o600)
 	defer os.Remove(filepath.Join(s.cfg.state, restoringFile))
@@ -270,7 +266,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 func (s *server) handleBackupDeleted(w http.ResponseWriter, r *http.Request) error {
 	b, err := openBackup()
 	if err != nil {
-		helpers.WriteJSON(w, map[string]any{"available": false, "items": []any{}})
+		WriteJSON(w, map[string]any{"available": false, "items": []any{}})
 		return nil
 	}
 	defer b.Close()
@@ -317,12 +313,12 @@ func (s *server) handleBackupDeleted(w http.ResponseWriter, r *http.Request) err
 			return nil
 		})
 	}
-	helpers.WriteJSON(w, map[string]any{"available": true, "items": items})
+	WriteJSON(w, map[string]any{"available": true, "items": items})
 	return nil
 }
 
 func (s *server) handleCare(w http.ResponseWriter, r *http.Request) error {
-	helpers.WriteJSON(w, map[string]any{"care": nas.LoadCare(s.cfg.state), "backupDrive": nas.BackupMounted(), "autoUpdates": nas.AutoUpdates(s.cfg.state), "updateSchedule": updateScheduleView(s.cfg.state), "schedule": scheduleView(s.cfg.state, nas.LoadSchedule(s.cfg.state))})
+	WriteJSON(w, map[string]any{"care": LoadCare(s.cfg.state), "backupDrive": BackupMounted(), "autoUpdates": AutoUpdates(s.cfg.state), "updateSchedule": updateScheduleView(s.cfg.state), "schedule": scheduleView(s.cfg.state, LoadSchedule(s.cfg.state))})
 	return nil
 }
 
@@ -333,10 +329,10 @@ func (s *server) handleBackupSchedule(w http.ResponseWriter, r *http.Request) er
 		FilesAt, SystemAt, CheckAt    *int
 		FilesMin, SystemMin, CheckMin *int
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	sc := nas.LoadSchedule(s.cfg.state)
+	sc := LoadSchedule(s.cfg.state)
 	for _, c := range []struct {
 		to *string
 		v  string
@@ -344,7 +340,7 @@ func (s *server) handleBackupSchedule(w http.ResponseWriter, r *http.Request) er
 		if c.v == "" {
 			continue
 		}
-		if nas.SchedulePeriod[c.v] == 0 {
+		if SchedulePeriod[c.v] == 0 {
 			return httpError{Code: http.StatusBadRequest, Msg: "Pick daily, weekly or monthly."}
 		}
 		*c.to = c.v
@@ -378,17 +374,17 @@ func (s *server) handleBackupSchedule(w http.ResponseWriter, r *http.Request) er
 	if _, err := time.LoadLocation(req.Zone); req.Zone != "" && err == nil {
 		sc.Zone = req.Zone
 	}
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, nas.ScheduleFile), sc, 0o644); err != nil {
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, ScheduleFile), sc, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, scheduleView(s.cfg.state, sc))
+	WriteJSON(w, scheduleView(s.cfg.state, sc))
 	return nil
 }
 
 // scheduleView is the schedule with when each job runs next, for the Backup page.
-func scheduleView(state string, sc nas.BackupSchedule) map[string]any {
+func scheduleView(state string, sc BackupSchedule) map[string]any {
 	now := time.Now()
-	bk, care := nas.LoadBackupState(state), nas.LoadCare(state)
+	bk, care := LoadBackupState(state), LoadCare(state)
 	return map[string]any{"files": sc.Files, "system": sc.System, "check": sc.Check, "filesAt": sc.FilesAt, "systemAt": sc.SystemAt, "checkAt": *sc.CheckAt, "filesMin": sc.FilesMin, "systemMin": sc.SystemMin, "checkMin": sc.CheckMin, "zone": sc.Zone,
 		"next": map[string]int64{
 			"files":  sc.NextRun(bk.Last, sc.Files, sc.FilesAt, sc.FilesMin, now).Unix(),
@@ -399,8 +395,8 @@ func scheduleView(state string, sc nas.BackupSchedule) map[string]any {
 
 // updateScheduleView is when updates run, and next, for the NAS page.
 func updateScheduleView(state string) map[string]any {
-	st := nas.LoadUpdateSettings(state)
-	return map[string]any{"every": st.Every, "at": st.At, "min": st.Min, "next": nas.NextUpdate(state, time.Now()).Unix()}
+	st := LoadUpdateSettings(state)
+	return map[string]any{"every": st.Every, "at": st.At, "min": st.Min, "next": NextUpdate(state, time.Now()).Unix()}
 }
 
 // handleCareSettings changes how updates run: on their own or not, how often and at what time.
@@ -410,15 +406,15 @@ func (s *server) handleCareSettings(w http.ResponseWriter, r *http.Request) erro
 		Every       *string
 		At, Min     *int
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	if req.AutoUpdates == nil && req.Every == nil && req.At == nil && req.Min == nil {
 		return httpError{Code: http.StatusBadRequest, Msg: "That setting wasn't understood."}
 	}
-	st := nas.LoadUpdateSettings(s.cfg.state)
+	st := LoadUpdateSettings(s.cfg.state)
 	if req.Every != nil {
-		if nas.SchedulePeriod[*req.Every] == 0 {
+		if SchedulePeriod[*req.Every] == 0 {
 			return httpError{Code: http.StatusBadRequest, Msg: "That schedule wasn't understood."}
 		}
 		st.Every = *req.Every
@@ -438,10 +434,10 @@ func (s *server) handleCareSettings(w http.ResponseWriter, r *http.Request) erro
 	if req.AutoUpdates != nil {
 		st.Auto = *req.AutoUpdates
 	}
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, nas.UpdateSettingsFile), st, 0o644); err != nil {
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, UpdateSettingsFile), st, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"autoUpdates": st.Auto, "updateSchedule": updateScheduleView(s.cfg.state)})
+	WriteJSON(w, map[string]any{"autoUpdates": st.Auto, "updateSchedule": updateScheduleView(s.cfg.state)})
 	return nil
 }
 

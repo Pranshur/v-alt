@@ -14,13 +14,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"vault/lang"
-	"vault/workload"
-
-	"vault/helpers"
-	"vault/media"
-	"vault/nas"
-	"vault/playable"
 )
 
 // Subtitles inside the films: a film's subtitle files are copied into the video file itself as tracks named
@@ -129,7 +122,7 @@ func (s *server) muxLoop(ctx context.Context) {
 // driveTempIn is the drive's temperature as the health check in a state folder (the owner's, for a person's
 // V-alt) last read it, if that was in the last 20 minutes.
 func driveTempIn(dir string) (int, bool) {
-	h, at, ok := nas.LoadStatus(dir)
+	h, at, ok := LoadStatus(dir)
 	if !ok || time.Since(at) > 20*time.Minute || h.Drive.TempC == nil {
 		return 0, false
 	}
@@ -138,12 +131,12 @@ func driveTempIn(dir string) (int, bool) {
 
 func (s *server) loadMux() map[string]muxRecord {
 	out := map[string]muxRecord{}
-	helpers.ReadJSONFile(filepath.Join(s.cfg.state, muxFile), &out)
+	ReadJSONFile(filepath.Join(s.cfg.state, muxFile), &out)
 	return out
 }
 
 func (s *server) saveMux(m map[string]muxRecord) {
-	_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, muxFile), m, 0o600)
+	_ = WriteJSONFile(filepath.Join(s.cfg.state, muxFile), m, 0o600)
 }
 
 // muxable are the subtitle files that can go inside a video: text ones.
@@ -168,7 +161,7 @@ func (s *server) muxNext(ctx context.Context) muxStep {
 	records := s.loadMux()
 	now := time.Now()
 	for _, it := range s.library() {
-		if it.Kind != "video" || media.Kind(it.Path) == "" || now.Sub(time.Unix(it.MTime, 0)) < 10*time.Minute {
+		if it.Kind != "video" || Kind(it.Path) == "" || now.Sub(time.Unix(it.MTime, 0)) < 10*time.Minute {
 			continue
 		}
 		subs := muxable(subtitlesFor(s.root, it.Path))
@@ -223,7 +216,7 @@ func (s *server) muxNext(ctx context.Context) muxStep {
 // short on power, someone started playing something here, or something else (the TV, another person's Vault) is
 // reading the drive: whatever the drive reads beyond what ffmpeg itself does.
 func (s *server) watchMux(ctx context.Context, pid int, src string, stop func()) bool {
-	part := workload.PartitionOf(src)
+	part := PartitionOf(src)
 	others := 0
 	lastDisk, lastOwn := diskReadBytes(part), procReadBytes(pid)
 	for {
@@ -260,7 +253,7 @@ const maxPause = 3 * time.Hour
 var pauseEvery = 30 * time.Second
 
 // pauseUntilQuiet freezes a job (SIGSTOP) and wakes it (SIGCONT) once what paused it has passed: for heat, the drive
-// back at workload.StartDriveMax or cooler; for anything else, that thing over (workload.MayResume). It
+// back at StartDriveMax or cooler; for anything else, that thing over (MayResume). It
 // says whether it woke it, or gave up waiting.
 func (s *server) pauseUntilQuiet(ctx context.Context, pid int, why string) bool {
 	if syscall.Kill(pid, syscall.SIGSTOP) != nil {
@@ -287,7 +280,7 @@ func (s *server) pauseUntilQuiet(ctx context.Context, pid int, why string) bool 
 }
 
 func diskReadBytes(part string) int64 {
-	r, _, _ := workload.DiskStats(part)
+	r, _, _ := DiskStats(part)
 	return r
 }
 
@@ -346,7 +339,7 @@ func (s *server) mux(ctx context.Context, p string, subs []subtitle) error {
 		used[title] = true
 		at := fmt.Sprintf("-metadata:s:s:%d", kept+i)
 		args = append(args, at, "title="+title, at, "handler_name="+title)
-		if l := lang.Code3(x.Lang); l != "" {
+		if l := Code3(x.Lang); l != "" {
 			args = append(args, at, "language="+l)
 		}
 	}
@@ -369,7 +362,7 @@ func (s *server) mux(ctx context.Context, p string, subs []subtitle) error {
 		return err
 	}
 	// Checked before it takes the original's place: as long, about as big, with the subtitles in.
-	if why := rw.check(ctx, func(before, after playable.Probe) string {
+	if why := rw.check(ctx, func(before, after Probe) string {
 		out, err := os.Stat(rw.tmp)
 		if err != nil {
 			return err.Error()
@@ -380,7 +373,7 @@ func (s *server) mux(ctx context.Context, p string, subs []subtitle) error {
 				ours++
 			}
 		}
-		why := playable.SameFilm(before, after, before.Count("audio"))
+		why := SameFilm(before, after, before.Count("audio"))
 		if why != "" || out.Size() < rw.info.Size()*95/100 || ours != len(subs) {
 			return fmt.Sprintf("%s %.0fs vs %.0fs, %d of %d subtitles", why, after.Seconds(), before.Seconds(), ours, len(subs))
 		}

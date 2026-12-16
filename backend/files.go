@@ -16,10 +16,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"vault/helpers"
-	"vault/media"
-	"vault/thumbs"
 )
 
 // Files: browsing, the file index behind the Gallery and Search, uploads, renaming, moving, copying and the trash.
@@ -63,20 +59,20 @@ func (s *server) handleStats(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]uint64{"total": total, "free": free})
+	WriteJSON(w, map[string]uint64{"total": total, "free": free})
 	return nil
 }
 
 func (s *server) entryFor(dir string, info fs.FileInfo) (entry, bool) {
 	name := info.Name()
-	if !helpers.VisibleName(name) || (!info.IsDir() && !info.Mode().IsRegular()) {
+	if !VisibleName(name) || (!info.IsDir() && !info.Mode().IsRegular()) {
 		return entry{}, false
 	}
 	p := name
 	if dir != "." {
 		p = dir + "/" + name
 	}
-	e := entry{Name: name, Path: p, Dir: info.IsDir(), Size: info.Size(), MTime: info.ModTime().Unix(), Kind: helpers.KindOf(name)}
+	e := entry{Name: name, Path: p, Dir: info.IsDir(), Size: info.Size(), MTime: info.ModTime().Unix(), Kind: KindOf(name)}
 	if info.IsDir() {
 		e.Kind, e.Size = "dir", 0
 	}
@@ -84,7 +80,7 @@ func (s *server) entryFor(dir string, info fs.FileInfo) (entry, bool) {
 }
 
 func (s *server) readDir(dir string) ([]entry, error) {
-	f, err := helpers.OpenRead(s.root, dir)
+	f, err := OpenRead(s.root, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +118,7 @@ func (s *server) findCovers(dir string, depth int) ([]string, int) {
 	}
 	var photos []string
 	for _, e := range items {
-		if e.Kind == "image" && thumbs.Thumbable(e.Name) {
+		if e.Kind == "image" && Thumbable(e.Name) {
 			photos = append(photos, e.Path)
 		}
 	}
@@ -159,7 +155,7 @@ func (s *server) coverFor(e entry) ([]string, int) {
 	}
 	covers, count := s.findCovers(e.Path, 1)
 	s.coverMu.Lock()
-	helpers.Cap(s.covers, 5000)
+	Cap(s.covers, 5000)
 	s.covers[e.Path] = coverEntry{e.MTime, covers, count}
 	s.coverMu.Unlock()
 	return covers, count
@@ -219,7 +215,7 @@ func (s *server) library() []indexItem {
 		if p == "." {
 			return nil
 		}
-		if !helpers.VisibleName(d.Name()) && media.Dirs[p] == "" {
+		if !VisibleName(d.Name()) && Dirs[p] == "" {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -246,7 +242,7 @@ func (s *server) handlePhotos(w http.ResponseWriter, r *http.Request) error {
 	var out []entry
 	for _, it := range s.library() {
 		// Films and series are Media's, not the Gallery's.
-		if (it.Kind == "image" || it.Kind == "video") && media.Kind(it.Path) == "" {
+		if (it.Kind == "image" || it.Kind == "video") && Kind(it.Path) == "" {
 			e := it.entry
 			e.Taken = s.meta.Get(e.Path, e.Size, e.MTime).Taken
 			if e.Taken == 0 {
@@ -294,7 +290,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 		for _, it := range s.library() {
 			// By name, as always; or, asked for a kind of file, those of that kind (and name, if one was given too).
 			byKind := kind != "" && it.Kind == kind && strings.Contains(it.lower, name)
-			if (strings.Contains(it.lower, q) || byKind) && media.Kind(it.Path) == "" {
+			if (strings.Contains(it.lower, q) || byKind) && Kind(it.Path) == "" {
 				out = append(out, it.entry)
 				if len(out) >= maxResults {
 					break
@@ -302,7 +298,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	helpers.WriteJSON(w, map[string]any{"entries": out})
+	WriteJSON(w, map[string]any{"entries": out})
 	return nil
 }
 
@@ -312,7 +308,7 @@ func (s *server) handleFile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer s.work.Streaming()()
-	return serveFile(w, r, s.root, p, helpers.ForApp)
+	return serveFile(w, r, s.root, p, ForApp)
 }
 
 func (s *server) handleThumb(w http.ResponseWriter, r *http.Request) error {
@@ -323,9 +319,9 @@ func (s *server) handleThumb(w http.ResponseWriter, r *http.Request) error {
 	if !s.thumbs.Can(p) {
 		return httpError{Code: http.StatusNotFound, Msg: "No preview."}
 	}
-	size := thumbs.SizeSmall
+	size := SizeSmall
 	if r.URL.Query().Get("s") == "l" {
-		size = thumbs.SizeLarge
+		size = SizeLarge
 	}
 	st, err := s.root.Stat(p)
 	if err != nil {
@@ -340,7 +336,7 @@ func (s *server) handleThumb(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	f, err := helpers.OpenRead(s.root, cache)
+	f, err := OpenRead(s.root, cache)
 	if err != nil {
 		return err
 	}
@@ -362,7 +358,7 @@ func (s *server) handleFrame(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	at, err := strconv.Atoi(r.URL.Query().Get("t"))
-	if err != nil || at < 0 || !media.IsVideo(p) {
+	if err != nil || at < 0 || !IsVideo(p) {
 		return httpError{Code: http.StatusBadRequest, Msg: "That isn't a place in a video."}
 	}
 	st, err := s.root.Stat(p)
@@ -375,7 +371,7 @@ func (s *server) handleFrame(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	f, err := helpers.OpenRead(s.root, cache)
+	f, err := OpenRead(s.root, cache)
 	if err != nil {
 		return err
 	}
@@ -424,7 +420,7 @@ func (s *server) uniqueName(dir, name string) (string, error) {
 
 func (s *server) handleMkdir(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Path, Name string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	dir, err := safePath(req.Path)
@@ -446,13 +442,13 @@ func (s *server) handleMkdir(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.changed()
-	helpers.WriteJSON(w, map[string]string{"name": req.Name})
+	WriteJSON(w, map[string]string{"name": req.Name})
 	return nil
 }
 
 func (s *server) handleRename(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Path, Name string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := safePath(req.Path)
@@ -494,7 +490,7 @@ type trashMeta struct {
 
 func (s *server) handleTrash(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Path string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := safePath(req.Path)
@@ -522,12 +518,12 @@ func (s *server) trashKeepLocked(p string, days int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id := helpers.RandomID()
+	id := RandomID()
 	base := trashDir + "/" + id
 	if err := s.root.Mkdir(base, 0o755); err != nil {
 		return "", err
 	}
-	meta := trashMeta{ID: id, Name: path.Base(p), Path: p, Dir: st.IsDir(), Size: st.Size(), Deleted: time.Now().Unix(), Kind: helpers.KindOf(p), Keep: days}
+	meta := trashMeta{ID: id, Name: path.Base(p), Path: p, Dir: st.IsDir(), Size: st.Size(), Deleted: time.Now().Unix(), Kind: KindOf(p), Keep: days}
 	if st.IsDir() {
 		meta.Kind, meta.Size = "dir", 0
 	}
@@ -544,7 +540,7 @@ func (s *server) trashKeepLocked(p string, days int) (string, error) {
 }
 
 func (s *server) trashItems() ([]trashMeta, error) {
-	f, err := helpers.OpenRead(s.root, trashDir)
+	f, err := OpenRead(s.root, trashDir)
 	if err != nil {
 		return nil, err
 	}
@@ -573,7 +569,7 @@ func (s *server) handleTrashList(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"entries": items, "days": trashDays})
+	WriteJSON(w, map[string]any{"entries": items, "days": trashDays})
 	return nil
 }
 
@@ -591,7 +587,7 @@ func validID(id string) bool {
 
 func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ ID string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	if !validID(req.ID) {
@@ -604,7 +600,7 @@ func (s *server) handleRestore(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.changed()
-	helpers.WriteJSON(w, map[string]string{"path": dest})
+	WriteJSON(w, map[string]string{"path": dest})
 	return nil
 }
 
@@ -640,7 +636,7 @@ func (s *server) restoreLocked(id string) (string, error) {
 // handlePurge deletes for good: one item, or everything when no ID is given.
 func (s *server) handlePurge(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ ID string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -664,7 +660,7 @@ func (s *server) handlePurge(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	s.changed()
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -713,7 +709,7 @@ func (s *server) copyAll(from, to string) error {
 		if err := s.root.Mkdir(to, info.Mode().Perm()); err != nil {
 			return err
 		}
-		f, err := helpers.OpenRead(s.root, from)
+		f, err := OpenRead(s.root, from)
 		if err != nil {
 			return err
 		}
@@ -729,12 +725,12 @@ func (s *server) copyAll(from, to string) error {
 		}
 		return nil
 	case info.Mode().IsRegular():
-		in, err := helpers.OpenRead(s.root, from)
+		in, err := OpenRead(s.root, from)
 		if err != nil {
 			return err
 		}
 		defer in.Close()
-		out, err := helpers.OpenFile(s.root, to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+		out, err := OpenFile(s.root, to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
 		if err != nil {
 			return err
 		}

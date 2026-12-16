@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe } from "../src/helpers/titles.js";
 
-const cases = JSON.parse(readFileSync(new URL("../../../backend/media/testdata/release-names.json", import.meta.url)));
+const cases = JSON.parse(readFileSync(new URL("../../../backend/testdata/release-names.json", import.meta.url)));
 
 test("release names read as the NAS reads them", () => {
   const wrong = [];

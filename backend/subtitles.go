@@ -15,10 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"vault/lang"
-
-	"vault/helpers"
-	"vault/media"
 )
 
 // Subtitles: each film or episode is paired with the subtitle files that came with it, next to it or in a Subs
@@ -52,7 +48,7 @@ func describeSubtitle(name string) (code, label string, hi bool) {
 		if w == "hi" && i == len(words)-1 && len(words) > 1 {
 			continue // "eng.HI": the HI means hard of hearing
 		}
-		if c, name, ok := lang.Of(w); ok {
+		if c, name, ok := Of(w); ok {
 			code, label = c, name
 			break
 		}
@@ -75,7 +71,7 @@ func subtitlesFor(root *os.Root, video string) []subtitle {
 	dir := path.Dir(video)
 	base := strings.TrimSuffix(path.Base(video), path.Ext(video))
 	entries := func(d string) []os.DirEntry {
-		f, err := helpers.OpenRead(root, d)
+		f, err := OpenRead(root, d)
 		if err != nil {
 			return nil
 		}
@@ -86,10 +82,10 @@ func subtitlesFor(root *os.Root, video string) []subtitle {
 	here := entries(dir)
 	videos := 0
 	for _, e := range here {
-		if e.IsDir() || !media.IsVideo(e.Name()) {
+		if e.IsDir() || !IsVideo(e.Name()) {
 			continue
 		}
-		if info, err := e.Info(); err == nil && !media.IsSample(e.Name(), info.Size()) {
+		if info, err := e.Info(); err == nil && !IsSample(e.Name(), info.Size()) {
 			videos++
 		}
 	}
@@ -128,7 +124,7 @@ func subtitlesFor(root *os.Root, video string) []subtitle {
 			code, label, hi := describeSubtitle(n)
 			if code == "und" { // "Film.srt", named after the film: almost always in the language wanted first
 				code = preferredLang()
-				if _, name, ok := lang.Of(code); ok {
+				if _, name, ok := Of(code); ok {
 					label = name
 				}
 			}
@@ -165,10 +161,10 @@ func (s *server) handleSubtitles(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if !media.IsVideo(p) {
+	if !IsVideo(p) {
 		return httpError{Code: http.StatusBadRequest, Msg: "Subtitles go with videos."}
 	}
-	helpers.WriteJSON(w, map[string]any{"subs": s.subsList(r.Context(), p)})
+	WriteJSON(w, map[string]any{"subs": s.subsList(r.Context(), p)})
 	return nil
 }
 
@@ -214,7 +210,7 @@ func (s *server) handleSubtitleVTT(w http.ResponseWriter, r *http.Request) error
 	// A track inside a video: pulled out (once) and served the same way.
 	if v := r.URL.Query().Get("stream"); v != "" {
 		index, err := strconv.Atoi(v)
-		if err != nil || index < 0 || !media.IsVideo(p) {
+		if err != nil || index < 0 || !IsVideo(p) {
 			return httpError{Code: http.StatusBadRequest, Msg: "That isn't a subtitle track."}
 		}
 		b, err := s.insideVTT(r.Context(), p, index, false)
@@ -229,7 +225,7 @@ func (s *server) handleSubtitleVTT(w http.ResponseWriter, r *http.Request) error
 	if !subtitleExts[strings.ToLower(path.Ext(p))] {
 		return httpError{Code: http.StatusBadRequest, Msg: "That isn't a subtitle file."}
 	}
-	f, err := helpers.OpenRead(s.root, p)
+	f, err := OpenRead(s.root, p)
 	if err != nil {
 		return err
 	}
@@ -300,7 +296,7 @@ func (s *server) handleSubtitlesState(w http.ResponseWriter, r *http.Request) er
 		records = s.loadMux()
 	}
 	results := map[string]subsOutcome{}
-	helpers.ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &results)
+	ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &results)
 	out := map[string]map[string]string{}
 	for i, q := range r.URL.Query()["path"] {
 		if i >= 60 {
@@ -313,7 +309,7 @@ func (s *server) handleSubtitlesState(w http.ResponseWriter, r *http.Request) er
 		stage, why := s.subsStage(p, records, results)
 		out[p] = map[string]string{"stage": stage, "why": why}
 	}
-	helpers.WriteJSON(w, map[string]any{"states": out})
+	WriteJSON(w, map[string]any{"states": out})
 	return nil
 }
 
@@ -324,7 +320,7 @@ func (s *server) handleSubtitlesFetch(w http.ResponseWriter, r *http.Request) er
 			return err
 		}
 		var results map[string]subsOutcome
-		helpers.ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &results)
+		ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &results)
 		subs := subtitlesFor(s.root, p)
 		if subs == nil {
 			subs = []subtitle{}
@@ -333,11 +329,11 @@ func (s *server) handleSubtitlesFetch(w http.ResponseWriter, r *http.Request) er
 		if res, ok := results[p]; ok {
 			out["result"] = res
 		}
-		helpers.WriteJSON(w, out)
+		WriteJSON(w, out)
 		return nil
 	}
 	var req struct{ Path string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := s.libraryFile(req.Path)
@@ -352,10 +348,10 @@ func (s *server) handleSubtitlesFetch(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	sum := sha1.Sum([]byte(p))
-	if err := helpers.WriteJSONFile(filepath.Join(dir, hex.EncodeToString(sum[:8])+".json"), map[string]string{"path": p}, 0o644); err != nil {
+	if err := WriteJSONFile(filepath.Join(dir, hex.EncodeToString(sum[:8])+".json"), map[string]string{"path": p}, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]int64{"requested": time.Now().Unix()})
+	WriteJSON(w, map[string]int64{"requested": time.Now().Unix()})
 	return nil
 }
 
@@ -375,7 +371,7 @@ func (s *server) queueSubtitles(dir string, files []string) {
 	}
 	for _, f := range files {
 		name := filepath.ToSlash(f)
-		if !media.IsVideo(name) {
+		if !IsVideo(name) {
 			continue
 		}
 		p := path.Join(filepath.ToSlash(rel), name)
@@ -387,6 +383,6 @@ func (s *server) queueSubtitles(dir string, files []string) {
 			continue
 		}
 		sum := sha1.Sum([]byte(p))
-		_ = helpers.WriteJSONFile(filepath.Join(queue, hex.EncodeToString(sum[:8])+".json"), subsAuto{Path: p, Due: time.Now().Add(2 * time.Minute).Unix()}, 0o644)
+		_ = WriteJSONFile(filepath.Join(queue, hex.EncodeToString(sum[:8])+".json"), subsAuto{Path: p, Due: time.Now().Add(2 * time.Minute).Unix()}, 0o644)
 	}
 }

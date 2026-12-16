@@ -27,15 +27,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"vault/lang"
-	"vault/macjob"
-
-	"vault/playable"
 )
 
 var (
@@ -48,7 +45,7 @@ var (
 	once    = flag.Bool("once", false, "convert one film and stop (for trying it)")
 )
 
-type job = macjob.Job
+type job = Job
 
 type helper struct {
 	key    string
@@ -189,12 +186,12 @@ func (h *helper) call(ctx context.Context, method, path string, body any, out an
 
 // report tells V-alt how far it is, for the film's page; it's only a report, so failures are ignored.
 func (h *helper) report(ctx context.Context, j job, stage string, done float64, why string) {
-	_ = h.call(ctx, "POST", "/mac/progress", macjob.Progress{Path: j.Path, Stage: stage, Done: done, Paused: why != "", Why: why}, nil)
+	_ = h.call(ctx, "POST", "/mac/progress", Progress{Path: j.Path, Stage: stage, Done: done, Paused: why != "", Why: why}, nil)
 }
 
 func (h *helper) failed(ctx context.Context, j job, why string) {
 	log.Printf("valt-mac: giving up on %s: %s", j.Path, why)
-	_ = h.call(ctx, "POST", "/mac/failed", macjob.Failed{Path: j.Path, Why: why}, nil)
+	_ = h.call(ctx, "POST", "/mac/failed", Failed{Path: j.Path, Why: why}, nil)
 }
 
 // fetch downloads the film, carrying on from where an earlier try stopped.
@@ -266,17 +263,17 @@ func (h *helper) fetch(ctx context.Context, j job, to string) error {
 }
 
 // wantedSound says whether a sound track is in the language wanted first, played first on the TV (as on the NAS).
-func wantedSound(code string) func(playable.Stream) bool {
+func wantedSound(code string) func(Stream) bool {
 	if code == "" {
-		code = lang.Default[0]
+		code = Default[0]
 	}
-	return func(st playable.Stream) bool { return lang.Is(st.Tags["language"], code) }
+	return func(st Stream) bool { return Is(st.Tags["language"], code) }
 }
 
 // convert makes the copy: the picture again as H.264 by the Mac's video hardware, the sound and subtitles as
-// playable.SoundAndSubtitles brings them, as an MP4 that starts playing at once.
+// SoundAndSubtitles brings them, as an MP4 that starts playing at once.
 func (h *helper) convert(ctx context.Context, j job, in, out string) error {
-	p, err := playable.Read(ctx, []string{*ffprobe}, in)
+	p, err := Read(ctx, []string{*ffprobe}, in)
 	if err != nil {
 		return fmt.Errorf("couldn't read the film: %v", err)
 	}
@@ -304,8 +301,8 @@ func (h *helper) convert(ctx context.Context, j job, in, out string) error {
 		"-c:v", "h264_videotoolbox", "-profile:v", "high", "-level:v", "4.1",
 		"-b:v", strconv.Itoa(int(rate)), "-maxrate", strconv.Itoa(int(rate * 1.5)), "-bufsize", strconv.Itoa(int(rate * 2)), "-g", "120"}
 	// Sound and subtitles as V-alt brings them on the NAS, so the copy plays everywhere the same way.
-	tracks, _ := playable.SoundAndSubtitles(p.Streams, wantedSound(j.Lang), false)
-	args = append(append(args, tracks...), playable.MP4Out(out)...)
+	tracks, _ := SoundAndSubtitles(p.Streams, wantedSound(j.Lang), false)
+	args = append(append(args, tracks...), MP4Out(out)...)
 	cmd := exec.CommandContext(ctx, *ffmpeg, args...)
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
@@ -482,4 +479,253 @@ func (c *counting) Read(p []byte) (int, error) {
 		c.tick(float64(c.n) / float64(c.total))
 	}
 	return n, err
+}
+
+// Package macjob is what V-alt and a helper (the Mac, or a phone lent to it) say to each other, over the helper's keyed port on the home
+// network: the Mac asks for a film (GET /mac/next), fetches it (GET /mac/file), reports how it's going
+// (POST /mac/progress), and sends the result back (PUT /mac/result) or says it gave up (POST /mac/failed).
+// Both sides use these types, so they can't drift apart.
+//
+// Job is the answer to GET /mac/next: the film to convert.
+type Job struct {
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	MTime int64  `json:"mtime"`
+	Left  int    `json:"left"` // how many more are waiting after this one
+	Lang  string `json:"lang"` // the language wanted first: its sound track goes first (older NASes don't say: English)
+	// For a phone, which converts only the picture (the NAS adds the sound and subtitles): how long the film is, and
+	// the picture's bitrate in bits a second.
+	Seconds float64 `json:"seconds,omitempty"`
+	Rate    int     `json:"rate,omitempty"`
+	Height  int     `json:"height,omitempty"` // the picture's height: converting takes longer the bigger it is
+}
+
+// Progress is POST /mac/progress: how far the Mac has got with a film.
+type Progress struct {
+	Path   string  `json:"path"`
+	Stage  string  `json:"stage"`
+	Done   float64 `json:"done"` // 0 to 1
+	Paused bool    `json:"paused,omitempty"`
+	Why    string  `json:"why,omitempty"`    // why it's paused: "on battery", "Mac in use"
+	Device string  `json:"device,omitempty"` // which device: set by the NAS, from its key
+}
+
+// Failed is POST /mac/failed: the Mac gave up on a film.
+type Failed struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+}
+
+// Package lang reads languages as files and tracks name them ("en", "eng", "English") and says them one way: a
+// two-letter code and an English name.
+//
+// Default is the languages wanted when the owner hasn't chosen: subtitles and sound in English first.
+var Default = []string{"en"}
+
+// Of reads a token (a file-name part, or a track's language tag) as a language: its code and name.
+func Of(token string) (code, name string, ok bool) {
+	l, ok := names[strings.ToLower(strings.TrimSpace(token))]
+	return l[0], l[1], ok
+}
+
+// Is says whether a token names the language with this code.
+func Is(token, code string) bool {
+	c, _, ok := Of(token)
+	return ok && c == code
+}
+
+var names = map[string][2]string{ // a name's token: code, name
+	"en": {"en", "English"}, "eng": {"en", "English"}, "english": {"en", "English"},
+	"hi": {"hi", "Hindi"}, "hin": {"hi", "Hindi"}, "hindi": {"hi", "Hindi"},
+	"es": {"es", "Spanish"}, "spa": {"es", "Spanish"}, "spanish": {"es", "Spanish"},
+	"fr": {"fr", "French"}, "fre": {"fr", "French"}, "fra": {"fr", "French"}, "french": {"fr", "French"},
+	"de": {"de", "German"}, "ger": {"de", "German"}, "deu": {"de", "German"}, "german": {"de", "German"},
+	"it": {"it", "Italian"}, "ita": {"it", "Italian"}, "italian": {"it", "Italian"},
+	"pt": {"pt", "Portuguese"}, "por": {"pt", "Portuguese"}, "portuguese": {"pt", "Portuguese"},
+	"ja": {"ja", "Japanese"}, "jpn": {"ja", "Japanese"}, "japanese": {"ja", "Japanese"},
+	"ko": {"ko", "Korean"}, "kor": {"ko", "Korean"}, "korean": {"ko", "Korean"},
+	"zh": {"zh", "Chinese"}, "chi": {"zh", "Chinese"}, "zho": {"zh", "Chinese"}, "chinese": {"zh", "Chinese"}, "mandarin": {"zh", "Chinese"},
+	"ar": {"ar", "Arabic"}, "ara": {"ar", "Arabic"}, "arabic": {"ar", "Arabic"},
+	"ru": {"ru", "Russian"}, "rus": {"ru", "Russian"}, "russian": {"ru", "Russian"},
+	"ta": {"ta", "Tamil"}, "tam": {"ta", "Tamil"}, "tamil": {"ta", "Tamil"},
+	"te": {"te", "Telugu"}, "tel": {"te", "Telugu"}, "telugu": {"te", "Telugu"},
+	"ml": {"ml", "Malayalam"}, "mal": {"ml", "Malayalam"}, "malayalam": {"ml", "Malayalam"},
+	"kn": {"kn", "Kannada"}, "kan": {"kn", "Kannada"}, "kannada": {"kn", "Kannada"},
+	"nl": {"nl", "Dutch"}, "dut": {"nl", "Dutch"}, "nld": {"nl", "Dutch"}, "dutch": {"nl", "Dutch"},
+	"sv": {"sv", "Swedish"}, "swe": {"sv", "Swedish"}, "swedish": {"sv", "Swedish"},
+	"no": {"no", "Norwegian"}, "nor": {"no", "Norwegian"}, "nob": {"no", "Norwegian"}, "norwegian": {"no", "Norwegian"},
+	"da": {"da", "Danish"}, "dan": {"da", "Danish"}, "danish": {"da", "Danish"},
+	"fi": {"fi", "Finnish"}, "fin": {"fi", "Finnish"}, "finnish": {"fi", "Finnish"},
+	"pl": {"pl", "Polish"}, "pol": {"pl", "Polish"}, "polish": {"pl", "Polish"},
+	"tr": {"tr", "Turkish"}, "tur": {"tr", "Turkish"}, "turkish": {"tr", "Turkish"},
+	"he": {"he", "Hebrew"}, "heb": {"he", "Hebrew"}, "hebrew": {"he", "Hebrew"},
+	"el": {"el", "Greek"}, "gre": {"el", "Greek"}, "ell": {"el", "Greek"}, "greek": {"el", "Greek"},
+	"hu": {"hu", "Hungarian"}, "hun": {"hu", "Hungarian"}, "hungarian": {"hu", "Hungarian"},
+	"cs": {"cs", "Czech"}, "cze": {"cs", "Czech"}, "ces": {"cs", "Czech"}, "czech": {"cs", "Czech"},
+	"ro": {"ro", "Romanian"}, "rum": {"ro", "Romanian"}, "ron": {"ro", "Romanian"}, "romanian": {"ro", "Romanian"},
+	"th": {"th", "Thai"}, "tha": {"th", "Thai"}, "thai": {"th", "Thai"},
+	"vi": {"vi", "Vietnamese"}, "vie": {"vi", "Vietnamese"}, "vietnamese": {"vi", "Vietnamese"},
+	"id": {"id", "Indonesian"}, "ind": {"id", "Indonesian"}, "indonesian": {"id", "Indonesian"},
+	"ms": {"ms", "Malay"}, "may": {"ms", "Malay"}, "msa": {"ms", "Malay"}, "malay": {"ms", "Malay"},
+	"fil": {"fil", "Filipino"}, "filipino": {"fil", "Filipino"},
+	"bn": {"bn", "Bengali"}, "ben": {"bn", "Bengali"}, "bengali": {"bn", "Bengali"},
+	"mr": {"mr", "Marathi"}, "mar": {"mr", "Marathi"}, "marathi": {"mr", "Marathi"},
+	"ur": {"ur", "Urdu"}, "urd": {"ur", "Urdu"}, "urdu": {"ur", "Urdu"},
+}
+
+// Package playable knows what plays where, and how a video is written again so it does. It's shared by V-alt
+// (overnight conversions, making a film ready for a TV, putting subtitles inside) and the Mac helper, so they all
+// mean the same thing by "plays everywhere".
+//
+// Plays everywhere: an MP4 (or M4V) whose picture is H.264, or HEVC tagged the way Apple reads it, and whose sound
+// is AAC or MP3 (or none). That plays as it is in browsers, on iPhones and in V-alt's app. Older Chromecast devices also
+// need the picture in 8-bit H.264 (ForCast). A video whose picture already qualifies only needs repackaging
+// (Repackageable), which the Pi does in minutes: its picture is copied as it is, its sound becomes AAC where it
+// isn't AAC or MP3. A picture in anything else needs a computer that can re-encode it, such as the Mac helper.
+//
+// Format is what a video is made of, as far as playing it goes. Container is the file's extension ("mp4", "mkv"),
+// the rest as ffprobe names them.
+type Format struct {
+	Container string
+	Video     string // picture codec: "h264", "hevc", …
+	Tag       string // the picture's codec tag: "hvc1" is HEVC as Apple reads it
+	Profile   string // the picture's profile: "High 10" and other 10-bit ones don't play on older Chromecast devices
+	Audio     string // the first sound track's codec, "" for none
+	Height    int    // the picture's height in pixels, 0 when not known
+}
+
+// EasySound says whether sound in this codec plays everywhere as it is.
+func EasySound(codec string) bool { return codec == "" || codec == "aac" || codec == "mp3" }
+
+// TextSubtitle says whether subtitles in this codec are text (kept when a video is written again as MP4), not
+// pictures.
+func TextSubtitle(codec string) bool {
+	switch codec {
+	case "subrip", "ass", "ssa", "mov_text", "webvtt", "text":
+		return true
+	}
+	return false
+}
+
+// Stream is one track of a video, as ffprobe gives it.
+type Stream struct {
+	Index     int               `json:"index"`
+	CodecType string            `json:"codec_type"` // "video", "audio", "subtitle"
+	CodecName string            `json:"codec_name"`
+	CodecTag  string            `json:"codec_tag_string"`
+	Profile   string            `json:"profile"`
+	Height    int               `json:"height"`
+	Tags      map[string]string `json:"tags"`
+}
+
+// Title is a track's name: MKV keeps it as its title, MP4 only as its handler name.
+func (st Stream) Title() string {
+	if t := st.Tags["title"]; t != "" {
+		return t
+	}
+	return st.Tags["handler_name"]
+}
+
+// Probe is what ffprobe reads of a video: its tracks, and how long and how dense it is.
+type Probe struct {
+	Streams []Stream `json:"streams"`
+	Format  struct {
+		Duration string `json:"duration"`
+		BitRate  string `json:"bit_rate"`
+	} `json:"format"`
+}
+
+// Seconds is how long the video is, 0 if ffprobe couldn't say.
+func (p Probe) Seconds() float64 {
+	d, _ := strconv.ParseFloat(p.Format.Duration, 64)
+	return d
+}
+
+// Count is how many tracks of a kind ("video", "audio", "subtitle") the video has.
+func (p Probe) Count(kind string) int {
+	n := 0
+	for _, st := range p.Streams {
+		if st.CodecType == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// Read runs ffprobe on a file. ffprobe is the command to run it with: just the program, or the program behind a
+// wrapper that runs it gently (nice, ionice).
+func Read(ctx context.Context, ffprobe []string, file string) (Probe, error) {
+	var out Probe
+	args := append(slices.Clone(ffprobe), "-v", "error", "-show_entries",
+		"stream=index,codec_type,codec_name,codec_tag_string,profile,height:stream_tags=title,handler_name,language:format=duration,bit_rate",
+		"-of", "json", file)
+	b, err := exec.CommandContext(ctx, args[0], args[1:]...).Output()
+	if err != nil {
+		return out, fmt.Errorf("couldn't read the video: %w", err)
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
+// SoundAndSubtitles is the part of an ffmpeg command that brings a video's sound and subtitles into an MP4 that plays
+// everywhere, after its picture (-map 0:v:0, done by the caller):
+//   - Sound in the preferred language first, and that track the default: a Chromecast, and most TVs, only ever play
+//     the first, which in many releases is another language's dub. preferred says whether a track is in it.
+//   - Where a video carries AAC or MP3 sound beside, say, its Dolby track, only the easy ones are kept, so nothing
+//     is encoded again and a copy takes minutes, not an hour. Otherwise each sound track becomes AAC stereo. fast
+//     uses ffmpeg's fast AAC coder (on the Pi more than twice the speed of the default, sounding no different on a
+//     phone or a TV).
+//   - Text subtitles come along as MP4's own; picture subtitles can't, and are left out (Changes says so).
+//
+// It says how many sound tracks the copy will have, for checking it.
+func SoundAndSubtitles(streams []Stream, preferred func(Stream) bool, fast bool) (args []string, sounds int) {
+	return SoundAndSubtitlesOf(0, streams, preferred, fast)
+}
+
+// SoundAndSubtitlesOf is SoundAndSubtitles for the video that is ffmpeg's input number in: a picture converted
+// elsewhere comes first, and the original's sound and subtitles from the second.
+func SoundAndSubtitlesOf(in int, streams []Stream, preferred func(Stream) bool, fast bool) (args []string, sounds int) {
+	order := slices.Clone(streams)
+	rank := func(st Stream) int {
+		if st.CodecType == "audio" && preferred != nil && preferred(st) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(order, func(a, b Stream) int {
+		if a.CodecType != "audio" || b.CodecType != "audio" {
+			return 0
+		}
+		return rank(a) - rank(b)
+	})
+	hasEasy := slices.ContainsFunc(order, func(st Stream) bool { return st.CodecType == "audio" && EasySound(st.CodecName) })
+	subs := 0
+	for _, st := range order {
+		switch {
+		case st.CodecType == "audio":
+			if hasEasy && !EasySound(st.CodecName) {
+				continue
+			}
+			args = append(args, "-map", fmt.Sprintf("%d:%d", in, st.Index))
+			if EasySound(st.CodecName) {
+				args = append(args, fmt.Sprintf("-c:a:%d", sounds), "copy")
+			} else {
+				args = append(args, fmt.Sprintf("-c:a:%d", sounds), "aac")
+				if fast {
+					args = append(args, "-aac_coder", "fast")
+				}
+				args = append(args, fmt.Sprintf("-b:a:%d", sounds), "192k", fmt.Sprintf("-ac:a:%d", sounds), "2")
+			}
+			args = append(args, fmt.Sprintf("-disposition:a:%d", sounds), map[bool]string{true: "default", false: "0"}[sounds == 0])
+			sounds++
+		case st.CodecType == "subtitle" && TextSubtitle(st.CodecName):
+			args = append(args, "-map", fmt.Sprintf("%d:%d", in, st.Index), fmt.Sprintf("-c:s:%d", subs), "mov_text")
+			subs++
+		}
+	}
+	return args, sounds
+}
+
+// MP4Out ends an ffmpeg command that writes an MP4 that starts playing at once, keeping the video's details.
+func MP4Out(file string) []string {
+	return []string{"-map_metadata", "0", "-movflags", "+faststart", "-f", "mp4", "-y", file}
 }

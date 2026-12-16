@@ -10,11 +10,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"vault/links"
-
-	"vault/helpers"
-	"vault/install"
-	"vault/media"
 )
 
 // Share links: a file or folder anyone can open, without Tailscale, until the link runs out. Links are made here, in
@@ -25,7 +20,7 @@ import (
 
 // The link server itself is package links.
 
-type shareLink = links.Link
+type shareLink = Link
 
 // A link that has ended stays listed, to delete or bring back, for this long; then it's tidied away.
 const keepEnded = 30 * 24 * time.Hour
@@ -34,7 +29,7 @@ const keepEnded = 30 * 24 * time.Hour
 var linkHours = []int{1, 24, 7 * 24, 30 * 24}
 
 func (s *server) linkURL(token string) string {
-	return fmt.Sprintf("https://%s:%s/s/%s", s.cfg.host, install.LinksPort, token)
+	return fmt.Sprintf("https://%s:%s/s/%s", s.cfg.host, LinksPort, token)
 }
 
 // linkPath turns the path someone asked about into one on the drive: theirs is their own space.
@@ -44,10 +39,10 @@ func linkPath(r *http.Request, p string) (string, error) {
 		return "", httpError{Code: http.StatusBadRequest, Msg: "Pick a file or folder to share."}
 	}
 	if me, ok := sharer(r); ok {
-		if clean == "Shared" || strings.HasPrefix(clean, "Shared/") || media.Kind(clean) != "" {
+		if clean == "Shared" || strings.HasPrefix(clean, "Shared/") || Kind(clean) != "" {
 			return "", httpError{Code: http.StatusBadRequest, Msg: "Only your own files and folders can be sent as a link."}
 		}
-		return helpers.SpaceOf(me.ID) + "/" + clean, nil
+		return SpaceOf(me.ID) + "/" + clean, nil
 	}
 	return clean, nil
 }
@@ -64,18 +59,18 @@ func (s *server) handleLinks(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	now := time.Now().Unix()
-	if slices.ContainsFunc(links.Load(s.cfg.state), linkOver(time.Now())) {
+	if slices.ContainsFunc(Load(s.cfg.state), linkOver(time.Now())) {
 		_ = changeLinks(s.cfg.state, func(list []shareLink) ([]shareLink, error) { return list, nil })
 	}
-	counts := links.ReadOpens(s.cfg.opens)
+	counts := ReadOpens(s.cfg.opens)
 	out := []map[string]any{}
-	for _, l := range links.Load(s.cfg.state) {
+	for _, l := range Load(s.cfg.state) {
 		if l.Cast || (isMember && l.By != me.ID) || (only != "" && l.Path != only) {
 			continue
 		}
 		p := l.Path
 		if isMember {
-			p = strings.TrimPrefix(p, helpers.SpaceOf(me.ID)+"/")
+			p = strings.TrimPrefix(p, SpaceOf(me.ID)+"/")
 		}
 		out = append(out, map[string]any{"token": l.Token, "url": s.linkURL(l.Token), "name": l.Name, "path": p, "dir": l.Dir,
 			"by": names[l.By], "mine": (isMember && l.By == me.ID) || (!isMember && l.By == ownerID), "expires": l.Expires,
@@ -88,7 +83,7 @@ func (s *server) handleLinks(w http.ResponseWriter, r *http.Request) error {
 		}
 		return out[i]["expires"].(int64) < out[j]["expires"].(int64)
 	})
-	helpers.WriteJSON(w, map[string]any{"links": out})
+	WriteJSON(w, map[string]any{"links": out})
 	return nil
 }
 
@@ -99,7 +94,7 @@ func (s *server) handleLinkMake(w http.ResponseWriter, r *http.Request) error {
 		Hours int
 		Opens int // 0 for no limit
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	if !slices.Contains(linkHours, req.Hours) {
@@ -126,7 +121,7 @@ func (s *server) handleLinkMake(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"url": s.linkURL(l.Token), "token": l.Token, "expires": l.Expires})
+	WriteJSON(w, map[string]any{"url": s.linkURL(l.Token), "token": l.Token, "expires": l.Expires})
 	return nil
 }
 
@@ -137,7 +132,7 @@ func (s *server) handleLinkChange(w http.ResponseWriter, r *http.Request) error 
 		Hours *int
 		Opens *int
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	if req.Hours != nil && !slices.Contains(linkHours, *req.Hours) {
@@ -168,14 +163,14 @@ func (s *server) handleLinkChange(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"ok": true, "expires": expires})
+	WriteJSON(w, map[string]any{"ok": true, "expires": expires})
 	return nil
 }
 
 // handleLinkRemove stops a link at once: by whoever made it, or the owner.
 func (s *server) handleLinkRemove(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Token string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	me, isMember := sharer(r)
@@ -192,7 +187,7 @@ func (s *server) handleLinkRemove(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -200,20 +195,20 @@ func (s *server) handleLinkRemove(w http.ResponseWriter, r *http.Request) error 
 
 // runLinks is `vault links`: it serves links, and nothing else. The only thing it writes is how many times each link
 // has been opened, in its own folder.
-// linkSubtitles is what the link server is given of V-alt's subtitles (links.Subtitles).
-var linkSubtitles = links.Subtitles{
+// linkSubtitles is what the link server is given of V-alt's subtitles (Subtitles).
+var linkSubtitles = Subtitles{
 	Inside: insideCacheFile,
 	ToVTT:  srtToVTT,
 }
 
 func runLinks(args []string) {
 	fl := flag.NewFlagSet("links", flag.ExitOnError)
-	state := fl.String("state", install.State, "V-alt's state folder, for links.json")
-	root := fl.String("root", install.Root, "the storage drive")
-	opens := fl.String("opens", install.LinksState, "where opens are counted")
-	addr := fl.String("addr", install.LinksAddr, "where Tailscale Funnel sends link requests")
+	state := fl.String("state", State, "V-alt's state folder, for links.json")
+	root := fl.String("root", Root, "the storage drive")
+	opens := fl.String("opens", LinksState, "where opens are counted")
+	addr := fl.String("addr", LinksAddr, "where Tailscale Funnel sends link requests")
 	_ = fl.Parse(args)
-	srv := &http.Server{Addr: *addr, Handler: links.Handler(*state, *root, *opens, linkSubtitles), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+	srv := &http.Server{Addr: *addr, Handler: Handler(*state, *root, *opens, linkSubtitles), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	log.Printf("links on %s", *addr)
 	log.Fatal(srv.ListenAndServe())
 }

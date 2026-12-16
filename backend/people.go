@@ -18,13 +18,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"vault/install"
-	"vault/lang"
-	"vault/links"
-	"vault/statefile"
-
-	"vault/helpers"
-	"vault/media"
 )
 
 // People: the owner can let others in. Each person gets their own Vault, a separate process that the system lets see
@@ -34,18 +27,18 @@ import (
 // and starts their Vault (vault@<id>.service).
 
 const (
-	usersDir    = helpers.UsersDir      // everyone's spaces, hidden at the top of the drive
+	usersDir    = UsersDir              // everyone's spaces, hidden at the top of the drive
 	removedDir  = usersDir + "/Removed" // the spaces of people removed, kept a while; ids are lowercase, so none is "Removed"
 	keepRemoved = 30 * 24 * time.Hour
 	firstPort   = 8090
 	maxMembers  = 20
 )
 
-// The people on this NAS, as kept in users.json (statefile.Users).
+// The people on this NAS, as kept in users.json (Users).
 type (
-	member   = statefile.Member
-	usersDoc = statefile.Users
-	removed  = statefile.Removed
+	member   = Member
+	usersDoc = Users
+	removed  = Removed
 )
 
 type members struct {
@@ -57,7 +50,7 @@ type members struct {
 }
 
 func loadUsers(state string) usersDoc {
-	d, _ := statefile.UsersFile(state).Load()
+	d, _ := UsersFile(state).Load()
 	return d
 }
 
@@ -74,10 +67,10 @@ func saveUsers(state string, d usersDoc) error {
 	}
 	// Under the file's lock, as every change to a shared state file is (the owner's V-alt is its only writer; its
 	// callers hold s.mu for the read before).
-	f := statefile.UsersFile(state)
+	f := UsersFile(state)
 	unlock := f.Lock()
 	defer unlock()
-	return helpers.WriteFileAtomic(f.Path, b, f.Perm)
+	return WriteFileAtomic(f.Path, b, f.Perm)
 }
 
 func loadMembers(state string) []member { return loadUsers(state).Members }
@@ -97,7 +90,7 @@ func saveMembers(state string, list []member) error {
 		}
 	}
 	d.Shares = kept
-	if slices.ContainsFunc(links.Load(state), func(l shareLink) bool { return !ids[l.By] }) {
+	if slices.ContainsFunc(Load(state), func(l shareLink) bool { return !ids[l.By] }) {
 		_ = changeLinks(state, func(list []shareLink) ([]shareLink, error) {
 			return slices.DeleteFunc(list, func(l shareLink) bool { return !ids[l.By] }), nil
 		})
@@ -189,7 +182,7 @@ func (s *server) usageOf(p string, maxAge time.Duration, skip func(string) bool)
 // notTheirs says a folder in a person's space isn't theirs to count: Shared (what others shared with them), and the
 // owner's films and series, which appear in their space to watch.
 func notTheirs(q string) bool {
-	_, library := media.Dirs[q]
+	_, library := Dirs[q]
 	return q == "Shared" || library
 }
 
@@ -200,7 +193,7 @@ func (s *server) roomFor(size int64) error {
 	}
 	used := s.usageOf(".", time.Minute, notTheirs)
 	if used+size > s.cfg.quota {
-		return httpError{Code: http.StatusInsufficientStorage, Msg: fmt.Sprintf("Your space is full: %s of %s used. Delete something, or ask for more.", helpers.HumanBytes(used), helpers.HumanBytes(s.cfg.quota))}
+		return httpError{Code: http.StatusInsufficientStorage, Msg: fmt.Sprintf("Your space is full: %s of %s used. Delete something, or ask for more.", HumanBytes(used), HumanBytes(s.cfg.quota))}
 	}
 	return nil
 }
@@ -208,11 +201,11 @@ func (s *server) roomFor(size int64) error {
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) error {
 	if s.cfg.member {
 		used := s.usageOf(".", time.Minute, notTheirs)
-		helpers.WriteJSON(w, map[string]any{"role": "member", "name": s.cfg.name, "quota": s.cfg.quota, "used": used, "shares": s.myShares(), "media": s.hasMedia(), "home": s.hasHome(), "downloads": s.access().Downloads,
-			"pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": lang.Words(preferredLang())})
+		WriteJSON(w, map[string]any{"role": "member", "name": s.cfg.name, "quota": s.cfg.quota, "used": used, "shares": s.myShares(), "media": s.hasMedia(), "home": s.hasHome(), "downloads": s.access().Downloads,
+			"pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": Words(preferredLang())})
 		return nil
 	}
-	helpers.WriteJSON(w, map[string]any{"role": "owner", "media": true, "home": true, "downloads": addonsOf(s.cfg.state).Downloads, "pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": lang.Words(preferredLang())})
+	WriteJSON(w, map[string]any{"role": "owner", "media": true, "home": true, "downloads": addonsOf(s.cfg.state).Downloads, "pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": Words(preferredLang())})
 	return nil
 }
 
@@ -226,7 +219,7 @@ func (s *server) handlePeople(w http.ResponseWriter, r *http.Request) error {
 	out := make([]map[string]any, 0, len(list))
 	var others int64
 	for _, m := range list {
-		used := s.usageOf(helpers.SpaceOf(m.ID), age, nil)
+		used := s.usageOf(SpaceOf(m.ID), age, nil)
 		others += used
 		out = append(out, map[string]any{"id": m.ID, "login": m.Login, "name": m.Name, "quota": m.Quota, "used": used, "added": m.Added, "media": m.Media, "home": m.Home, "backup": !m.NoBackup})
 	}
@@ -249,7 +242,7 @@ func (s *server) handlePeople(w http.ResponseWriter, r *http.Request) error {
 	if mine < 0 {
 		mine = 0
 	}
-	helpers.WriteJSON(w, map[string]any{"members": out, "removed": gone, "removedUsed": goneUsed, "shared": shared, "owner": mine, "total": total, "free": free})
+	WriteJSON(w, map[string]any{"members": out, "removed": gone, "removedUsed": goneUsed, "shared": shared, "owner": mine, "total": total, "free": free})
 	return nil
 }
 
@@ -264,7 +257,7 @@ func (s *server) handlePeopleAdd(w http.ResponseWriter, r *http.Request) error {
 		QuotaGB     float64
 		Media, Home bool
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	req.Login = strings.ToLower(strings.TrimSpace(req.Login))
@@ -306,7 +299,7 @@ func (s *server) handlePeopleAdd(w http.ResponseWriter, r *http.Request) error {
 		id = base + strconv.Itoa(n)
 	}
 	m := member{ID: id, Login: req.Login, Name: req.Name, Port: port, Quota: int64(req.QuotaGB * 1e9), Added: time.Now().Unix(), Media: req.Media, Home: req.Home}
-	if err := s.root.MkdirAll(helpers.SpaceOf(id), 0o755); err != nil {
+	if err := s.root.MkdirAll(SpaceOf(id), 0o755); err != nil {
 		return err
 	}
 	_ = s.root.MkdirAll("Shared", 0o755)
@@ -315,7 +308,7 @@ func (s *server) handlePeopleAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := saveUsers(s.cfg.state, doc); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"id": id})
+	WriteJSON(w, map[string]any{"id": id})
 	return nil
 }
 
@@ -328,7 +321,7 @@ func (s *server) handlePeopleChange(w http.ResponseWriter, r *http.Request) erro
 		Home    *bool
 		Backup  *bool
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -373,7 +366,7 @@ func (s *server) handlePeopleChange(w http.ResponseWriter, r *http.Request) erro
 			return err
 		}
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -387,8 +380,8 @@ func (s *server) setAside(m member) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.root.Stat(helpers.SpaceOf(m.ID)); err == nil {
-		if err := s.root.Rename(helpers.SpaceOf(m.ID), removedDir+"/"+folder); err != nil {
+	if _, err := s.root.Stat(SpaceOf(m.ID)); err == nil {
+		if err := s.root.Rename(SpaceOf(m.ID), removedDir+"/"+folder); err != nil {
 			return err
 		}
 	} else if err := s.root.Mkdir(removedDir+"/"+folder, 0o755); err != nil {
@@ -406,7 +399,7 @@ func findRemoved(doc usersDoc, folder string) int {
 // handlePeopleRestore lets someone removed back in, with their space as they left it.
 func (s *server) handlePeopleRestore(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Folder string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -431,7 +424,7 @@ func (s *server) handlePeopleRestore(w http.ResponseWriter, r *http.Request) err
 	if len(doc.Members) >= maxMembers {
 		return httpError{Code: http.StatusBadRequest, Msg: "That's as many people as this NAS can serve."}
 	}
-	if err := s.root.Rename(removedDir+"/"+req.Folder, helpers.SpaceOf(m.ID)); err != nil {
+	if err := s.root.Rename(removedDir+"/"+req.Folder, SpaceOf(m.ID)); err != nil {
 		return err
 	}
 	doc.Members = append(doc.Members, m)
@@ -439,14 +432,14 @@ func (s *server) handlePeopleRestore(w http.ResponseWriter, r *http.Request) err
 	if err := saveUsers(s.cfg.state, doc); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
 // handlePeopleForget deletes a removed person's files now, without waiting.
 func (s *server) handlePeopleForget(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Folder string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -463,7 +456,7 @@ func (s *server) handlePeopleForget(w http.ResponseWriter, r *http.Request) erro
 	if err := saveUsers(s.cfg.state, doc); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -532,8 +525,8 @@ func (s *server) moveUsersFolder() {
 func (s *server) hasHome() bool { return s.access().Home }
 
 // access is what this Vault's person was given, as `vault users` wrote it.
-func (s *server) access() statefile.Access {
-	a, _ := statefile.AccessFile(s.cfg.state).Load()
+func (s *server) access() MemberAccess {
+	a, _ := AccessFile(s.cfg.state).Load()
 	return a
 }
 
@@ -552,7 +545,7 @@ func freePort(list []member) int {
 // reservedPort says whether one of V-alt's own parts (the house, the add-on, the link server, the Mac helper's
 // port) listens on port, as the install profile sets them.
 func reservedPort(port int) bool {
-	for _, addr := range []string{install.AppAddr, install.LinksAddr, install.HomeAddr, install.DownloadsAddr, install.MacAddr} {
+	for _, addr := range []string{AppAddr, LinksAddr, HomeAddr, DownloadsAddr, MacAddr} {
 		if _, p, err := net.SplitHostPort(addr); err == nil && p == strconv.Itoa(port) {
 			return true
 		}

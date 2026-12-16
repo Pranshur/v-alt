@@ -9,10 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"vault/statefile"
-
-	"vault/media"
-	"vault/playable"
 )
 
 // The film and series library: videos in two hidden folders at the top of the drive, with titles worked out from
@@ -75,20 +71,20 @@ func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		parts := strings.Split(it.Path, "/")
-		kind := media.Kind(it.Path)
+		kind := Kind(it.Path)
 		if kind == "" || len(parts) < 2 {
 			continue
 		}
 		// Torrents often carry a short sample clip beside the film.
-		if media.IsSample(it.Name, it.Size) {
+		if IsSample(it.Name, it.Size) {
 			continue
 		}
-		title, year, season, episode := media.ParseTitle(it.Name)
+		title, year, season, episode := ParseTitle(it.Name)
 		item := libItem{Path: it.Path, Title: title, Year: year, Kind: kind, Season: season, Episode: episode, Size: it.Size, MTime: it.MTime}
 		// .nas_tvshows/Briefcase/Season 1/x.mkv: the show's folder is its best name, without a season in it
 		// ("Lantern Coast - Season 1"), so the film database finds the show.
 		if kind == "tv" && len(parts) >= 3 {
-			show, showYear, _, _ := media.ParseTitle(media.ReSeasonTail.ReplaceAllString(parts[1], ""))
+			show, showYear, _, _ := ParseTitle(ReSeasonTail.ReplaceAllString(parts[1], ""))
 			if show != "" {
 				item.Title = show
 				if showYear != "" {
@@ -97,7 +93,7 @@ func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if item.Title == "" {
-			item.Title = media.Tidy(strings.TrimSuffix(it.Name, path.Ext(it.Name)))
+			item.Title = Tidy(strings.TrimSuffix(it.Name, path.Ext(it.Name)))
 		}
 		// The same film in two formats (a torrent with an .avi and an .mp4): one card, the file the TV plays best.
 		key := path.Dir(it.Path) + "|" + strings.ToLower(item.Title) + "|" + strconv.Itoa(item.Season) + "|" + strconv.Itoa(item.Episode)
@@ -122,7 +118,7 @@ func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		if f, ok := s.knownFormat(out[i].Path, st); ok {
-			e := playable.Everywhere(f.plays())
+			e := Everywhere(f.plays())
 			out[i].Everywhere = &e
 			c := f.Video == "h264" && !strings.Contains(f.Profile, "10")
 			out[i].OldCast = &c
@@ -176,7 +172,7 @@ func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
 // media folders, and watch progress, downloads and shares follow them. Something already in the hidden folder under
 // the same name is left where it was. Run by the owner's Vault as it starts; once moved, there's nothing to do.
 func (s *server) moveToMediaFolders() {
-	old := map[string]string{"Movies": media.MoviesDir, "TV Shows": media.ShowsDir}
+	old := map[string]string{"Movies": MoviesDir, "TV Shows": ShowsDir}
 	moved := false
 	for from, to := range old {
 		if err := s.root.MkdirAll(to, 0o755); err != nil {
@@ -223,7 +219,7 @@ func (s *server) moveToMediaFolders() {
 		kept = append(kept, sh)
 	}
 	if len(media) > 0 {
-		users := statefile.UsersFile(s.cfg.state).Path
+		users := UsersFile(s.cfg.state).Path
 		if b, err := os.ReadFile(users); err == nil {
 			_ = os.WriteFile(users+".before-media", b, 0o600)
 		}

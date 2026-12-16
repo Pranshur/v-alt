@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"vault/helpers"
 )
 
 const (
@@ -213,7 +212,7 @@ func TestUploadRulesAndNoOverwrite(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(root)
 	for _, e := range entries {
-		if n := e.Name(); n != helpers.InternalDir && !helpers.VisibleName(n) || strings.ContainsAny(n, "\n/") || n != strings.TrimSpace(n) {
+		if n := e.Name(); n != InternalDir && !VisibleName(n) || strings.ContainsAny(n, "\n/") || n != strings.TrimSpace(n) {
 			t.Errorf("an upload landed as %q", n)
 		}
 	}

@@ -13,9 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"vault/addon"
-	"vault/nas"
 )
 
 // Finished downloads and alerts become notifications; only downloads go to the push outbox (alerts push themselves).
@@ -37,11 +34,11 @@ func TestNotifications(t *testing.T) {
 	n := `{"items":[{"id":"2","time":1800000060,"kind":"download","level":"good","title":"Download finished","body":"Hollow is ready in TV Shows.","link":"#/library/tv"},` +
 		`{"id":"1","time":1800000060,"kind":"download","level":"good","title":"Download finished","body":"Orbit Part Two (2024) is ready in Movies.","link":"#/library/movies"}],` +
 		`"push":[{"title":"Download finished","body":"Hollow is ready in TV Shows.","tag":"download-ddd","link":"#/library/tv"},{"title":"Download finished","body":"Orbit Part Two (2024) is ready in Movies.","tag":"download-bbb","link":"#/library/movies"}]}`
-	if tell(n, "wrong") != http.StatusForbidden || tell(n, addon.MakeToken(s.cfg.state), func(r *http.Request) { r.RemoteAddr = "100.64.0.2:5000" }) != http.StatusForbidden ||
-		tell(n, addon.MakeToken(s.cfg.state), func(r *http.Request) { r.Header.Set("Tailscale-User-Login", owner) }) != http.StatusForbidden {
+	if tell(n, "wrong") != http.StatusForbidden || tell(n, MakeToken(s.cfg.state), func(r *http.Request) { r.RemoteAddr = "100.64.0.2:5000" }) != http.StatusForbidden ||
+		tell(n, MakeToken(s.cfg.state), func(r *http.Request) { r.Header.Set("Tailscale-User-Login", owner) }) != http.StatusForbidden {
 		t.Error("only an add-on on this machine, with the secret, may tell V-alt anything")
 	}
-	if code := tell(n, addon.MakeToken(s.cfg.state)); code != http.StatusNoContent {
+	if code := tell(n, MakeToken(s.cfg.state)); code != http.StatusNoContent {
 		t.Fatalf("notices from the add-on: %d", code)
 	}
 	b := get(h, "/api/notifications").Body.String()
@@ -121,7 +118,7 @@ func TestAlertSeenAndDownloads(t *testing.T) {
 // Network drives: Vault only passes requests on, checked, and shows what the root side wrote back.
 func TestNetDriveRequests(t *testing.T) {
 	s, h, root := setup(t)
-	req := filepath.Join(s.cfg.state, nas.NetRequestFile)
+	req := filepath.Join(s.cfg.state, NetRequestFile)
 	for _, bad := range []string{
 		`{"action":"look","host":"192.168.1.1;rm -rf /"}`,
 		`{"action":"look","host":"192.168.1.1","user":"a,b"}`,
@@ -164,9 +161,9 @@ func TestNetDriveRequests(t *testing.T) {
 	}
 	// The root side answers.
 	_ = os.Remove(req)
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.NetResultFile), []byte(`{"id":"`+got.Request+`","ok":true,"shares":["usb1"]}`), 0o644)
+	_ = os.WriteFile(filepath.Join(s.cfg.state, NetResultFile), []byte(`{"id":"`+got.Request+`","ok":true,"shares":["usb1"]}`), 0o644)
 	now := time.Now().Unix()
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.NetDrivesFile), []byte(fmt.Sprintf(`[{"id":"d1","name":"Router","host":"192.168.1.1","share":"usb1","state":"connected","size":100,"free":40,"checked":%d},{"id":"d2","name":"Old","host":"10.0.0.2","share":"x","state":"offline","checked":%d}]`, now, now)), 0o644)
+	_ = os.WriteFile(filepath.Join(s.cfg.state, NetDrivesFile), []byte(fmt.Sprintf(`[{"id":"d1","name":"Router","host":"192.168.1.1","share":"usb1","state":"connected","size":100,"free":40,"checked":%d},{"id":"d2","name":"Old","host":"10.0.0.2","share":"x","state":"offline","checked":%d}]`, now, now)), 0o644)
 	b := get(h, "/api/netdrives?request="+got.Request).Body.String()
 	if !strings.Contains(b, `"shares":["usb1"]`) || !strings.Contains(b, `"name":"Router"`) || strings.Contains(b, "s3cret") {
 		t.Errorf("answer: %s", b)
@@ -197,15 +194,15 @@ func TestBackupDriveRequests(t *testing.T) {
 	if w := post(h, "/api/netdrives", `{"action":"add","host":"192.168.1.1","share":"usb1","name":"Backup","backup":true}`); w.Code != 200 {
 		t.Fatalf("add as backup: %d %s", w.Code, w.Body)
 	}
-	if b, _ := os.ReadFile(filepath.Join(s.cfg.state, nas.NetRequestFile)); !strings.Contains(string(b), `"backup":true`) {
+	if b, _ := os.ReadFile(filepath.Join(s.cfg.state, NetRequestFile)); !strings.Contains(string(b), `"backup":true`) {
 		t.Errorf("request: %s", b)
 	}
-	_ = os.Remove(filepath.Join(s.cfg.state, nas.NetRequestFile))
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.NetDrivesFile), []byte(`[{"id":"b1","name":"Backup","host":"192.168.1.1","share":"usb1","backup":true,"state":"connected"}]`), 0o644)
+	_ = os.Remove(filepath.Join(s.cfg.state, NetRequestFile))
+	_ = os.WriteFile(filepath.Join(s.cfg.state, NetDrivesFile), []byte(`[{"id":"b1","name":"Backup","host":"192.168.1.1","share":"usb1","backup":true,"state":"connected"}]`), 0o644)
 	if w := post(h, "/api/netdrives", `{"action":"add","host":"10.0.0.5","share":"disk","name":"Second","backup":true}`); w.Code == 200 {
 		t.Error("two backup drives")
 	}
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.NetDrivesFile), []byte(`[{"id":"b1","name":"Backup","host":"192.168.1.1","share":"usb1","backup":true,"state":"connected"},{"id":"s1","name":"Extra","host":"10.0.0.5","share":"d","state":"connected"}]`), 0o644)
+	_ = os.WriteFile(filepath.Join(s.cfg.state, NetDrivesFile), []byte(`[{"id":"b1","name":"Backup","host":"192.168.1.1","share":"usb1","backup":true,"state":"connected"},{"id":"s1","name":"Extra","host":"10.0.0.5","share":"d","state":"connected"}]`), 0o644)
 	if w := post(h, "/api/netdrives", `{"action":"use","drive":"s1","backup":true}`); w.Code == 200 {
 		t.Error("a second backup drive, by switching")
 	}
@@ -221,11 +218,11 @@ func TestBackupDriveRequests(t *testing.T) {
 	if w := post(h, "/api/netdrives", `{"action":"erase","drive":"b1"}`); w.Code != 200 {
 		t.Errorf("erase: %d %s", w.Code, w.Body)
 	}
-	_ = os.Remove(filepath.Join(s.cfg.state, nas.NetRequestFile))
+	_ = os.Remove(filepath.Join(s.cfg.state, NetRequestFile))
 	if w := post(h, "/api/netdrives", `{"action":"backup-now","drive":"b1"}`); w.Code != 200 {
 		t.Errorf("back up now: %d %s", w.Code, w.Body)
 	}
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.BackupFile), []byte(`{"state":"running","done":0.42,"drive":"Backup"}`), 0o644)
+	_ = os.WriteFile(filepath.Join(s.cfg.state, BackupFile), []byte(`{"state":"running","done":0.42,"drive":"Backup"}`), 0o644)
 	if b := get(h, "/api/netdrives").Body.String(); !strings.Contains(b, `"done":0.42`) {
 		t.Errorf("the backup as it goes: %s", b)
 	}
@@ -249,14 +246,14 @@ func TestBackupCoverage(t *testing.T) {
 	put(".nas_users/ben/b.txt", 10, time.Minute)
 	put("loose.pdf", 5, 48*time.Hour)
 	_ = os.WriteFile(filepath.Join(s.cfg.state, "users.json"), []byte(`{"members":[{"id":"asha","login":"a@x","name":"Asha"},{"id":"ben","login":"b@x","name":"Ben","noBackup":true}]}`), 0o600)
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.BackupFile), []byte(fmt.Sprintf(`{"state":"ok","last":%d}`, time.Now().Add(-time.Hour).Unix())), 0o644)
+	_ = os.WriteFile(filepath.Join(s.cfg.state, BackupFile), []byte(fmt.Sprintf(`{"state":"ok","last":%d}`, time.Now().Add(-time.Hour).Unix())), 0o644)
 	var got struct {
-		Areas        []nas.BackupArea
-		Waiting      []nas.BackupWaiting
+		Areas        []BackupArea
+		Waiting      []BackupWaiting
 		WaitingCount int
 	}
 	_ = json.Unmarshal(get(h, "/api/backup/status").Body.Bytes(), &got)
-	by := map[string]nas.BackupArea{}
+	by := map[string]BackupArea{}
 	for _, a := range got.Areas {
 		by[a.Name] = a
 	}
@@ -288,10 +285,10 @@ func TestBackupCoverage(t *testing.T) {
 func TestRestoreFromBackup(t *testing.T) {
 	s, h, root := setup(t)
 	drive := t.TempDir()
-	oldMount, oldMounted := nas.BackupMount, nas.BackupMounted
-	defer func() { nas.BackupMount, nas.BackupMounted = oldMount, oldMounted }()
-	nas.BackupMount, nas.BackupMounted = drive, func() bool { return true }
-	b := filepath.Join(drive, nas.BackupDir)
+	oldMount, oldMounted := BackupMount, BackupMounted
+	defer func() { BackupMount, BackupMounted = oldMount, oldMounted }()
+	BackupMount, BackupMounted = drive, func() bool { return true }
+	b := filepath.Join(drive, BackupDir)
 	put := func(p, body string) {
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		_ = os.WriteFile(p, []byte(body), 0o644)
@@ -302,7 +299,7 @@ func TestRestoreFromBackup(t *testing.T) {
 	put(filepath.Join(b, asideDir, night, "Trip/day1.jpg"), "a photo")
 	put(filepath.Join(b, asideDir, night, "Trip/day2.jpg"), "another")
 	put(filepath.Join(root, "Docs/plan.txt"), "now, edited")
-	_ = os.WriteFile(filepath.Join(s.cfg.state, nas.BackupFile), []byte(fmt.Sprintf(`{"state":"ok","last":%d}`, time.Now().Add(-time.Hour).Unix())), 0o644)
+	_ = os.WriteFile(filepath.Join(s.cfg.state, BackupFile), []byte(fmt.Sprintf(`{"state":"ok","last":%d}`, time.Now().Add(-time.Hour).Unix())), 0o644)
 
 	var v struct {
 		Available, OnNAS bool
@@ -395,17 +392,17 @@ func TestCareRequests(t *testing.T) {
 	if w := post(h, "/api/netdrives", `{"action":"care","job":"drive-short"}`); w.Code != 200 {
 		t.Errorf("a quick drive test: %d %s", w.Code, w.Body)
 	}
-	if b, _ := os.ReadFile(filepath.Join(s.cfg.state, nas.NetRequestFile)); !strings.Contains(string(b), `"job":"drive-short"`) {
+	if b, _ := os.ReadFile(filepath.Join(s.cfg.state, NetRequestFile)); !strings.Contains(string(b), `"job":"drive-short"`) {
 		t.Errorf("request: %s", b)
 	}
 }
 
 func TestAutoUpdatesSetting(t *testing.T) {
 	s, h, _ := setup(t)
-	if !nas.AutoUpdates(s.cfg.state) || !strings.Contains(get(h, "/api/care").Body.String(), `"autoUpdates":true`) {
+	if !AutoUpdates(s.cfg.state) || !strings.Contains(get(h, "/api/care").Body.String(), `"autoUpdates":true`) {
 		t.Error("updates install by themselves unless switched off")
 	}
-	if w := post(h, "/api/care/settings", `{"autoUpdates":false}`); w.Code != 200 || nas.AutoUpdates(s.cfg.state) {
+	if w := post(h, "/api/care/settings", `{"autoUpdates":false}`); w.Code != 200 || AutoUpdates(s.cfg.state) {
 		t.Errorf("switched off: %d", w.Code)
 	}
 	if w := post(h, "/api/care/settings", `{}`); w.Code == 200 {
@@ -415,7 +412,7 @@ func TestAutoUpdatesSetting(t *testing.T) {
 	if w := post(h, "/api/care/settings", `{"every":"daily","at":3,"min":15}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"every":"daily"`) {
 		t.Errorf("schedule: %d %s", w.Code, w.Body)
 	}
-	if st := nas.LoadUpdateSettings(s.cfg.state); st.Every != "daily" || st.At != 3 || st.Min != 15 || st.Auto {
+	if st := LoadUpdateSettings(s.cfg.state); st.Every != "daily" || st.At != 3 || st.Min != 15 || st.Auto {
 		t.Errorf("saved: %+v", st)
 	}
 	if !strings.Contains(get(h, "/api/care").Body.String(), `"updateSchedule":{"at":3,"every":"daily","min":15,"next":`) {
@@ -436,7 +433,7 @@ func TestBackupScheduleSetting(t *testing.T) {
 	if w := post(h, "/api/backup/schedule", `{"files":"weekly","filesAt":22,"system":"monthly","zone":"Asia/Kolkata"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"next"`) {
 		t.Fatalf("set: %d %s", w.Code, w.Body)
 	}
-	sc := nas.LoadSchedule(s.cfg.state)
+	sc := LoadSchedule(s.cfg.state)
 	if sc.Files != "weekly" || sc.FilesAt != 22 || sc.System != "monthly" || sc.Check != "monthly" || sc.SystemAt != 4 {
 		t.Errorf("kept: %+v", sc)
 	}
@@ -444,13 +441,13 @@ func TestBackupScheduleSetting(t *testing.T) {
 	if w := post(h, "/api/backup/schedule", `{"check":"weekly","checkAt":5,"zone":"Asia/Calcutta"}`); w.Code != 200 {
 		t.Fatalf("from an iPhone: %d %s", w.Code, w.Body)
 	}
-	if sc := nas.LoadSchedule(s.cfg.state); sc.Check != "weekly" || *sc.CheckAt != 5 || sc.Zone != "Asia/Calcutta" {
+	if sc := LoadSchedule(s.cfg.state); sc.Check != "weekly" || *sc.CheckAt != 5 || sc.Zone != "Asia/Calcutta" {
 		t.Errorf("kept: %+v", sc)
 	}
-	if w := post(h, "/api/backup/schedule", `{"files":"daily","zone":"Mars/Base"}`); w.Code != 200 || nas.LoadSchedule(s.cfg.state).Zone != "Asia/Calcutta" {
+	if w := post(h, "/api/backup/schedule", `{"files":"daily","zone":"Mars/Base"}`); w.Code != 200 || LoadSchedule(s.cfg.state).Zone != "Asia/Calcutta" {
 		t.Errorf("an unknown zone mustn't block the change: %d", w.Code)
 	}
-	if w := post(h, "/api/backup/schedule", `{"filesMin":45}`); w.Code != 200 || nas.LoadSchedule(s.cfg.state).FilesMin != 45 {
+	if w := post(h, "/api/backup/schedule", `{"filesMin":45}`); w.Code != 200 || LoadSchedule(s.cfg.state).FilesMin != 45 {
 		t.Errorf("minutes: %d", w.Code)
 	}
 	for _, bad := range []string{`{"files":"hourly"}`, `{"filesAt":24}`, `{"checkAt":-1}`, `{"filesMin":7}`, `{"systemMin":60}`} {
@@ -467,16 +464,16 @@ func TestTurnOffAndEject(t *testing.T) {
 		if w.Code != 200 {
 			t.Errorf("%s: %d %s", job, w.Code, w.Body)
 		}
-		_ = os.Remove(filepath.Join(s.cfg.state, nas.NetRequestFile)) // as the root side does once it has read it
+		_ = os.Remove(filepath.Join(s.cfg.state, NetRequestFile)) // as the root side does once it has read it
 	}
-	// An nas.Ejected drive is expected to be missing: noted, not an alarm.
-	st := &nas.Status{Drive: nas.DriveStatus{State: "missing"}, Care: json.RawMessage(`{"power":{"state":"ejected"}}`)}
-	alerts := nas.BuildAlerts(st, time.Now())
+	// An Ejected drive is expected to be missing: noted, not an alarm.
+	st := &Status{Drive: DriveStatus{State: "missing"}, Care: json.RawMessage(`{"power":{"state":"ejected"}}`)}
+	alerts := BuildAlerts(st, time.Now())
 	if len(alerts) == 0 || alerts[0].Key != "drive-ejected" || alerts[0].Level != "info" {
 		t.Errorf("ejected: %+v", alerts)
 	}
 	st.Care = nil
-	if a := nas.BuildAlerts(st, time.Now()); len(a) == 0 || a[0].Level != "critical" {
+	if a := BuildAlerts(st, time.Now()); len(a) == 0 || a[0].Level != "critical" {
 		t.Errorf("a drive that went missing without being ejected: %+v", a)
 	}
 }
@@ -485,19 +482,19 @@ func TestTurnOffAndEject(t *testing.T) {
 // until systemd gives up on the service.
 func TestRequestsWithDriveOut(t *testing.T) {
 	state, root := t.TempDir(), t.TempDir() // root isn't a mount: the drive is out
-	req := filepath.Join(state, nas.NetRequestFile)
+	req := filepath.Join(state, NetRequestFile)
 	_ = os.WriteFile(req, []byte(fmt.Sprintf(`{"id":"r1","action":"care","job":"mount","at":%d}`, time.Now().Unix())), 0o600)
-	nas.RunNetDrives([]string{"-state", state, "-root", root, "-units", t.TempDir()})
+	RunNetDrives([]string{"-state", state, "-root", root, "-units", t.TempDir()})
 	if _, err := os.Stat(req); err == nil {
 		t.Fatal("the request was left unread")
 	}
-	if b, err := os.ReadFile(filepath.Join(state, nas.NetResultFile)); err != nil || !strings.Contains(string(b), `"id":"r1"`) {
+	if b, err := os.ReadFile(filepath.Join(state, NetResultFile)); err != nil || !strings.Contains(string(b), `"id":"r1"`) {
 		t.Errorf("no answer: %s %v", b, err)
 	}
 	// Anything else waits for the drive, and says so.
 	_ = os.WriteFile(req, []byte(fmt.Sprintf(`{"id":"r2","action":"speed","drive":"x","at":%d}`, time.Now().Unix())), 0o600)
-	nas.RunNetDrives([]string{"-state", state, "-root", root, "-units", t.TempDir()})
-	if b, _ := os.ReadFile(filepath.Join(state, nas.NetResultFile)); !strings.Contains(string(b), "Plug the NAS") {
+	RunNetDrives([]string{"-state", state, "-root", root, "-units", t.TempDir()})
+	if b, _ := os.ReadFile(filepath.Join(state, NetResultFile)); !strings.Contains(string(b), "Plug the NAS") {
 		t.Errorf("speed with the drive out: %s", b)
 	}
 }
@@ -506,14 +503,14 @@ func TestStaleDriveReadingIsCheckedAgain(t *testing.T) {
 	s, h, _ := setup(t)
 	_ = os.WriteFile(filepath.Join(s.cfg.state, "health.json"), []byte(`{"collectedAt":1,"drive":{"state":"missing"}}`), 0o644)
 	_ = os.Remove(filepath.Join(s.cfg.state, "refresh"))
-	nas.LastCheckAsked.Store(0)
+	LastCheckAsked.Store(0)
 	get(h, "/api/health")
 	if _, err := os.Stat(filepath.Join(s.cfg.state, "refresh")); err != nil {
 		t.Error("the drive is here but the last check said missing: a new check wasn't asked for")
 	}
 	_ = os.Remove(filepath.Join(s.cfg.state, "refresh"))
 	_ = os.WriteFile(filepath.Join(s.cfg.state, "health.json"), []byte(`{"collectedAt":1,"drive":{"state":"ok"}}`), 0o644)
-	nas.LastCheckAsked.Store(0)
+	LastCheckAsked.Store(0)
 	get(h, "/api/health")
 	if _, err := os.Stat(filepath.Join(s.cfg.state, "refresh")); err == nil {
 		t.Error("a check was asked for when the reading agrees")

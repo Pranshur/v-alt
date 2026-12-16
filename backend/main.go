@@ -32,26 +32,16 @@ import (
 	_ "time/tzdata" // every time zone and its old names, whatever the system has: a phone may send either
 	"unicode"
 	"unicode/utf8"
-	"vault/statefile"
-	"vault/workload"
-
-	"vault/addon"
-	"vault/helpers"
-	"vault/home"
-	"vault/install"
-	"vault/media"
-	"vault/nas"
-	"vault/thumbs"
 )
 
 //go:embed web
 var webFiles embed.FS
 
 const (
-	internalDir = helpers.InternalDir
+	internalDir = InternalDir
 	trashDir    = internalDir + "/trash"
-	tmpDir      = helpers.TmpDir
-	thumbDir    = helpers.ThumbDir
+	tmpDir      = TmpDir
+	thumbDir    = ThumbDir
 	freeMargin  = 1 << 30 // uploads never fill the last GB
 	trashDays   = 30
 	maxResults  = 200
@@ -61,9 +51,9 @@ const (
 const appCSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self'; img-src 'self' blob: https://image.tmdb.org; media-src 'self'; " +
 	"font-src 'self'; connect-src 'self' https://api.themoviedb.org; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// serveFile sends a stored file (see helpers.ServeFile), saying "That isn't a file." for a folder.
-func serveFile(w http.ResponseWriter, r *http.Request, root *os.Root, p string, a helpers.Access) error {
-	if err := helpers.ServeFile(w, r, root, p, a); errors.Is(err, helpers.ErrNotFile) {
+// serveFile sends a stored file (see ServeFile), saying "That isn't a file." for a folder.
+func serveFile(w http.ResponseWriter, r *http.Request, root *os.Root, p string, a Access) error {
+	if err := ServeFile(w, r, root, p, a); errors.Is(err, ErrNotFile) {
 		return httpError{Code: http.StatusBadRequest, Msg: "That isn't a file."}
 	} else {
 		return err
@@ -84,7 +74,7 @@ type server struct {
 	cfg    config
 	root   *os.Root
 	mu     sync.Mutex // names and renames
-	thumbs *thumbs.Thumbnailer
+	thumbs *Thumbnailer
 
 	indexMu  sync.Mutex
 	index    []indexItem
@@ -98,7 +88,7 @@ type server struct {
 	pushMu  sync.Mutex
 	zipMu   sync.Mutex
 	zips    map[string]zipJob
-	meta    *thumbs.MetaStore
+	meta    *MetaStore
 	stars   *starStore
 
 	people    members
@@ -106,7 +96,7 @@ type server struct {
 	downloads http.Handler // the Downloads add-on, beside Vault
 
 	// work is the Pi's rules for long drive work: one job at a time, only while it's calm and nobody is watching.
-	work *workload.Workload
+	work *Workload
 
 	formatsMu   sync.Mutex
 	formatsSave *time.Timer            // a write of the kept formats, coming
@@ -115,21 +105,21 @@ type server struct {
 	tvSeen      atomic.Int64           // when the TV last asked for anything to play (it asks while at Home)
 	castTaken   atomic.Value           // the last film the TV took, by its request's id
 	netState
-	prep      helpers.Job     // a film being made ready for an old Chromecast, by its path
-	restoring helpers.Job     // a copy coming back from the backup, by the id it was given
+	prep      Job             // a film being made ready for an old Chromecast, by its path
+	restoring Job             // a copy coming back from the backup, by the id it was given
 	life      context.Context // ends when V-alt stops: background work started for someone stops with it
 }
 
 // homeAddr is where vault home answers, on this machine.
-var homeAddr = install.HomeAddr
+var homeAddr = HomeAddr
 
-type httpError = helpers.HTTPError
+type httpError = HTTPError
 
 var errBadPath = httpError{Code: http.StatusBadRequest, Msg: "That path isn't allowed."}
 
-// safePath cleans a path from a request (helpers.SafePath), as an error to answer with.
+// safePath cleans a path from a request (SafePath), as an error to answer with.
 func safePath(p string) (string, error) {
-	if clean, ok := helpers.SafePath(p); ok {
+	if clean, ok := SafePath(p); ok {
 		return clean, nil
 	}
 	return "", errBadPath
@@ -220,7 +210,7 @@ func cleanRel(rel string) string {
 }
 
 func validName(n string) error {
-	if n == "" || len(n) > 255 || !utf8.ValidString(n) || !helpers.VisibleName(n) || n != strings.TrimSpace(n) {
+	if n == "" || len(n) > 255 || !utf8.ValidString(n) || !VisibleName(n) || n != strings.TrimSpace(n) {
 		return httpError{Code: http.StatusBadRequest, Msg: "That name isn't allowed."}
 	}
 	for _, c := range n {
@@ -239,18 +229,18 @@ func newServer(cfg config) (*server, error) {
 		// From before the languages had their own file: written once from the subtitle settings.
 		if _, err := os.Stat(filepath.Join(cfg.state, languagesFile)); os.IsNotExist(err) {
 			var subs subsConfig
-			if helpers.ReadJSONFile(filepath.Join(cfg.state, subsConfigFile), &subs) {
+			if ReadJSONFile(filepath.Join(cfg.state, subsConfigFile), &subs) {
 				_ = saveLanguages(cfg.state, subs.Languages)
 			}
 		}
 	}
-	s.work = workload.New(workload.Sensors{
-		CPUTempC:   workload.CPUTempC,
-		Load1:      workload.Load1,
-		PowerShort: workload.PowerShort,
+	s.work = NewWorkload(Sensors{
+		CPUTempC:   CPUTempC,
+		Load1:      Load1,
+		PowerShort: PowerShort,
 		DriveTempC: func() (int, bool) { return driveTempIn(cfg.state) },
 		DriveAsleep: func() bool {
-			h, _, _ := nas.LoadStatus(cfg.state)
+			h, _, _ := LoadStatus(cfg.state)
 			return h.Drive.Asleep
 		},
 		Previews: func() int64 {
@@ -259,19 +249,19 @@ func newServer(cfg config) (*server, error) {
 			}
 			return s.thumbs.Foreground.Load()
 		},
-		Night: workload.NightWindow,
+		Night: NightWindow,
 	})
 	if !cfg.member {
-		addon.MakeToken(s.cfg.state) // made now, not part way through something else
+		MakeToken(s.cfg.state) // made now, not part way through something else
 	}
-	s.people.path = statefile.UsersFile(cfg.state).Path
+	s.people.path = UsersFile(cfg.state).Path
 	s.gen.Store(1)
 	if cfg.state != "" {
 		if err := os.MkdirAll(cfg.state, 0o755); err != nil {
 			return nil, err
 		}
 	}
-	if cfg.requireMount && !helpers.IsMounted(cfg.root) {
+	if cfg.requireMount && !IsMounted(cfg.root) {
 		log.Printf("%s isn't mounted: running without storage", cfg.root)
 		return s, nil
 	}
@@ -292,8 +282,8 @@ func newServer(cfg config) (*server, error) {
 		return nil, err
 	}
 	s.root = root
-	s.thumbs = thumbs.New(root)
-	s.meta = thumbs.NewMetaStore(root)
+	s.thumbs = NewThumbs(root)
+	s.meta = NewMetaStore(root)
 	s.stars = loadStars(root)
 	return s, nil
 }
@@ -318,7 +308,7 @@ func (s *server) routes() http.Handler {
 	api := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if s.root == nil {
-				helpers.WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "The drive isn't connected.", "offline": true})
+				WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "The drive isn't connected.", "offline": true})
 				return
 			}
 			if err := fn(w, r); err != nil {
@@ -416,7 +406,7 @@ func (s *server) routes() http.Handler {
 	api("GET /api/cast", s.handleCastPending)
 	api("POST /api/cast/taken", s.handleCastTaken)
 	api("GET /api/cast/status", s.handleCastStatus)
-	// Looking after the NAS works with the drive nas.Ejected too: turning off, network drives, updates.
+	// Looking after the NAS works with the drive Ejected too: turning off, network drives, updates.
 	plain("GET /api/netdrives", s.handleNetDrives)
 	plain("GET /api/addons", s.handleAddons)
 	plain("POST /api/addons", s.handleAddonsSet)
@@ -431,7 +421,7 @@ func (s *server) routes() http.Handler {
 	// The house's lights and remotes: answered by vault home, which can reach the home network; Vault can't.
 	homeProxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: homeAddr})
 	homeProxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		helpers.WriteJSONStatus(w, http.StatusBadGateway, map[string]string{"error": "Home controls aren't running on the NAS right now."})
+		WriteJSONStatus(w, http.StatusBadGateway, map[string]string{"error": "Home controls aren't running on the NAS right now."})
 	}
 	mux.Handle("GET /api/home", homeProxy)
 	mux.Handle("GET /api/home/", homeProxy)
@@ -543,7 +533,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 		// The Downloads add-on answers its own requests, once they've passed every check above.
 		if !s.cfg.member && isDownloadRoute(r.URL.Path) {
 			if !addonsOf(s.cfg.state).Downloads {
-				helpers.WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": "The Downloads add-on is off. Turn it on in NAS → Services."})
+				WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": "The Downloads add-on is off. Turn it on in NAS → Services."})
 				return
 			}
 			s.downloads.ServeHTTP(w, r)
@@ -561,12 +551,12 @@ func (s *server) guard(next http.Handler) http.Handler {
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, thumbs.ErrNoPreview):
-		helpers.WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, ErrNoPreview):
+		WriteJSONStatus(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, context.Canceled):
 		// The viewer scrolled away or closed the page.
 	default:
-		helpers.WriteError(w, r, err)
+		WriteError(w, r, err)
 	}
 }
 
@@ -608,7 +598,7 @@ func (s *server) background(ctx context.Context) {
 			}
 			// The owner's films and series, shown to someone let in: the owner's Vault already makes their previews,
 			// and making them again for each person had the Pi decoding every new episode three times over.
-			if s.cfg.member && media.Kind(it.Path) != "" {
+			if s.cfg.member && Kind(it.Path) != "" {
 				continue
 			}
 			live[it.Path] = true
@@ -638,7 +628,7 @@ func (s *server) background(ctx context.Context) {
 			if !ok {
 				return
 			}
-			_, err = s.thumbs.Get(ctx, it.Path, st, thumbs.SizeSmall)
+			_, err = s.thumbs.Get(ctx, it.Path, st, SizeSmall)
 			release()
 			if err != nil && ctx.Err() != nil {
 				return
@@ -660,7 +650,7 @@ func (s *server) background(ctx context.Context) {
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
-		nas.RunHealth(os.Args[2:], nas.HealthHooks{SendPush: sendPush, SendOutbox: sendOutbox, FetchSubtitles: fetchSubtitles})
+		RunHealth(os.Args[2:], HealthHooks{SendPush: sendPush, SendOutbox: sendOutbox, FetchSubtitles: fetchSubtitles})
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "links" {
@@ -668,23 +658,23 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "home" {
-		home.Run(os.Args[2:])
+		RunHome(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "units" {
-		nas.UnitsMain(os.Args[2:])
+		UnitsMain(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "care" {
-		nas.RunCare(os.Args[2:])
+		RunCare(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "backup" {
-		nas.RunBackup(os.Args[2:])
+		RunBackup(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "netdrives" {
-		nas.RunNetDrives(os.Args[2:])
+		RunNetDrives(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "users" {
@@ -692,12 +682,12 @@ func main() {
 		return
 	}
 	var cfg config
-	flag.StringVar(&cfg.root, "root", install.Root, "storage folder")
-	flag.StringVar(&cfg.addr, "addr", install.AppAddr, "listen address")
+	flag.StringVar(&cfg.root, "root", Root, "storage folder")
+	flag.StringVar(&cfg.addr, "addr", AppAddr, "listen address")
 	flag.StringVar(&cfg.owner, "owner", "", "the only Tailscale login allowed in")
 	flag.StringVar(&cfg.host, "host", "", "the only host name allowed")
-	flag.StringVar(&cfg.state, "state", install.State, "folder for health data and phone alert keys, off the storage drive")
-	flag.StringVar(&cfg.opens, "opens", install.LinksState, "where the link server counts how often each link was opened")
+	flag.StringVar(&cfg.state, "state", State, "folder for health data and phone alert keys, off the storage drive")
+	flag.StringVar(&cfg.opens, "opens", LinksState, "where the link server counts how often each link was opened")
 	flag.BoolVar(&cfg.requireMount, "require-mount", true, "refuse to store anything unless the storage folder is a mounted drive")
 	flag.BoolVar(&cfg.dev, "dev", false, "development only: no identity check, loopback only")
 	flag.BoolVar(&cfg.member, "member", false, "serve one person the owner let in (-owner is their login)")
@@ -744,7 +734,7 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-time.After(10 * time.Second):
-					if helpers.IsMounted(cfg.root) != had {
+					if IsMounted(cfg.root) != had {
 						log.Printf("drive state changed: restarting")
 						os.Exit(75)
 					}
@@ -782,7 +772,7 @@ func (s *server) handleLayoutReport(w http.ResponseWriter, r *http.Request) erro
 		Page, Element string
 		Width, Right  int
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	clean := func(v string) string {
@@ -798,6 +788,6 @@ func (s *server) handleLayoutReport(w http.ResponseWriter, r *http.Request) erro
 		return v
 	}
 	log.Printf("layout: %q is wider than the screen (%d px): %q reaches %d px", clean(req.Page), req.Width, clean(req.Element), req.Right)
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }

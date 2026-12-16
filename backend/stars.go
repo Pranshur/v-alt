@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-
-	"vault/helpers"
 )
 
 /* Stars */
@@ -40,7 +38,7 @@ func (st *starStore) saveLocked() {
 	}
 	sort.Strings(list)
 	data, _ := json.Marshal(list)
-	tmp := tmpDir + "/" + helpers.RandomID()
+	tmp := tmpDir + "/" + RandomID()
 	if err := st.root.WriteFile(tmp, data, 0o644); err == nil {
 		_ = st.root.Rename(tmp, starsFile)
 	}
@@ -137,7 +135,7 @@ func (s *server) handleStar(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.stars.setMany(ok, req.On)
 	s.changed()
-	helpers.WriteJSON(w, map[string]int{"changed": len(ok)})
+	WriteJSON(w, map[string]int{"changed": len(ok)})
 	return nil
 }
 

@@ -10,23 +10,17 @@ import (
 	"regexp"
 	"sort"
 	"syscall"
-	"vault/statefile"
-
-	"vault/helpers"
-	"vault/install"
-	"vault/media"
-	"vault/nas"
 )
 
 // runUsers is `vault users`, run as root whenever users.json changes: it gives each person their folders and their
 // own Vault, and stops the Vault of anyone removed. Their files are never deleted here.
 func runUsers(args []string) {
 	fl := flag.NewFlagSet("users", flag.ExitOnError)
-	state := fl.String("state", install.State, "V-alt's state folder")
-	root := fl.String("root", install.Root, "the storage drive")
-	units := fl.String("units", install.Units, "where each person's shared-folder settings are written")
+	state := fl.String("state", State, "V-alt's state folder")
+	root := fl.String("root", Root, "the storage drive")
+	units := fl.String("units", Units, "where each person's shared-folder settings are written")
 	_ = fl.Parse(args)
-	if !helpers.IsMounted(*root) {
+	if !IsMounted(*root) {
 		log.Print("users: the drive isn't mounted; nothing to do until it is")
 		return
 	}
@@ -47,8 +41,8 @@ func runUsers(args []string) {
 	mk(filepath.Join(*root, "Shared"), 0o755)
 	mk(filepath.Join(*root, usersDir), 0o755)
 	mk(filepath.Join(*state, "users"), 0o755)
-	mk(filepath.Join(*root, media.MoviesDir), 0o755)
-	mk(filepath.Join(*root, media.ShowsDir), 0o755)
+	mk(filepath.Join(*root, MoviesDir), 0o755)
+	mk(filepath.Join(*root, ShowsDir), 0o755)
 	doc := loadUsers(*state)
 	list := doc.Members
 	for _, sh := range doc.Shares {
@@ -97,7 +91,7 @@ func runUsers(args []string) {
 			}
 		}
 		// Where the media library appears in their space, with media access; tidied away without.
-		for _, d := range []string{media.MoviesDir, media.ShowsDir} {
+		for _, d := range []string{MoviesDir, ShowsDir} {
 			if p := filepath.Join(*root, usersDir, m.ID, d); m.Media {
 				mk(p, 0o755)
 			} else {
@@ -109,7 +103,7 @@ func runUsers(args []string) {
 		dropChanged := false
 		if have, _ := os.ReadFile(filepath.Join(dropDir, "shares.conf")); string(have) != drop {
 			_ = os.MkdirAll(dropDir, 0o755)
-			if err := helpers.WriteFileAtomic(filepath.Join(dropDir, "shares.conf"), []byte(drop), 0o644); err != nil {
+			if err := WriteFileAtomic(filepath.Join(dropDir, "shares.conf"), []byte(drop), 0o644); err != nil {
 				log.Printf("users: %v", err)
 				continue
 			}
@@ -122,21 +116,21 @@ func runUsers(args []string) {
 		dir := filepath.Join(*state, "users", m.ID)
 		mk(dir, 0o700)
 		// Their shared folders, for their Vault to show, and the film database key, so their library has posters too.
-		access, want := statefile.AccessFile(dir), statefile.Access{Media: m.Media, Home: m.Home, Downloads: m.Media && addonsOf(*state).Downloads}
+		access, want := AccessFile(dir), MemberAccess{Media: m.Media, Home: m.Home, Downloads: m.Media && addonsOf(*state).Downloads}
 		if have, ok := access.Load(); !ok || have != want {
-			if err := helpers.WriteJSONFile(access.Path, want, access.Perm); err != nil {
+			if err := WriteJSONFile(access.Path, want, access.Perm); err != nil {
 				log.Printf("users: %v", err)
 			}
 			_ = os.Chown(access.Path, uid, gid)
 		}
 		if b, err := json.Marshal(memberShares(m.ID, doc)); err == nil {
 			if have, _ := os.ReadFile(filepath.Join(dir, "shares.json")); string(have) != string(b) {
-				_ = helpers.WriteFileAtomic(filepath.Join(dir, "shares.json"), b, 0o600)
+				_ = WriteFileAtomic(filepath.Join(dir, "shares.json"), b, 0o600)
 				_ = os.Chown(filepath.Join(dir, "shares.json"), uid, gid)
 			}
 		}
 		if b, err := os.ReadFile(filepath.Join(*state, "tmdb.json")); err == nil {
-			_ = helpers.WriteFileAtomic(filepath.Join(dir, "tmdb.json"), b, 0o600)
+			_ = WriteFileAtomic(filepath.Join(dir, "tmdb.json"), b, 0o600)
 			_ = os.Chown(filepath.Join(dir, "tmdb.json"), uid, gid)
 		} else {
 			_ = os.Remove(filepath.Join(dir, "tmdb.json")) // the owner removed the key
@@ -145,7 +139,7 @@ func runUsers(args []string) {
 		envPath := filepath.Join(dir, "env")
 		old, _ := os.ReadFile(envPath)
 		if string(old) != env || dropChanged {
-			if err := helpers.WriteFileAtomic(envPath, []byte(env), 0o644); err != nil {
+			if err := WriteFileAtomic(envPath, []byte(env), 0o644); err != nil {
 				log.Printf("users: %v", err)
 				continue
 			}
@@ -175,7 +169,7 @@ func runUsers(args []string) {
 }
 
 func systemctl(args ...string) {
-	if err := nas.Systemctl(args...); err != nil {
+	if err := Systemctl(args...); err != nil {
 		log.Printf("%v", err)
 	}
 }

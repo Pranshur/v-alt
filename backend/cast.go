@@ -10,10 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
-	"vault/links"
-
-	"vault/helpers"
-	"vault/playable"
 )
 
 // Casting to a TV that can't reach the NAS itself (an old Chromecast, not on Tailscale): the film goes to it by a
@@ -30,7 +26,7 @@ func (s *server) handleCastLink(w http.ResponseWriter, r *http.Request) error {
 		Path  string
 		Track *int // a subtitle track inside the video to have ready for the TV
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := s.libraryFile(req.Path)
@@ -41,7 +37,7 @@ func (s *server) handleCastLink(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ok, fixable, why := playable.ForCast(s.formatFor(r.Context(), p, st).plays())
+	ok, fixable, why := ForCast(s.formatFor(r.Context(), p, st).plays())
 	if s.cfg.member && fixable {
 		fixable, why = false, why+" Ask the owner to make it play on every device."
 	}
@@ -49,10 +45,10 @@ func (s *server) handleCastLink(w http.ResponseWriter, r *http.Request) error {
 		out := map[string]any{"error": why, "prepare": fixable}
 		if fixable {
 			if pr, err := probe(r.Context(), filepath.Join(s.cfg.root, p)); err == nil {
-				out["changes"] = playable.Changes(pr)
+				out["changes"] = Changes(pr)
 			}
 		}
-		helpers.WriteJSONStatus(w, http.StatusConflict, out)
+		WriteJSONStatus(w, http.StatusConflict, out)
 		return nil
 	}
 	// A track inside the video the viewer has on: pulled out now if it hasn't been yet, so the TV can have it.
@@ -95,7 +91,7 @@ func (s *server) handleCastLink(w http.ResponseWriter, r *http.Request) error {
 		}
 		tracks = append(tracks, t)
 	}
-	helpers.WriteJSON(w, map[string]any{"url": base + "/raw/" + links.EscapePath(path.Base(p)), "tracks": tracks, "expires": l.Expires})
+	WriteJSON(w, map[string]any{"url": base + "/raw/" + EscapePath(path.Base(p)), "tracks": tracks, "expires": l.Expires})
 	return nil
 }
 
@@ -106,7 +102,7 @@ func (s *server) handleCastReport(w http.ResponseWriter, r *http.Request) error 
 		Path, Stage, TV, Detail string
 		Code                    int
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	who := "owner"
@@ -120,13 +116,13 @@ func (s *server) handleCastReport(w http.ResponseWriter, r *http.Request) error 
 		return x
 	}
 	log.Printf("cast %s: %s on %q, code %d: %s (%s)", clip(req.Stage, 20), who, clip(req.TV, 60), req.Code, clip(req.Detail, 200), clip(path.Base(req.Path), 120))
-	helpers.WriteJSON(w, map[string]any{"ok": true})
+	WriteJSON(w, map[string]any{"ok": true})
 	return nil
 }
 
 func (s *server) handleCastPrepare(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Path string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p, err := s.libraryFile(req.Path)
@@ -137,16 +133,16 @@ func (s *server) handleCastPrepare(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	if ok, fixable, why := playable.ForCast(s.formatFor(r.Context(), p, st).plays()); ok || !fixable {
+	if ok, fixable, why := ForCast(s.formatFor(r.Context(), p, st).plays()); ok || !fixable {
 		return httpError{Code: http.StatusBadRequest, Msg: map[bool]string{true: "It plays on a Chromecast already.", false: why}[ok]}
 	}
 	// One at a time: asking again for the film under way just goes on waiting for it.
-	if started, same := s.prep.Start(s.life, p, nil, func(ctx context.Context, progress helpers.JobProgress) (map[string]any, error) {
+	if started, same := s.prep.Start(s.life, p, nil, func(ctx context.Context, progress JobProgress) (map[string]any, error) {
 		return s.prepareForCast(ctx, p, progress)
 	}); !started && !same {
 		return httpError{Code: http.StatusConflict, Msg: "Another film is being prepared. Try again in a few minutes."}
 	}
-	helpers.WriteJSON(w, map[string]any{"ok": true})
+	WriteJSON(w, map[string]any{"ok": true})
 	return nil
 }
 
@@ -155,13 +151,13 @@ func (s *server) handleCastPrepareState(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, s.prep.Status(p))
+	WriteJSON(w, s.prep.Status(p))
 	return nil
 }
 
 // prepareForCast gets a film ready for an older Chromecast, now, for whoever asked: the same repackaging as "play on
 // every device", watched as it goes. Its result is the film's new path ("new").
-func (s *server) prepareForCast(ctx context.Context, p string, progress helpers.JobProgress) (map[string]any, error) {
+func (s *server) prepareForCast(ctx context.Context, p string, progress JobProgress) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
 	defer cancel()
 	fail := func(err error) (map[string]any, error) {

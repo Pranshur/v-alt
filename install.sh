@@ -108,7 +108,7 @@ else
   tar -xzf "$tmp/valt.tar.gz" -C "$tmp"
 fi
 # Where V-alt keeps things and its ports: the install profile that came with it.
-# shellcheck source=backend/install/profile.env
+# shellcheck source=backend/profile.env
 . "$tmp/profile.env"
 
 install -d -o "$VALT_USER" -g "$VALT_USER" -m 755 "$STATE"

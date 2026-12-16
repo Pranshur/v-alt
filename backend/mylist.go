@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"vault/helpers"
 )
 
 // My List: films and series someone means to watch, whether they're on the NAS yet or not. Nothing is
@@ -48,7 +46,7 @@ func (s *server) handleMyList(w http.ResponseWriter, r *http.Request) error {
 	if items == nil {
 		items = []myListItem{}
 	}
-	helpers.WriteJSON(w, map[string]any{"items": items})
+	WriteJSON(w, map[string]any{"items": items})
 	return nil
 }
 
@@ -58,7 +56,7 @@ func (s *server) handleMyListSet(w http.ResponseWriter, r *http.Request) error {
 		myListItem
 		On bool
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	it := req.myListItem
@@ -84,9 +82,9 @@ func (s *server) handleMyListSet(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	all[who] = list
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, myListFile), all, 0o644); err != nil {
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, myListFile), all, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"items": list})
+	WriteJSON(w, map[string]any{"items": list})
 	return nil
 }

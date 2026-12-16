@@ -12,11 +12,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"vault/links"
-	"vault/statefile"
-
-	"vault/helpers"
-	"vault/media"
 )
 
 // Sharing: anyone on the NAS can share one of their folders with chosen people, each as a reader (open, watch and
@@ -25,7 +20,7 @@ import (
 // folder itself is plugged into each person's space by `vault users`, read-only for readers.
 
 // A shared folder and the people in it. Only they see it, under Shared in their space and in their Shared tab.
-type share = statefile.Share
+type share = Share
 
 // validSharePath keeps a shared folder of the owner's to plain folders outside the people's own areas, with names
 // that can go in a system file.
@@ -51,8 +46,8 @@ func shareDropIn(root string, m member, shares []share) string {
 	b.WriteString("# Written by `vault users`: the shared folders this person is in. Changes here are overwritten.\n[Service]\n")
 	// Media access: the library, hidden at the top of their space as it is in the owner's, to watch but not change.
 	if m.Media {
-		for _, d := range []string{media.MoviesDir, media.ShowsDir} {
-			fmt.Fprintf(&b, "BindReadOnlyPaths=\"%s/%s\":\"%s/%s/%s\"\n", root, d, root, helpers.SpaceOf(id), d)
+		for _, d := range []string{MoviesDir, ShowsDir} {
+			fmt.Fprintf(&b, "BindReadOnlyPaths=\"%s/%s\":\"%s/%s/%s\"\n", root, d, root, SpaceOf(id), d)
 		}
 	}
 	for _, sh := range shares {
@@ -67,7 +62,7 @@ func shareDropIn(root string, m member, shares []share) string {
 		}
 		for _, m := range sh.Members {
 			if m == id {
-				fmt.Fprintf(&b, "%s=-\"%s/%s\":\"%s/%s/Shared/%s\"\n", directive, root, sh.Source(), root, helpers.SpaceOf(id), sh.Name)
+				fmt.Fprintf(&b, "%s=-\"%s/%s\":\"%s/%s/Shared/%s\"\n", directive, root, sh.Source(), root, SpaceOf(id), sh.Name)
 			}
 		}
 	}
@@ -100,7 +95,7 @@ func memberShares(id string, doc usersDoc) []memberShare {
 		}
 		ms := memberShare{Name: sh.Name, ReadOnly: !mine && !sh.Editor(id), People: []shareWho{}}
 		if mine {
-			ms.Path = strings.TrimPrefix(sh.Path, helpers.SpaceOf(id)+"/")
+			ms.Path = strings.TrimPrefix(sh.Path, SpaceOf(id)+"/")
 		} else {
 			ms.People = append(ms.People, shareWho{Name: names[sh.By()], Shared: true})
 		}
@@ -117,7 +112,7 @@ func memberShares(id string, doc usersDoc) []memberShare {
 // myShares reads the summary in a person's Vault.
 func (s *server) myShares() []memberShare {
 	var list []memberShare
-	helpers.ReadJSONFile(filepath.Join(s.cfg.state, "shares.json"), &list)
+	ReadJSONFile(filepath.Join(s.cfg.state, "shares.json"), &list)
 	return list
 }
 
@@ -146,7 +141,7 @@ func (s *server) accessFor(p string) []map[string]any {
 	}
 	seen := map[string]bool{}
 	for _, m := range doc.Members {
-		if helpers.Under(p, helpers.SpaceOf(m.ID)) {
+		if Under(p, SpaceOf(m.ID)) {
 			out = append(out, map[string]any{"name": m.Name, "private": true})
 			seen[m.ID] = true
 		}
@@ -192,7 +187,7 @@ func (s *server) shareAlias(p string) (string, bool) {
 	return p, false
 }
 
-const ownerID = statefile.Owner // the NAS owner, as someone a person shares with
+const ownerID = Owner // the NAS owner, as someone a person shares with
 
 type memberKey struct{}
 
@@ -217,7 +212,7 @@ func validSource(sh share) bool {
 	if sh.Owner == "" {
 		return validSharePath(sh.Path)
 	}
-	rest, ok := strings.CutPrefix(sh.Path, helpers.SpaceOf(sh.Owner)+"/")
+	rest, ok := strings.CutPrefix(sh.Path, SpaceOf(sh.Owner)+"/")
 	return ok && validSharePath(rest)
 }
 
@@ -266,7 +261,7 @@ func (s *server) handleShares(w http.ResponseWriter, r *http.Request) error {
 		p := sh.Source()
 		if isMember {
 			if mine {
-				p = strings.TrimPrefix(p, helpers.SpaceOf(me.ID)+"/")
+				p = strings.TrimPrefix(p, SpaceOf(me.ID)+"/")
 			} else {
 				p = "Shared/" + sh.Name
 			}
@@ -313,7 +308,7 @@ func (s *server) handleShares(w http.ResponseWriter, r *http.Request) error {
 	}
 	media := given(func(m member) bool { return m.Media })
 	home := given(func(m member) bool { return m.Home })
-	helpers.WriteJSON(w, map[string]any{"withMe": withMe, "byMe": byMe, "others": others, "people": people, "media": media, "home": home})
+	WriteJSON(w, map[string]any{"withMe": withMe, "byMe": byMe, "others": others, "people": people, "media": media, "home": home})
 	return nil
 }
 
@@ -327,7 +322,7 @@ func (s *server) handleShareSave(w http.ResponseWriter, r *http.Request) error {
 			Editor bool
 		}
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	me, isMember := sharer(r)
@@ -376,7 +371,7 @@ func (s *server) handleShareSave(w http.ResponseWriter, r *http.Request) error {
 		if err != nil || rel == "." || !validSharePath(rel) {
 			return httpError{Code: http.StatusBadRequest, Msg: "That folder can't be shared."}
 		}
-		sh.Owner, sh.Path = me.ID, helpers.SpaceOf(me.ID)+"/"+rel
+		sh.Owner, sh.Path = me.ID, SpaceOf(me.ID)+"/"+rel
 	case req.Path != "":
 		if !validSharePath(req.Path) {
 			return httpError{Code: http.StatusBadRequest, Msg: "That folder can't be shared."}
@@ -398,14 +393,14 @@ func (s *server) saveShares(w http.ResponseWriter, doc usersDoc) error {
 	if err := saveUsers(s.cfg.state, doc); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
 // handleShareRemove stops sharing a folder: by whoever shared it, or the owner. Its files stay where they are.
 func (s *server) handleShareRemove(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Name string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	me, isMember := sharer(r)
@@ -444,7 +439,7 @@ func (s *server) driveOf(m member) func(string) string {
 				}
 			}
 		}
-		return helpers.SpaceOf(m.ID) + "/" + p
+		return SpaceOf(m.ID) + "/" + p
 	}
 }
 
@@ -455,7 +450,7 @@ func (s *server) sharedUnder(paths []string) string {
 	sent := 0
 	for _, p := range paths {
 		for _, sh := range loadUsers(s.cfg.state).Shares {
-			if helpers.Under(sh.Source(), p) {
+			if Under(sh.Source(), p) {
 				for _, id := range sh.Members {
 					if n := names[id]; n != "" && !slices.Contains(people, n) {
 						people = append(people, n)
@@ -463,8 +458,8 @@ func (s *server) sharedUnder(paths []string) string {
 				}
 			}
 		}
-		for _, l := range links.Load(s.cfg.state) {
-			if helpers.Under(l.Path, p) && l.Expires > time.Now().Unix() {
+		for _, l := range Load(s.cfg.state) {
+			if Under(l.Path, p) && l.Expires > time.Now().Unix() {
 				sent++
 			}
 		}
@@ -511,7 +506,7 @@ func (s *server) askBeforeTrash(w http.ResponseWriter, r *http.Request, drive fu
 		}
 	}
 	if what := s.sharedUnder(paths); what != "" {
-		helpers.WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": what, "shared": true})
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": what, "shared": true})
 		return false
 	}
 	return true
@@ -525,7 +520,7 @@ func (s *server) handleSharedPaths(w http.ResponseWriter, r *http.Request) error
 		if !isMember {
 			return p, true
 		}
-		return strings.CutPrefix(p, helpers.SpaceOf(me.ID)+"/")
+		return strings.CutPrefix(p, SpaceOf(me.ID)+"/")
 	}
 	people, linked := []string{}, []string{}
 	for _, sh := range loadUsers(s.cfg.state).Shares {
@@ -534,11 +529,11 @@ func (s *server) handleSharedPaths(w http.ResponseWriter, r *http.Request) error
 		}
 	}
 	now := time.Now().Unix()
-	for _, l := range links.Load(s.cfg.state) {
+	for _, l := range Load(s.cfg.state) {
 		if p, ok := mine(l.Path); ok && l.Expires > now && (!isMember || l.By == me.ID) {
 			linked = append(linked, p)
 		}
 	}
-	helpers.WriteJSON(w, map[string]any{"people": people, "links": linked})
+	WriteJSON(w, map[string]any{"people": people, "links": linked})
 	return nil
 }

@@ -12,8 +12,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"vault/helpers"
 )
 
 /* Resumable uploads */
@@ -72,7 +70,7 @@ func (s *server) handleUploadStart(w http.ResponseWriter, r *http.Request) error
 		Path, Name, Rel, Key string
 		Size                 int64
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	dir, err := safePath(req.Path)
@@ -97,13 +95,13 @@ func (s *server) handleUploadStart(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	// The same file to the same place picks up where it stopped.
-	if f, err := helpers.OpenRead(s.root, uploadsDir); err == nil {
+	if f, err := OpenRead(s.root, uploadsDir); err == nil {
 		names, _ := f.Readdirnames(-1)
 		f.Close()
 		for _, id := range names {
 			m, got, err := s.uploadState(id)
 			if err == nil && req.Key != "" && m.Key == req.Key && m.Dir == dir && m.Rel == rel && m.Size == req.Size && got <= m.Size {
-				helpers.WriteJSON(w, map[string]any{"id": id, "received": got})
+				WriteJSON(w, map[string]any{"id": id, "received": got})
 				return nil
 			}
 		}
@@ -115,7 +113,7 @@ func (s *server) handleUploadStart(w http.ResponseWriter, r *http.Request) error
 	if uint64(req.Size)+freeMargin > free {
 		return httpError{Code: http.StatusInsufficientStorage, Msg: "There isn't enough free space for that file."}
 	}
-	id := helpers.RandomID()
+	id := RandomID()
 	base := uploadsDir + "/" + id
 	if err := s.root.MkdirAll(base, 0o755); err != nil {
 		return err
@@ -127,7 +125,7 @@ func (s *server) handleUploadStart(w http.ResponseWriter, r *http.Request) error
 	if err := s.root.WriteFile(base+"/meta.json", data, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"id": id, "received": 0})
+	WriteJSON(w, map[string]any{"id": id, "received": 0})
 	return nil
 }
 
@@ -140,13 +138,13 @@ func (s *server) handleUploadChunk(w http.ResponseWriter, r *http.Request) error
 	}
 	offset, err := strconv.ParseInt(q.Get("offset"), 10, 64)
 	if err != nil || offset != got {
-		helpers.WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "Out of step.", "received": got})
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "Out of step.", "received": got})
 		return nil
 	}
 	if r.ContentLength < 0 || r.ContentLength > maxChunk || got+r.ContentLength > m.Size {
 		return httpError{Code: http.StatusBadRequest, Msg: "That piece doesn't fit the file."}
 	}
-	f, err := helpers.OpenFile(s.root, uploadsDir+"/"+id+"/data", os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := OpenFile(s.root, uploadsDir+"/"+id+"/data", os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}
@@ -160,16 +158,16 @@ func (s *server) handleUploadChunk(w http.ResponseWriter, r *http.Request) error
 			return httpError{Code: http.StatusInsufficientStorage, Msg: "The drive is full."}
 		}
 		// Whatever arrived is kept, and the page continues from there.
-		helpers.WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The piece was cut short.", "received": now})
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The piece was cut short.", "received": now})
 		return nil
 	}
-	helpers.WriteJSON(w, map[string]int64{"received": now})
+	WriteJSON(w, map[string]int64{"received": now})
 	return nil
 }
 
 func (s *server) handleUploadFinish(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ ID string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	m, got, err := s.uploadState(req.ID)
@@ -177,7 +175,7 @@ func (s *server) handleUploadFinish(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	if got != m.Size {
-		helpers.WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The file isn't complete yet.", "received": got})
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The file isn't complete yet.", "received": got})
 		return nil
 	}
 	dir := m.Dir
@@ -197,7 +195,7 @@ func (s *server) handleUploadFinish(w http.ResponseWriter, r *http.Request) erro
 	// inside says what it is, so it opens, previews and downloads as that.
 	base := parts[len(parts)-1]
 	if path.Ext(base) == "" {
-		if f, err := helpers.OpenRead(s.root, uploadsDir+"/"+req.ID+"/data"); err == nil {
+		if f, err := OpenRead(s.root, uploadsDir+"/"+req.ID+"/data"); err == nil {
 			base += extFromContent(f)
 			f.Close()
 		}
@@ -211,25 +209,25 @@ func (s *server) handleUploadFinish(w http.ResponseWriter, r *http.Request) erro
 	}
 	_ = s.root.RemoveAll(uploadsDir + "/" + req.ID)
 	s.changed()
-	helpers.WriteJSON(w, map[string]string{"name": name, "path": join(dir, name)})
+	WriteJSON(w, map[string]string{"name": name, "path": join(dir, name)})
 	return nil
 }
 
 func (s *server) handleUploadCancel(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ ID string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	if !validID(req.ID) {
 		return errBadPath
 	}
 	_ = s.root.RemoveAll(uploadsDir + "/" + req.ID)
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
 func (s *server) purgeUploads() {
-	f, err := helpers.OpenRead(s.root, uploadsDir)
+	f, err := OpenRead(s.root, uploadsDir)
 	if err != nil {
 		return
 	}

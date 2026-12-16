@@ -23,8 +23,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"vault/helpers"
 )
 
 // Phone alerts use standard Web Push: no account, and the message is encrypted so that only the phone can read it.
@@ -58,12 +56,12 @@ func loadOrCreateKeys(state string) (pushKeys, error) {
 	}
 	k = pushKeys{Public: b64.EncodeToString(priv.PublicKey().Bytes()), Private: b64.EncodeToString(priv.Bytes())}
 	data, _ = json.Marshal(k)
-	return k, helpers.WriteFileAtomic(p, data, 0o600)
+	return k, WriteFileAtomic(p, data, 0o600)
 }
 
 func loadSubscriptions(state string) []subscription {
 	var subs []subscription
-	helpers.ReadJSONFile(filepath.Join(state, "push.json"), &subs)
+	ReadJSONFile(filepath.Join(state, "push.json"), &subs)
 	return subs
 }
 
@@ -72,7 +70,7 @@ func saveSubscriptions(state string, subs []subscription) error {
 	if err != nil {
 		return err
 	}
-	return helpers.WriteFileAtomic(filepath.Join(state, "push.json"), data, 0o600)
+	return WriteFileAtomic(filepath.Join(state, "push.json"), data, 0o600)
 }
 
 // Only real push services: this stops a stored address from making the Pi call somewhere else.
@@ -95,13 +93,13 @@ func (s *server) handlePushKey(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"key": k.Public, "count": len(loadSubscriptions(s.cfg.state))})
+	WriteJSON(w, map[string]any{"key": k.Public, "count": len(loadSubscriptions(s.cfg.state))})
 	return nil
 }
 
 func (s *server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) error {
 	var sub subscription
-	if err := helpers.ReadJSON(r, &sub); err != nil {
+	if err := ReadJSON(r, &sub); err != nil {
 		return err
 	}
 	bad := httpError{Code: http.StatusBadRequest, Msg: "That subscription isn't valid."}
@@ -129,13 +127,13 @@ func (s *server) handlePushSubscribe(w http.ResponseWriter, r *http.Request) err
 	if err := saveSubscriptions(s.cfg.state, subs); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
 func (s *server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Endpoint string }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	s.pushMu.Lock()
@@ -149,7 +147,7 @@ func (s *server) handlePushUnsubscribe(w http.ResponseWriter, r *http.Request) e
 	if err := saveSubscriptions(s.cfg.state, subs); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -158,7 +156,7 @@ func (s *server) handlePushTest(w http.ResponseWriter, r *http.Request) error {
 	if err := os.WriteFile(filepath.Join(s.cfg.state, "push-test"), []byte("1"), 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 

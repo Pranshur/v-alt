@@ -9,9 +9,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"vault/helpers"
-	"vault/media"
 )
 
 // Trickplay for players: asked for as a film starts, made then if it isn't yet (that film first), and otherwise made
@@ -32,11 +29,11 @@ func (s *server) handleTrick(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if m, ok := s.thumbs.Trick(p, st); ok {
-		helpers.WriteJSON(w, map[string]any{"ready": true, "meta": m})
+		WriteJSON(w, map[string]any{"ready": true, "meta": m})
 		return nil
 	}
 	if !s.thumbs.CanTrick() {
-		helpers.WriteJSON(w, map[string]any{"ready": false})
+		WriteJSON(w, map[string]any{"ready": false})
 		return nil
 	}
 	trickMu.Lock()
@@ -53,7 +50,7 @@ func (s *server) handleTrick(w http.ResponseWriter, r *http.Request) error {
 			}
 		}()
 	}
-	helpers.WriteJSON(w, map[string]any{"ready": false, "working": true})
+	WriteJSON(w, map[string]any{"ready": false, "working": true})
 	return nil
 }
 
@@ -72,7 +69,7 @@ func (s *server) handleTrickSheet(w http.ResponseWriter, r *http.Request) error 
 	if err != nil || !ok || n < 1 || n > m.Sheets {
 		return httpError{Code: http.StatusNotFound, Msg: "Those frames aren't made yet."}
 	}
-	f, err := helpers.OpenRead(s.root, s.thumbs.TrickSheet(p, st, n))
+	f, err := OpenRead(s.root, s.thumbs.TrickSheet(p, st, n))
 	if err != nil {
 		return err
 	}
@@ -98,7 +95,7 @@ func (s *server) trickNext(ctx context.Context) bool {
 		if failed {
 			continue
 		}
-		if it.Dir || media.Kind(it.Path) == "" || !media.IsVideo(it.Name) {
+		if it.Dir || Kind(it.Path) == "" || !IsVideo(it.Name) {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)
@@ -119,7 +116,7 @@ func (s *server) trickNext(ctx context.Context) bool {
 		if err != nil {
 			log.Printf("trickplay %s: %v", it.Path, err)
 			trickMu.Lock()
-			helpers.Cap(trickFailed, 1000)
+			Cap(trickFailed, 1000)
 			trickFailed[it.Path] = true // not tried again until V-alt restarts (or a thousand others have failed)
 			trickMu.Unlock()
 			continue

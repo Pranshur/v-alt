@@ -16,12 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"vault/lang"
-	"vault/workload"
-
-	"vault/helpers"
-	"vault/media"
-	"vault/playable"
 )
 
 // Playing everywhere: a film or episode that only VLC plays (an MKV, HEVC tagged the way Apple won't read, sound
@@ -49,8 +43,8 @@ func (a asked) pending() bool { return a == askedByHand || a == askedNightly }
 // runs says whether it's to be done now: by hand any time, nightly ones only at night with them on.
 func (a asked) runs(nightly bool) bool { return a == askedByHand || (a == askedNightly && nightly) }
 
-func everywhereDoc(state string) helpers.Doc[map[string]asked] {
-	return helpers.Doc[map[string]asked]{Path: filepath.Join(state, everywhereFile), Perm: 0o644}
+func everywhereDoc(state string) Doc[map[string]asked] {
+	return Doc[map[string]asked]{Path: filepath.Join(state, everywhereFile), Perm: 0o644}
 }
 
 // queued reads the queue.
@@ -83,11 +77,11 @@ type convertOpts struct {
 }
 
 // preferredSound says whether a sound track is in the language wanted first.
-func preferredSound(st playable.Stream) bool { return lang.Is(st.Tags["language"], preferredLang()) }
+func preferredSound(st Stream) bool { return Is(st.Tags["language"], preferredLang()) }
 
-// convert repackages a video as an MP4 that plays everywhere (playable.Repackageable says which can be), beside it:
+// convert repackages a video as an MP4 that plays everywhere (Repackageable says which can be), beside it:
 // the picture copied as it is (HEVC tagged the way Apple reads it), the sound and subtitles as
-// playable.SoundAndSubtitles brings them. Once it checks out it takes the original's place, the original going to
+// SoundAndSubtitles brings them. Once it checks out it takes the original's place, the original going to
 // the Trash for 30 days. It says where the new file is. Both "play on every device" and getting a film ready for a
 // Chromecast use it.
 func (s *server) convert(ctx context.Context, p string, o convertOpts) (string, error) {
@@ -101,11 +95,11 @@ func (s *server) convert(ctx context.Context, p string, o convertOpts) (string, 
 		args = append(args, "-readrate", "6") // never flat out for long, overnight
 	}
 	args = append(args, "-i", rw.src, "-map", "0:v:0", "-c:v", "copy")
-	if slices.ContainsFunc(rw.before.Streams, func(st playable.Stream) bool { return st.CodecType == "video" && st.CodecName == "hevc" }) {
+	if slices.ContainsFunc(rw.before.Streams, func(st Stream) bool { return st.CodecType == "video" && st.CodecName == "hevc" }) {
 		args = append(args, "-tag:v", "hvc1") // how Apple reads HEVC
 	}
-	tracks, sounds := playable.SoundAndSubtitles(rw.before.Streams, preferredSound, true)
-	args = append(append(args, tracks...), playable.MP4Out(rw.tmp)...)
+	tracks, sounds := SoundAndSubtitles(rw.before.Streams, preferredSound, true)
+	args = append(append(args, tracks...), MP4Out(rw.tmp)...)
 	// How far it's got: ffmpeg's own time, or how far it has read through the original, whichever is further. Its
 	// time stands still between subtitle lines (a film's subtitles can be minutes apart) while the work goes on;
 	// the place it's reading at never does.
@@ -135,7 +129,7 @@ func (s *server) convert(ctx context.Context, p string, o convertOpts) (string, 
 		return "", httpError{Code: http.StatusConflict, Msg: "Repackaging didn't work for this film."}
 	}
 	// Checked before it takes the original's place: as long, with its picture and all the sound it was meant to keep.
-	if why := rw.check(ctx, func(before, after playable.Probe) string { return playable.SameFilm(before, after, sounds) }); why != "" {
+	if why := rw.check(ctx, func(before, after Probe) string { return SameFilm(before, after, sounds) }); why != "" {
 		log.Printf("convert %s: %s", p, why)
 		return "", httpError{Code: http.StatusConflict, Msg: "The repackaged copy didn't check out, so the original was kept."}
 	}
@@ -276,7 +270,7 @@ func (s *server) convWrite(force bool) {
 		return
 	}
 	convCur.wrote = time.Now()
-	_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, everywhereNowFile), convCur, 0o644)
+	_ = WriteJSONFile(filepath.Join(s.cfg.state, everywhereNowFile), convCur, 0o644)
 }
 
 // convStart says a conversion has begun; it gives back what ends it, which clears only that one.
@@ -332,7 +326,7 @@ func (s *server) everywhereStatus() map[string]any {
 	var now *convNow
 	if st, err := os.Stat(filepath.Join(dir, everywhereNowFile)); err == nil && time.Since(st.ModTime()) < 30*time.Minute {
 		var n convNow
-		if helpers.ReadJSONFile(filepath.Join(dir, everywhereNowFile), &n) && n.Path != "" {
+		if ReadJSONFile(filepath.Join(dir, everywhereNowFile), &n) && n.Path != "" {
 			now = &n
 		}
 	}
@@ -346,7 +340,7 @@ func (s *server) everywhereStatus() map[string]any {
 	temp, hasTemp := driveTempIn(dir)
 	wait := "soon"
 	switch {
-	case now != nil && now.Paused && hasTemp && temp >= workload.StopDriveTemp, now == nil && hasTemp && temp > workload.StartDriveMax:
+	case now != nil && now.Paused && hasTemp && temp >= StopDriveTemp, now == nil && hasTemp && temp > StartDriveMax:
 		wait = "hot"
 	case now != nil && now.Paused:
 		wait = "busy"
@@ -355,7 +349,7 @@ func (s *server) everywhereStatus() map[string]any {
 	case now == nil && !s.cfg.member && s.work.Watching():
 		wait = "busy"
 	}
-	out := map[string]any{"now": now, "queue": queue, "wait": wait, "night": s.work.Night(), "startAt": workload.StartDriveMax, "pauseAt": workload.StopDriveTemp}
+	out := map[string]any{"now": now, "queue": queue, "wait": wait, "night": s.work.Night(), "startAt": StartDriveMax, "pauseAt": StopDriveTemp}
 	if hasTemp {
 		out["temp"] = temp
 	}
@@ -366,7 +360,7 @@ func (s *server) everywhereStatus() map[string]any {
 
 // handleEverywhereStatus is the conversions as they stand, for anyone with a Vault here.
 func (s *server) handleEverywhereStatus(w http.ResponseWriter, r *http.Request) error {
-	helpers.WriteJSON(w, s.everywhereStatus())
+	WriteJSON(w, s.everywhereStatus())
 	return nil
 }
 
@@ -403,7 +397,7 @@ func (s *server) handleEverywhere(w http.ResponseWriter, r *http.Request) error 
 	}
 	out := s.everywhereStatus()
 	out["items"], out["waiting"], out["nightly"] = items, waiting, s.nightlyOn()
-	helpers.WriteJSON(w, out)
+	WriteJSON(w, out)
 	return nil
 }
 
@@ -414,20 +408,20 @@ func (s *server) handleEverywhereAsk(w http.ResponseWriter, r *http.Request) err
 		Paths []string
 		All   bool
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	var paths []string
 	if req.All {
 		for _, it := range s.library() {
-			if !it.Dir && media.Kind(it.Path) != "" && media.IsVideo(it.Name) && !media.IsSample(it.Name, it.Size) {
+			if !it.Dir && Kind(it.Path) != "" && IsVideo(it.Name) && !IsSample(it.Name, it.Size) {
 				paths = append(paths, it.Path)
 			}
 		}
 	} else {
 		for _, raw := range req.Paths {
 			p, err := safePath(raw)
-			if err != nil || media.Kind(p) == "" {
+			if err != nil || Kind(p) == "" {
 				return errBadPath
 			}
 			paths = append(paths, p)
@@ -437,7 +431,7 @@ func (s *server) handleEverywhereAsk(w http.ResponseWriter, r *http.Request) err
 	sizes := map[string]int64{}
 	for _, p := range paths {
 		st, err := s.root.Stat(p)
-		if err == nil && playable.Repackageable(s.formatFor(r.Context(), p, st).plays()) {
+		if err == nil && Repackageable(s.formatFor(r.Context(), p, st).plays()) {
 			sizes[p] = st.Size()
 		}
 	}
@@ -462,7 +456,7 @@ func (s *server) handleEverywhereAsk(w http.ResponseWriter, r *http.Request) err
 	if queued > 0 {
 		kickJobs()
 	}
-	helpers.WriteJSON(w, map[string]any{"queued": queued, "pending": pending, "bytes": bytes})
+	WriteJSON(w, map[string]any{"queued": queued, "pending": pending, "bytes": bytes})
 	return nil
 }
 
@@ -494,11 +488,11 @@ func (s *server) queueNightly(ctx context.Context) {
 	q := s.queued()
 	var add []string
 	for _, it := range s.library() {
-		if it.Dir || media.Kind(it.Path) == "" || !media.IsVideo(it.Name) || media.IsSample(it.Name, it.Size) || q[it.Path] != "" {
+		if it.Dir || Kind(it.Path) == "" || !IsVideo(it.Name) || IsSample(it.Name, it.Size) || q[it.Path] != "" {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)
-		if err == nil && playable.Repackageable(s.formatFor(ctx, it.Path, st).plays()) {
+		if err == nil && Repackageable(s.formatFor(ctx, it.Path, st).plays()) {
 			add = append(add, it.Path)
 		}
 	}
@@ -517,15 +511,15 @@ func (s *server) queueNightly(ctx context.Context) {
 // handleNightlySet switches nightly conversions on or off; off, what's waiting is left for when it's on again.
 func (s *server) handleNightlySet(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ On bool }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, everywhereNightlyFile), everywhereNightly{On: req.On}, 0o644); err != nil {
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, everywhereNightlyFile), everywhereNightly{On: req.On}, 0o644); err != nil {
 		return err
 	}
 	if req.On {
 		go s.queueNightly(s.life)
 	}
-	helpers.WriteJSON(w, map[string]bool{"on": req.On})
+	WriteJSON(w, map[string]bool{"on": req.On})
 	return nil
 }

@@ -10,8 +10,6 @@ import (
 	"path"
 	"strings"
 	"time"
-
-	"vault/helpers"
 )
 
 const (
@@ -26,7 +24,7 @@ type zipJob struct {
 
 const maxBatchBody = 8 << 20 // a batch of names, at most
 
-func readBatch(r *http.Request, v any) error { return helpers.ReadJSONUpTo(r, v, maxBatchBody) }
+func readBatch(r *http.Request, v any) error { return ReadJSONUpTo(r, v, maxBatchBody) }
 
 func (s *server) handleTrashBatch(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Paths []string }
@@ -81,7 +79,7 @@ func (s *server) handleRestoreBatch(w http.ResponseWriter, r *http.Request) erro
 	}
 	s.mu.Unlock()
 	s.changed()
-	helpers.WriteJSON(w, map[string]int{"restored": restored, "failed": failed})
+	WriteJSON(w, map[string]int{"restored": restored, "failed": failed})
 	return nil
 }
 
@@ -148,7 +146,7 @@ func (s *server) handleZipPrepare(w http.ResponseWriter, r *http.Request) error 
 		}
 		clean = append(clean, p)
 	}
-	id := helpers.RandomID()
+	id := RandomID()
 	now := time.Now()
 	s.zipMu.Lock()
 	for k, job := range s.zips {
@@ -158,7 +156,7 @@ func (s *server) handleZipPrepare(w http.ResponseWriter, r *http.Request) error 
 	}
 	s.zips[id] = zipJob{clean, now.Add(zipExpiry)}
 	s.zipMu.Unlock()
-	helpers.WriteJSON(w, map[string]string{"id": id})
+	WriteJSON(w, map[string]string{"id": id})
 	return nil
 }
 
@@ -175,7 +173,7 @@ func (s *server) handleZip(w http.ResponseWriter, r *http.Request) error {
 	h := w.Header()
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	h.Set("Content-Security-Policy", helpers.FileCSP)
+	h.Set("Content-Security-Policy", FileCSP)
 	h.Set("Cache-Control", "no-store")
 	zw := zip.NewWriter(w)
 	fsys := s.root.FS()
@@ -185,7 +183,7 @@ func (s *server) handleZip(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 		used[entry] = true
-		f, err := helpers.OpenRead(s.root, p)
+		f, err := OpenRead(s.root, p)
 		if err != nil {
 			return nil
 		}
@@ -205,7 +203,7 @@ func (s *server) handleZip(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return nil
 			}
-			if !helpers.VisibleName(d.Name()) {
+			if !VisibleName(d.Name()) {
 				if d.IsDir() {
 					return fs.SkipDir
 				}

@@ -9,14 +9,14 @@ cd "$(dirname "$0")"
 . ./deploy.env
 : "${PI_HOST:?}" "${SSH_KEY:?}" "${OWNER:?}" "${HOST:?}"
 # Where V-alt keeps things and its ports: the install profile, shared with the programs and the installer.
-# shellcheck source=backend/install/profile.env
-. backend/install/profile.env
+# shellcheck source=backend/profile.env
+. backend/profile.env
 # The Pi's user that runs V-alt, and where its drive is mounted.
 : "${NAS_USER:?Set NAS_USER in deploy.env: the Pi user that runs V-alt}"
 NAS_ROOT="${NAS_ROOT:-$ROOT}"
 # The units' @KEY@s: everything in the profile, then this Pi's own.
 UNIT_SED=()
-while IFS='=' read -r k v; do UNIT_SED+=(-e "s|@$k@|$v|g"); done < <(grep -E '^[A-Z_]+=' backend/install/profile.env | grep -v '^ROOT=')
+while IFS='=' read -r k v; do UNIT_SED+=(-e "s|@$k@|$v|g"); done < <(grep -E '^[A-Z_]+=' backend/profile.env | grep -v '^ROOT=')
 UNIT_SED+=(-e "s|@OWNER@|$OWNER|g" -e "s|@HOST@|$HOST|g" -e "s|@USER@|$NAS_USER|g" -e "s|@ROOT@|$NAS_ROOT|g")
 # A private Go and Node, if this computer keeps them apart from the system's (VAULT_TOOLCHAIN in deploy.env).
 if [ -n "${VAULT_TOOLCHAIN:-}" ] && [ -d "$VAULT_TOOLCHAIN/go" ]; then
@@ -50,7 +50,7 @@ OUT=$(mktemp)
 trap 'rm -f "$OUT"; ssh -o ControlPath="$SOCK" -O exit "root@$PI_HOST" 2>/dev/null || true' EXIT
 # Stamped with where it was built from (v1.2.3-4-gabc), so the NAS updates past it only when a newer release is out.
 VERSION=$(git describe --tags --always 2>/dev/null || echo dev)
-(cd backend && env CGO_ENABLED=0 GOOS=linux "${BUILD[@]}" go build -trimpath -ldflags "-s -w -X vault/install.Version=$VERSION" -o "$OUT" .)
+(cd backend && env CGO_ENABLED=0 GOOS=linux "${BUILD[@]}" go build -trimpath -ldflags "-s -w -X main.Version=$VERSION" -o "$OUT" .)
 ls -l "$OUT"
 
 "${PI[@]}" 'cat > /usr/local/bin/vault.new && chmod 755 /usr/local/bin/vault.new' < "$OUT"

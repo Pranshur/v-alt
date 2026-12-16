@@ -4,8 +4,6 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
-
-	"vault/helpers"
 )
 
 /* Info */
@@ -35,7 +33,7 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 			if cur == p {
 				return nil
 			}
-			if !helpers.VisibleName(d.Name()) {
+			if !VisibleName(d.Name()) {
 				if d.IsDir() {
 					return fs.SkipDir
 				}
@@ -56,6 +54,6 @@ func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) error {
 		m := s.meta.Get(p, e.Size, e.MTime)
 		out["meta"] = map[string]any{"taken": m.Taken, "w": m.W, "h": m.H, "make": m.Make, "model": m.Model, "gps": m.GPS, "lat": m.Lat, "lon": m.Lon}
 	}
-	helpers.WriteJSON(w, out)
+	WriteJSON(w, out)
 	return nil
 }

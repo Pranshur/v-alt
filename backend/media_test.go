@@ -13,10 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"vault/helpers"
-	"vault/playable"
-	"vault/thumbs"
 )
 
 func TestLibraryOnlyUsesMediaFolders(t *testing.T) {
@@ -227,7 +223,7 @@ func TestTrickplay(t *testing.T) {
 	q := "/api/media/trickplay?path=" + url.QueryEscape(".nas_movies/Film 2020/Film.2020.mkv")
 	var got struct {
 		Ready bool
-		Meta  thumbs.TrickMeta
+		Meta  TrickMeta
 	}
 	for i := 0; i < 120 && !got.Ready; i++ {
 		_ = json.Unmarshal(get(h, q).Body.Bytes(), &got)
@@ -235,7 +231,7 @@ func TestTrickplay(t *testing.T) {
 			time.Sleep(250 * time.Millisecond)
 		}
 	}
-	if !got.Ready || got.Meta.Count != 4 || got.Meta.Sheets != 1 || got.Meta.Interval != thumbs.TrickEvery {
+	if !got.Ready || got.Meta.Count != 4 || got.Meta.Sheets != 1 || got.Meta.Interval != TrickEvery {
 		t.Fatalf("meta: %+v", got)
 	}
 	w := get(h, "/api/media/trickplay/sheet?n=1&path="+url.QueryEscape(".nas_movies/Film 2020/Film.2020.mkv"))
@@ -251,7 +247,7 @@ func TestTrickplay(t *testing.T) {
 // the owner's settings.
 func TestTMDBKeyForEveryone(t *testing.T) {
 	s, h, _ := setup(t)
-	_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, "tmdb.json"), map[string]string{"Key": "abc123"}, 0o600)
+	_ = WriteJSONFile(filepath.Join(s.cfg.state, "tmdb.json"), map[string]string{"Key": "abc123"}, 0o600)
 	if w := get(h, "/api/suggest-key"); w.Code != 200 || !strings.Contains(w.Body.String(), `"abc123"`) {
 		t.Fatalf("owner: %d %s", w.Code, w.Body)
 	}
@@ -315,7 +311,7 @@ func TestPreferredLanguage(t *testing.T) {
 	if subs := subtitlesFor(s.root, ".nas_movies/Film/Film.mp4"); len(subs) != 2 || subs[0].Lang != "hi" {
 		t.Errorf("Hindi first: %+v", subs)
 	}
-	if !preferredSound(playable.Stream{Tags: map[string]string{"language": "hin"}}) || preferredSound(playable.Stream{Tags: map[string]string{"language": "eng"}}) {
+	if !preferredSound(Stream{Tags: map[string]string{"language": "hin"}}) || preferredSound(Stream{Tags: map[string]string{"language": "eng"}}) {
 		t.Error("Hindi sound first")
 	}
 	t.Cleanup(func() { _ = saveLanguages(s.cfg.state, nil) })

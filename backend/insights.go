@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"path"
 	"sort"
-
-	"vault/helpers"
 )
 
 /* Storage insights */
@@ -85,7 +83,7 @@ func (s *server) handleInsights(w http.ResponseWriter, r *http.Request) error {
 		kinds = append(kinds, groups[k])
 	}
 	total, free, _ := diskSpace(s.cfg.root)
-	helpers.WriteJSON(w, map[string]any{
+	WriteJSON(w, map[string]any{
 		"total": total, "free": free, "kinds": kinds, "largest": files, "folders": top,
 		"trash": s.internalSize(trashDir), "cache": s.internalSize(thumbDir),
 	})
@@ -134,6 +132,6 @@ func (s *server) handleDuplicates(w http.ResponseWriter, r *http.Request) error 
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Size*int64(len(out[i].Files)-1) > out[j].Size*int64(len(out[j].Files)-1)
 	})
-	helpers.WriteJSON(w, map[string]any{"groups": out, "wasted": wasted})
+	WriteJSON(w, map[string]any{"groups": out, "wasted": wasted})
 	return nil
 }

@@ -15,10 +15,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"vault/links"
-
-	"vault/helpers"
-	"vault/thumbs"
 )
 
 // exifJPEG builds a tiny JPEG header with the given EXIF: taken time, camera, and optional GPS.
@@ -256,7 +252,7 @@ func TestLargeFileOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	g, err := helpers.OpenRead(root, "big.mkv")
+	g, err := OpenRead(root, "big.mkv")
 	if err != nil {
 		t.Fatalf("a 3 GB file doesn't open: %v", err)
 	}
@@ -276,7 +272,7 @@ func TestFailedPreviewsAndLeftovers(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(root, "broken.jpg"), []byte("not a picture"), 0o644)
 	st, _ := s.root.Stat("broken.jpg")
 	ctx := context.Background()
-	if _, err := s.thumbs.Get(ctx, "broken.jpg", st, thumbs.SizeSmall); err == nil {
+	if _, err := s.thumbs.Get(ctx, "broken.jpg", st, SizeSmall); err == nil {
 		t.Fatal("a broken picture has no preview")
 	}
 	if s.thumbs.Failures() != 1 {
@@ -284,7 +280,7 @@ func TestFailedPreviewsAndLeftovers(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(root, "broken.jpg"), []byte("still not a picture"), 0o644)
 	st, _ = s.root.Stat("broken.jpg")
-	_, _ = s.thumbs.Get(ctx, "broken.jpg", st, thumbs.SizeSmall)
+	_, _ = s.thumbs.Get(ctx, "broken.jpg", st, SizeSmall)
 	if s.thumbs.Failures() != 2 {
 		t.Errorf("a changed file is tried again: %v", s.thumbs.Failures())
 	}
@@ -514,7 +510,7 @@ func TestRecordsFollowMoves(t *testing.T) {
 	}
 	linkPaths := func() []string {
 		var out []string
-		for _, l := range links.Load(s.cfg.state) {
+		for _, l := range Load(s.cfg.state) {
 			out = append(out, l.Path)
 		}
 		slices.Sort(out)
@@ -549,7 +545,7 @@ func TestRecordsFollowMoves(t *testing.T) {
 	}
 	// A new file in its old place isn't served through the old link.
 	write("Pics/d.jpg")
-	for _, l := range links.Load(s.cfg.state) {
+	for _, l := range Load(s.cfg.state) {
 		if l.Path == "Pics/d.jpg" {
 			t.Error("the old link would serve the new file")
 		}

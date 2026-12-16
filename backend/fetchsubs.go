@@ -18,10 +18,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"vault/lang"
-
-	"vault/helpers"
-	"vault/media"
 )
 
 // Fetching subtitles a film or episode lacks, from OpenSubtitles, in the root health check (the one part of the NAS
@@ -257,23 +253,23 @@ func fetchSubtitles(state, mount string, now time.Time) {
 	var paths []string
 	for _, e := range wants {
 		var req struct{ Path string }
-		if helpers.ReadJSONFile(filepath.Join(wantDir, e.Name()), &req) {
-			if p, err := safePath(req.Path); err == nil && media.Kind(p) != "" && media.IsVideo(p) && !slices.Contains(paths, p) {
+		if ReadJSONFile(filepath.Join(wantDir, e.Name()), &req) {
+			if p, err := safePath(req.Path); err == nil && Kind(p) != "" && IsVideo(p) && !slices.Contains(paths, p) {
 				paths = append(paths, p)
 			}
 		}
 		_ = os.Remove(filepath.Join(wantDir, e.Name()))
 	}
 	for p := range autos {
-		if q, err := safePath(p); err == nil && media.Kind(q) != "" && media.IsVideo(q) && !slices.Contains(paths, q) {
+		if q, err := safePath(p); err == nil && Kind(q) != "" && IsVideo(q) && !slices.Contains(paths, q) {
 			paths = append(paths, q)
 		}
 	}
 	var status subsStatus
-	helpers.ReadJSONFile(filepath.Join(state, subsStatusFile), &status)
+	ReadJSONFile(filepath.Join(state, subsStatusFile), &status)
 	status.At, status.Error, status.Saved = now.Unix(), "", nil
 	results := map[string]subsOutcome{}
-	helpers.ReadJSONFile(filepath.Join(state, subsResultsFile), &results)
+	ReadJSONFile(filepath.Join(state, subsResultsFile), &results)
 	for p, r := range results {
 		if now.Unix()-r.At > 86400 {
 			delete(results, p)
@@ -303,7 +299,7 @@ func fetchSubtitles(state, mount string, now time.Time) {
 				_ = os.Remove(name)
 				continue
 			}
-			_ = helpers.WriteJSONFile(name, a, 0o644)
+			_ = WriteJSONFile(name, a, 0o644)
 		}
 	}()
 	fail := func(msg string) {
@@ -313,8 +309,8 @@ func fetchSubtitles(state, mount string, now time.Time) {
 		}
 	}
 	defer func() {
-		_ = helpers.WriteJSONFile(filepath.Join(state, subsStatusFile), status, 0o644)
-		_ = helpers.WriteJSONFile(filepath.Join(state, subsResultsFile), results, 0o644)
+		_ = WriteJSONFile(filepath.Join(state, subsStatusFile), status, 0o644)
+		_ = WriteJSONFile(filepath.Join(state, subsResultsFile), results, 0o644)
 	}()
 	b, err := os.ReadFile(filepath.Join(state, subsConfigFile))
 	var cfg subsConfig
@@ -323,12 +319,12 @@ func fetchSubtitles(state, mount string, now time.Time) {
 		return
 	}
 	if len(cfg.Languages) == 0 {
-		cfg.Languages = lang.Default
+		cfg.Languages = Default
 	}
 	var st subsState
-	helpers.ReadJSONFile(filepath.Join(state, subsStateFile), &st)
+	ReadJSONFile(filepath.Join(state, subsStateFile), &st)
 	defer func() {
-		_ = helpers.WriteJSONFile(filepath.Join(state, subsStateFile), st, 0o600)
+		_ = WriteJSONFile(filepath.Join(state, subsStateFile), st, 0o600)
 	}()
 	c := &subsClient{cfg: cfg, state: &st, http: &http.Client{Timeout: 30 * time.Second}}
 	if forced && cfg.Username != "" {
@@ -361,7 +357,7 @@ func fetchSubtitles(state, mount string, now time.Time) {
 		case hasInside(readFormat(context.Background(), filepath.Join(mount, p)), lang):
 			// the release carries them inside the file already: films and episodes alike
 		default:
-			remaining, err := c.fetchOne(root, p, info.Size(), lang, media.Kind(p), now)
+			remaining, err := c.fetchOne(root, p, info.Size(), lang, Kind(p), now)
 			if remaining >= 0 {
 				status.Remaining = &remaining
 			}
@@ -389,7 +385,7 @@ type subsOutcome struct {
 }
 
 func (c *subsClient) fetchOne(root *os.Root, p string, size int64, lang, kind string, now time.Time) (int, error) {
-	f, err := helpers.OpenRead(root, p)
+	f, err := OpenRead(root, p)
 	if err != nil {
 		return -1, err
 	}
@@ -398,10 +394,10 @@ func (c *subsClient) fetchOne(root *os.Root, p string, size int64, lang, kind st
 	if err != nil {
 		return -1, err
 	}
-	title, year, season, episode := media.ParseTitle(path.Base(p))
+	title, year, season, episode := ParseTitle(path.Base(p))
 	if kind == "tv" {
 		if parts := strings.Split(p, "/"); len(parts) >= 3 {
-			if show, _, _, _ := media.ParseTitle(parts[1]); show != "" {
+			if show, _, _, _ := ParseTitle(parts[1]); show != "" {
 				title = show
 			}
 		}
@@ -424,7 +420,7 @@ func (c *subsClient) fetchOne(root *os.Root, p string, size int64, lang, kind st
 		return remaining, errors.New("an empty subtitle file")
 	}
 	dest := strings.TrimSuffix(p, path.Ext(p)) + "." + lang + ".srt"
-	out, err := helpers.OpenFile(root, dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	out, err := OpenFile(root, dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return remaining, err
 	}

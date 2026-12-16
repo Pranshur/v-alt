@@ -9,10 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"vault/addon"
-	"vault/helpers"
-	"vault/install"
 )
 
 // Add-ons: parts of Vault that are off until the owner turns them on.
@@ -31,48 +27,48 @@ type addons struct {
 // by hand doesn't count as a choice.
 func addonsOf(state string) addons {
 	var a addons
-	helpers.ReadJSONFile(filepath.Join(state, addonsFile), &a)
+	ReadJSONFile(filepath.Join(state, addonsFile), &a)
 	return a
 }
 
 func (s *server) handleAddons(w http.ResponseWriter, r *http.Request) error {
-	helpers.WriteJSON(w, addonsOf(s.cfg.state))
+	WriteJSON(w, addonsOf(s.cfg.state))
 	return nil
 }
 
 func (s *server) handleAddonsSet(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Downloads *bool }
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	a := addonsOf(s.cfg.state)
 	if req.Downloads != nil {
 		a.Downloads = *req.Downloads
 	}
-	if err := helpers.WriteJSONFile(filepath.Join(s.cfg.state, addonsFile), a, 0o644); err != nil {
+	if err := WriteJSONFile(filepath.Join(s.cfg.state, addonsFile), a, 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, a)
+	WriteJSON(w, a)
 	return nil
 }
 
 // ---- The add-on, running beside Vault ----
 
 // downloadsAddr is where the Downloads add-on listens, on this machine.
-var downloadsAddr = install.DownloadsAddr
+var downloadsAddr = DownloadsAddr
 
 // toDownloads passes a request to the Downloads add-on.
 func (s *server) toDownloads() http.Handler {
 	p := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: downloadsAddr})
 	p.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		helpers.WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": "The Downloads add-on isn't running."})
+		WriteJSONStatus(w, http.StatusServiceUnavailable, map[string]string{"error": "The Downloads add-on isn't running."})
 	}
 	return p
 }
 
 // tellAddon asks the Downloads add-on to do something, with the secret they share.
 func (s *server) tellAddon(path string, body any) {
-	if err := addon.Tell(downloadsAddr, s.cfg.state, path, body); err != nil {
+	if err := Tell(downloadsAddr, s.cfg.state, path, body); err != nil {
 		log.Printf("telling the Downloads add-on %s: %v", path, err)
 	}
 }
@@ -85,7 +81,7 @@ func (s *server) internal(w http.ResponseWriter, r *http.Request) bool {
 	}
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if r.Method != http.MethodPost || s.cfg.member || !net.ParseIP(host).IsLoopback() || r.Header.Get("Tailscale-User-Login") != "" ||
-		!addon.Verify(r, s.cfg.state) {
+		!Verify(r, s.cfg.state) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return true
 	}
@@ -97,7 +93,7 @@ func (s *server) internal(w http.ResponseWriter, r *http.Request) bool {
 			Items []notice
 			Push  []map[string]string
 		}
-		if helpers.ReadJSON(r, &req) == nil {
+		if ReadJSON(r, &req) == nil {
 			s.addNotices(req.Items, req.Push)
 		}
 	case "/internal/subtitles":
@@ -105,7 +101,7 @@ func (s *server) internal(w http.ResponseWriter, r *http.Request) bool {
 			Dir   string
 			Files []string
 		}
-		if helpers.ReadJSON(r, &req) == nil {
+		if ReadJSON(r, &req) == nil {
 			s.queueSubtitles(req.Dir, req.Files)
 		}
 	default:

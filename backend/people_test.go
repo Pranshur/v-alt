@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"vault/links"
 )
 
 // The owner adds people; each is handed to their own Vault, sees only their part, and has a storage limit.
@@ -359,13 +358,13 @@ func TestSharesFollowFiles(t *testing.T) {
 	if sh := loadUsers(s.cfg.state).Shares[0]; sh.Path != "Kullu" {
 		t.Errorf("the share follows a rename: %+v", sh)
 	}
-	if l := links.Load(s.cfg.state)[0]; l.Path != "Kullu/Day 1/beach.jpg" {
+	if l := Load(s.cfg.state)[0]; l.Path != "Kullu/Day 1/beach.jpg" {
 		t.Errorf("so does a link to something inside: %+v", l)
 	}
 	if w := post(h, "/api/move", `{"paths":["Kullu"],"dest":"Archive"}`); w.Code != 200 {
 		t.Fatalf("move: %d %s", w.Code, w.Body.String())
 	}
-	if sh, l := loadUsers(s.cfg.state).Shares[0], links.Load(s.cfg.state)[0]; sh.Path != "Archive/Kullu" || l.Path != "Archive/Kullu/Day 1/beach.jpg" {
+	if sh, l := loadUsers(s.cfg.state).Shares[0], Load(s.cfg.state)[0]; sh.Path != "Archive/Kullu" || l.Path != "Archive/Kullu/Day 1/beach.jpg" {
 		t.Errorf("and a move: %+v %+v", sh, l)
 	}
 	w := post(h, "/api/trash", `{"path":"Archive/Kullu"}`)
@@ -378,7 +377,7 @@ func TestSharesFollowFiles(t *testing.T) {
 	if w := post(h, "/api/trash", `{"path":"Archive/Kullu","confirm":true}`); w.Code != 200 {
 		t.Fatalf("confirmed: %d %s", w.Code, w.Body.String())
 	}
-	if len(loadUsers(s.cfg.state).Shares) != 0 || len(links.Load(s.cfg.state)) != 0 {
+	if len(loadUsers(s.cfg.state).Shares) != 0 || len(Load(s.cfg.state)) != 0 {
 		t.Error("trashed, its share and link end")
 	}
 	// A shared folder that has gone missing is skipped by the person's Vault rather than stopping it.
@@ -389,11 +388,11 @@ func TestSharesFollowFiles(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(root, ".nas_users/asha/Docs"), 0o755)
 	m := loadMembers(s.cfg.state)[0]
 	_ = s.handleLinkMake(httptest.NewRecorder(), withMember(httptest.NewRequest("POST", "/api/links", strings.NewReader(`{"path":"Docs","hours":24}`)), m))
-	if len(links.Load(s.cfg.state)) != 1 {
+	if len(Load(s.cfg.state)) != 1 {
 		t.Fatal("Asha's link")
 	}
 	post(h, "/api/people/change", `{"id":"asha","remove":true}`)
-	if len(links.Load(s.cfg.state)) != 0 {
+	if len(Load(s.cfg.state)) != 0 {
 		t.Error("removing Asha stops her links")
 	}
 }
@@ -416,7 +415,7 @@ func TestMemberRenamesFollowed(t *testing.T) {
 		_ = os.Rename(filepath.Join(root, "Shared/Family/Old"), filepath.Join(root, "Shared/Family/New"))
 		movesAnswer(w, map[string]any{"path": "Shared/Family/New"}, []move{{"Shared/Family/Old", "Shared/Family/New"}})
 	})
-	if l := links.Load(s.cfg.state)[0]; l.Path != "Shared/Family/New" {
+	if l := Load(s.cfg.state)[0]; l.Path != "Shared/Family/New" {
 		t.Errorf("the owner's link follows Asha's rename: %+v", l)
 	}
 }
@@ -495,7 +494,7 @@ func TestMoveUsersFolder(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".nas_users/asha/Trip")); err != nil {
 		t.Error("moved")
 	}
-	if sh, l := loadUsers(s.cfg.state).Shares[0], links.Load(s.cfg.state)[0]; sh.Path != ".nas_users/asha/Trip" || l.Path != ".nas_users/asha/Trip" {
+	if sh, l := loadUsers(s.cfg.state).Shares[0], Load(s.cfg.state)[0]; sh.Path != ".nas_users/asha/Trip" || l.Path != ".nas_users/asha/Trip" {
 		t.Errorf("followed: %+v %+v", sh, l)
 	}
 	if b := get(h, "/api/list?path=").Body.String(); strings.Contains(b, "nas_users") || strings.Contains(b, `"Users"`) {

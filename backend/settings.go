@@ -7,11 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"vault/lang"
-	"vault/statefile"
-
-	"vault/helpers"
-	"vault/nas"
 )
 
 // Services: the owner's panel for what Vault connects to. Keys and passwords are written here and never read back
@@ -40,7 +35,7 @@ type subsStatus struct {
 }
 
 func (s *server) readJSONFile(name string, v any) bool {
-	return helpers.ReadJSONFile(filepath.Join(s.cfg.state, name), v)
+	return ReadJSONFile(filepath.Join(s.cfg.state, name), v)
 }
 
 func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) error {
@@ -50,17 +45,17 @@ func (s *server) handleSettings(w http.ResponseWriter, r *http.Request) error {
 	subsSet := s.readJSONFile(subsConfigFile, &subs) && subs.APIKey != ""
 	var status subsStatus
 	s.readJSONFile(subsStatusFile, &status)
-	health, _, _ := nas.LoadStatus(s.cfg.state)
-	search, _ := statefile.SearchFile(s.cfg.state).Load()
+	health, _, _ := LoadStatus(s.cfg.state)
+	search, _ := SearchFile(s.cfg.state).Load()
 	searchSet := search.Key != ""
-	torrents, _ := statefile.TorrentsFile(s.cfg.state).Load()
+	torrents, _ := TorrentsFile(s.cfg.state).Load()
 	torrentsSet := torrents.URL != ""
 	langs := subs.Languages
 	if len(langs) == 0 {
-		langs = lang.Default
+		langs = Default
 	}
 	_, pending := os.Stat(filepath.Join(s.cfg.state, subsNowFile))
-	helpers.WriteJSON(w, map[string]any{
+	WriteJSON(w, map[string]any{
 		"tmdb": map[string]any{"set": tmdb.Key != "", "hint": hint(tmdb.Key)},
 		"opensubtitles": map[string]any{
 			"set": subsSet, "hint": hint(subs.APIKey), "username": subs.Username, "passwordSet": subs.Password != "",
@@ -82,8 +77,8 @@ func (s *server) handleTMDBKey(w http.ResponseWriter, r *http.Request) error {
 		dir = filepath.Dir(filepath.Dir(dir)) // /var/lib/vault/users/<person> → /var/lib/vault
 	}
 	var k struct{ Key string }
-	helpers.ReadJSONFile(filepath.Join(dir, "tmdb.json"), &k)
-	helpers.WriteJSON(w, map[string]string{"key": k.Key})
+	ReadJSONFile(filepath.Join(dir, "tmdb.json"), &k)
+	WriteJSON(w, map[string]string{"key": k.Key})
 	return nil
 }
 
@@ -92,7 +87,7 @@ func (s *server) handleSettingsTMDB(w http.ResponseWriter, r *http.Request) erro
 		Key    string
 		Remove bool
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p := filepath.Join(s.cfg.state, "tmdb.json")
@@ -101,17 +96,17 @@ func (s *server) handleSettingsTMDB(w http.ResponseWriter, r *http.Request) erro
 			return err
 		}
 		_ = saveLanguages(s.cfg.state, nil)
-		helpers.WriteJSON(w, map[string]bool{"ok": true})
+		WriteJSON(w, map[string]bool{"ok": true})
 		return nil
 	}
 	req.Key = strings.TrimSpace(req.Key)
 	if !reSecret.MatchString(req.Key) {
 		return httpError{Code: http.StatusBadRequest, Msg: "That doesn't look like a TMDB API key."}
 	}
-	if err := helpers.WriteJSONFile(p, map[string]string{"key": req.Key}, 0o600); err != nil {
+	if err := WriteJSONFile(p, map[string]string{"key": req.Key}, 0o600); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
@@ -123,7 +118,7 @@ func (s *server) handleSettingsSubs(w http.ResponseWriter, r *http.Request) erro
 		Languages                  []string
 		Remove                     bool
 	}
-	if err := helpers.ReadJSON(r, &req); err != nil {
+	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	p := filepath.Join(s.cfg.state, subsConfigFile)
@@ -131,7 +126,7 @@ func (s *server) handleSettingsSubs(w http.ResponseWriter, r *http.Request) erro
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		helpers.WriteJSON(w, map[string]bool{"ok": true})
+		WriteJSON(w, map[string]bool{"ok": true})
 		return nil
 	}
 	var cfg subsConfig
@@ -170,22 +165,22 @@ func (s *server) handleSettingsSubs(w http.ResponseWriter, r *http.Request) erro
 	if cfg.APIKey == "" {
 		return httpError{Code: http.StatusBadRequest, Msg: "Add the API key from your OpenSubtitles account."}
 	}
-	if err := helpers.WriteJSONFile(p, cfg, 0o600); err != nil {
+	if err := WriteJSONFile(p, cfg, 0o600); err != nil {
 		return err
 	}
 	if err := saveLanguages(s.cfg.state, cfg.Languages); err != nil {
 		return err
 	}
 	// Check the new settings straight away.
-	_ = helpers.WriteFileAtomic(filepath.Join(s.cfg.state, subsNowFile), []byte("1"), 0o644)
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	_ = WriteFileAtomic(filepath.Join(s.cfg.state, subsNowFile), []byte("1"), 0o644)
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
 
 func (s *server) handleSettingsSubsCheck(w http.ResponseWriter, r *http.Request) error {
-	if err := helpers.WriteFileAtomic(filepath.Join(s.cfg.state, subsNowFile), []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
+	if err := WriteFileAtomic(filepath.Join(s.cfg.state, subsNowFile), []byte(time.Now().Format(time.RFC3339)), 0o644); err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]bool{"ok": true})
+	WriteJSON(w, map[string]bool{"ok": true})
 	return nil
 }
