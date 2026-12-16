@@ -69,7 +69,7 @@ android {
 
 dependencies {
     // VLC: plays every kind of film and series file on the phone itself.
-    implementation 'org.videolan.android:libvlc-all:3.7.2'
+    implementation 'org.videolan.android:libvlc-all:3.7.8'
     // The phone's own video chip converts films for the NAS (decoders and encoders through MediaCodec).
     implementation 'androidx.media3:media3-transformer:1.4.1'
     implementation 'androidx.media3:media3-effect:1.4.1'
