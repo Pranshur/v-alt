@@ -2,8 +2,8 @@
   // What's using space. Bars are one colour: they show amount, and the label says what it is.
   import Icon from "../common/Icon.svelte";
   import FileRow from "../files/FileRow.svelte";
-  import { baseOf, bytes, failed, load, parentOf, ui } from "../../helpers/data.svelte.js";
-  import { folderHash, goBack, navigate } from "../../helpers/router.svelte.js";
+  import { baseOf, bytes, failed, load, parentOf, ui } from "../../helpers/state.svelte.js";
+  import { folderHash, goBack, navigate } from "../../helpers/state.svelte.js";
 
   let data = $state(null);
   let dups = $state(null);

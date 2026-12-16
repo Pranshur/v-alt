@@ -17,13 +17,13 @@
     } catch (err) { toast(err.message); }
     busy = "";
   }
-  import { bytes, every, failed, get, leaving, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { hearPress } from "../../helpers/learn.js";
-  import { navigate, openLayer } from "../../helpers/router.svelte.js";
-  import { askName } from "../../helpers/actions.js";
-  import { timeLabel } from "../../helpers/schedule.js";
-  import { EFFECTS, period, sameLook, stripCSS } from "../../helpers/looks.js";
-  import { tick } from "../../helpers/app.js";
+  import { bytes, every, failed, get, leaving, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { hearPress } from "../../helpers/state.svelte.js";
+  import { navigate, openLayer } from "../../helpers/state.svelte.js";
+  import { askName } from "../../helpers/state.svelte.js";
+  import { timeLabel } from "../../helpers/logic.js";
+  import { EFFECTS, period, sameLook, stripCSS } from "../../helpers/logic.js";
+  import { tick } from "../../helpers/state.svelte.js";
 
   let data = $state(null);
   let problem = $state("");

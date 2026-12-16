@@ -5,10 +5,10 @@
   import FolderCard from "../files/FolderCard.svelte";
   import Icon from "../common/Icon.svelte";
   import VirtualRows from "../common/VirtualRows.svelte";
-  import { load, parentOf, ui } from "../../helpers/data.svelte.js";
-  import { navigate, savedScroll } from "../../helpers/router.svelte.js";
-  import { setOrder } from "../../helpers/select.svelte.js";
-  import { prefs, setPref } from "../../helpers/prefs.svelte.js";
+  import { load, parentOf, ui } from "../../helpers/state.svelte.js";
+  import { navigate, savedScroll } from "../../helpers/state.svelte.js";
+  import { setOrder } from "../../helpers/state.svelte.js";
+  import { prefs, setPref } from "../../helpers/state.svelte.js";
 
   const timeline = $derived(prefs.photoView !== "albums");
   // Photos or videos: one at a time, like a phone's gallery. Films and series are Media's, so they're never here.

@@ -8,7 +8,7 @@
   import { fade, fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import Icon from "../common/Icon.svelte";
-  import { get, parentOf, thumbURL } from "../../helpers/data.svelte.js";
+  import { get, parentOf, thumbURL } from "../../helpers/state.svelte.js";
 
   let { active = true, onEdge = () => {} } = $props();
 

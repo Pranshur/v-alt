@@ -7,11 +7,11 @@
   import { onMount } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
-  import { post } from "../../helpers/data.svelte.js";
-  import { findTitle } from "../../helpers/discover.js";
-  import { seasonDetails } from "../../helpers/media.js";
-  import { RES_NOTE, bestOf, health, qualitiesOf, resName, sizeSpan, suggestedQuality } from "../../helpers/releases.js";
-  import { bytes } from "../../helpers/size.js";
+  import { post } from "../../helpers/state.svelte.js";
+  import { findTitle } from "../../helpers/media.svelte.js";
+  import { seasonDetails } from "../../helpers/media.svelte.js";
+  import { RES_NOTE, bestOf, health, qualitiesOf, resName, sizeSpan, suggestedQuality } from "../../helpers/logic.js";
+  import { bytes } from "../../helpers/logic.js";
 
   let { item, anime = false, onClose = () => {}, onStarted = () => {} } = $props();
   const series = $derived(item.kind === "tv");

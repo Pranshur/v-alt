@@ -2,9 +2,9 @@
   // Connecting a network drive, in steps: signing in to what shares it, picking the drive and what it's for, the
   // NAS connecting (a minute at most), and what came of it. The NAS does the work, so each step waits on it.
   import Icon from "../common/Icon.svelte";
-  import { bytes, get } from "../../helpers/data.svelte.js";
-  import { closeLayer } from "../../helpers/router.svelte.js";
-  import { askNetDrives } from "../../helpers/netdrives.js";
+  import { bytes, get } from "../../helpers/state.svelte.js";
+  import { closeLayer } from "../../helpers/state.svelte.js";
+  import { askNetDrives } from "../../helpers/state.svelte.js";
 
   let { suggest = "", done, backup: canBackup = true } = $props();
   // svelte-ignore state_referenced_locally

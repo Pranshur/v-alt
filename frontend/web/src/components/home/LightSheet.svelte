@@ -5,10 +5,10 @@
   // the strip's length open in place of the rows, with a way back. Changes are sent as they happen, a few
   // times a second at most.
   import Icon from "../common/Icon.svelte";
-  import { askName } from "../../helpers/actions.js";
-  import { failed, post, toast } from "../../helpers/data.svelte.js";
-  import { EFFECTS, MOTIONS, PRESETS, WHITES, period, sameLook, stripCSS } from "../../helpers/looks.js";
-  import { tick } from "../../helpers/app.js";
+  import { askName } from "../../helpers/state.svelte.js";
+  import { failed, post, toast } from "../../helpers/state.svelte.js";
+  import { EFFECTS, MOTIONS, PRESETS, WHITES, period, sameLook, stripCSS } from "../../helpers/logic.js";
+  import { tick } from "../../helpers/state.svelte.js";
 
   let { light, state: initial, saved = [], owner = true, close, changed, rename, savedChanged } = $props();
   // svelte-ignore state_referenced_locally

@@ -4,16 +4,16 @@
   // Photos is the gallery as rows of months; House and NAS are made for the TV too (the NAS a board to read; changing it is the phone's). Up from the top of a screen
   // reaches the menu; Back does too. Sizes and the look of where the remote is are tv.css's, for every TV screen.
   import { onMount, tick } from "svelte";
-  import { fromApp } from "../../helpers/app.js";
+  import { fromApp } from "../../helpers/state.svelte.js";
   import Icon from "../common/Icon.svelte";
   import TvMedia from "./TvMedia.svelte";
   import TvPhotos from "./TvPhotos.svelte";
   import TvHouse from "./TvHouse.svelte";
   import TvNas from "./TvNas.svelte";
-  import { navigate } from "../../helpers/router.svelte.js";
-  import { ui } from "../../helpers/data.svelte.js";
+  import { navigate } from "../../helpers/state.svelte.js";
+  import { ui } from "../../helpers/state.svelte.js";
   import "./tv.css";
-  import { restoreAfterFilm } from "../../helpers/moviemode.js";
+  import { restoreAfterFilm } from "../../helpers/media.svelte.js";
 
   // My List is a row of Home; documents don't belong on a TV, so Files isn't here.
   const ITEMS = [

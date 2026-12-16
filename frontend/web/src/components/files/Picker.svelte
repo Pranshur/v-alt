@@ -1,10 +1,10 @@
 <script>
   // Choose where something goes. Folders are browsed here without leaving the page you were on.
   import Icon from "../common/Icon.svelte";
-  import { baseOf, failed, listURL, load, parentOf } from "../../helpers/data.svelte.js";
-  import { copyMany, moveMany } from "../../helpers/actions.js";
-  import { closeLayer } from "../../helpers/router.svelte.js";
-  import { sorted } from "../../helpers/prefs.svelte.js";
+  import { baseOf, failed, listURL, load, parentOf } from "../../helpers/state.svelte.js";
+  import { copyMany, moveMany } from "../../helpers/state.svelte.js";
+  import { closeLayer } from "../../helpers/state.svelte.js";
+  import { sorted } from "../../helpers/state.svelte.js";
 
   let { entries, mode = "move", then, onPick = null } = $props(); // onPick(dest): a move of its own (out of Private)
   let path = $state("");

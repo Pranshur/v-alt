@@ -277,7 +277,7 @@ const check = (cond, name, extra = "") => { if (cond) { passes++; console.log("P
 
 // Release names: a year in a title ("Glass Harbour 2099", "Summer Girl 1984") is part of its name, not its year.
 {
-  const { describe } = await import("../src/helpers/titles.js");
+  const { describe } = await import("../src/helpers/logic.js");
   const got = (n) => { const d = describe(n); return `${d.title}|${d.year || ""}`; };
   check(got("Glass Harbour 2099 S01E01 1080p WEB H264-NOGRP") === "Glass Harbour 2099|" && got("Glass Harbour 2099 S01 Season 1 2026 1080p AMZN WEBRip") === "Glass Harbour 2099|2026"
     && got("Summer.Girl.1984.2020.1080p.WEB-DL") === "Summer Girl 1984|2020" && got("Lanternfall.2010.2160p.UHD.BluRay.x265-GRP") === "Lanternfall|2010",

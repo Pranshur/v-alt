@@ -1,7 +1,7 @@
 // Choosing a download, as the phone and the TV both show it: node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { castNote, health, qualitiesOf, rankReleases, sizeSpan, suggestedQuality } from "../src/helpers/releases.js";
+import { castNote, health, qualitiesOf, rankReleases, sizeSpan, suggestedQuality } from "../src/helpers/logic.js";
 
 const v = (res, seeders, size, d = {}) => ({ r: { seeders, size, title: `${res}-${seeders}` }, d: { res, everywhere: false, cast: null, ...d } });
 

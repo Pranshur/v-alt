@@ -1,5 +1,5 @@
 <script>
-  import { inApp } from "./helpers/app.js";
+  import { inApp } from "./helpers/state.svelte.js";
   import { onMount } from "svelte";
   // Pages beyond Files, the Gallery and Search load when first opened, and in the background once V-alt is idle,
   // so it opens fast and the rest is there by the time it's wanted.
@@ -39,12 +39,12 @@
   import Layers from "./components/common/Layers.svelte";
   import Icon from "./components/common/Icon.svelte";
   import SelectBar from "./components/common/SelectBar.svelte";
-  import { isSelecting, selectAll, selectedEntries, selection, endSelect } from "./helpers/select.svelte.js";
-  import { trashMany } from "./helpers/actions.js";
-  import { startRouter, route } from "./helpers/router.svelte.js";
-  import { every, get, load, post, ui } from "./helpers/data.svelte.js";
-  import { addUploads, filesFromDrop, stopUploads, togglePause, uploads } from "./helpers/uploads.svelte.js";
-  import { navigate } from "./helpers/router.svelte.js";
+  import { isSelecting, selectAll, selectedEntries, selection, endSelect } from "./helpers/state.svelte.js";
+  import { trashMany } from "./helpers/state.svelte.js";
+  import { startRouter, route } from "./helpers/state.svelte.js";
+  import { every, get, load, post, ui } from "./helpers/state.svelte.js";
+  import { addUploads, filesFromDrop, stopUploads, togglePause, uploads } from "./helpers/state.svelte.js";
+  import { navigate } from "./helpers/state.svelte.js";
 
   // Keyboard, for a computer: / searches, Ctrl+A selects everything, Delete moves the selection to Trash.
   function onKey(ev) {

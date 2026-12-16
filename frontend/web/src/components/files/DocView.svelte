@@ -1,8 +1,8 @@
 <script>
   // PDFs and text files, read in the app. Pages are drawn as you reach them, so long documents stay light.
   import { onMount } from "svelte";
-  import { fileURL } from "../../helpers/data.svelte.js";
-  import { saveFile } from "../../helpers/actions.js";
+  import { fileURL } from "../../helpers/state.svelte.js";
+  import { saveFile } from "../../helpers/state.svelte.js";
 
   let { entry } = $props();
   let box = $state();

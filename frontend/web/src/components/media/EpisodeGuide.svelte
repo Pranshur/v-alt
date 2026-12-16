@@ -5,12 +5,12 @@
   // title's page and on a series' page in the library.
   import { untrack } from "svelte";
   import Icon from "../common/Icon.svelte";
-  import { openLayer } from "../../helpers/router.svelte.js";
-  import { get, toast } from "../../helpers/data.svelte.js";
-  import { arcEpisodes, arcsOf, hours } from "../../helpers/media.js";
-  import { arcEp, arcOfEp, ofTitle, placeOf } from "../../helpers/arcs.js";
-  import { RES_ORDER, describe, groupReleases, norm } from "../../helpers/titles.js";
-  import { findReleases } from "../../helpers/discover.js";
+  import { openLayer } from "../../helpers/state.svelte.js";
+  import { get, toast } from "../../helpers/state.svelte.js";
+  import { arcEpisodes, arcsOf, hours } from "../../helpers/media.svelte.js";
+  import { arcEp, arcOfEp, ofTitle, placeOf } from "../../helpers/logic.js";
+  import { RES_ORDER, describe, groupReleases, norm } from "../../helpers/logic.js";
+  import { findReleases } from "../../helpers/media.svelte.js";
 
   // searching: whether to look for its downloads and offer Get (only for a title someone searched for).
   // have: the series' files on the NAS, when known; play and menu: what a tap on one, and its "…", do; detail: more

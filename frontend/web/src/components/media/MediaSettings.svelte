@@ -9,10 +9,10 @@
   import { onMount } from "svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
-  import { every, failed, get, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { goBack, navigate } from "../../helpers/router.svelte.js";
-  import { askConfirm } from "../../helpers/actions.js";
-  import { tmdb } from "../../helpers/tmdb.js";
+  import { every, failed, get, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { goBack, navigate } from "../../helpers/state.svelte.js";
+  import { askConfirm } from "../../helpers/state.svelte.js";
+  import { tmdb } from "../../helpers/logic.js";
 
   let s = $state(null);
   let problem = $state(null);

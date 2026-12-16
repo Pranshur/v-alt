@@ -6,10 +6,10 @@
   import ThisPhone from "../common/ThisPhone.svelte";
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
-  import { bytes, failed, get, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { folderHash, navigate, openLayer } from "../../helpers/router.svelte.js";
-  import { askConfirm } from "../../helpers/actions.js";
-  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/links.js";
+  import { bytes, failed, get, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { folderHash, navigate, openLayer } from "../../helpers/state.svelte.js";
+  import { askConfirm } from "../../helpers/state.svelte.js";
+  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/logic.js";
 
   let d = $state(null);
   let problem = $state(null);

@@ -2,9 +2,9 @@
   import Icon from "../common/Icon.svelte";
   import Check from "../common/Check.svelte";
   import ShareMarks from "../shared/ShareMarks.svelte";
-  import { listURL, prefetch, thumbURL } from "../../helpers/data.svelte.js";
-  import { itemMenu, openEntry } from "../../helpers/actions.js";
-  import { isSelecting, pressHandlers, selection } from "../../helpers/select.svelte.js";
+  import { listURL, prefetch, thumbURL } from "../../helpers/state.svelte.js";
+  import { itemMenu, openEntry } from "../../helpers/state.svelte.js";
+  import { isSelecting, pressHandlers, selection } from "../../helpers/state.svelte.js";
 
   let { entry, special = null } = $props();
   const on = $derived(selection.has(entry.path));

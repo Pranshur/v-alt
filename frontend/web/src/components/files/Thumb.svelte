@@ -1,6 +1,6 @@
 <script>
   import Icon from "../common/Icon.svelte";
-  import { canThumb, thumbURL } from "../../helpers/data.svelte.js";
+  import { canThumb, thumbURL } from "../../helpers/state.svelte.js";
   let { entry, glyph } = $props();
   let broken = $state(false);
 </script>

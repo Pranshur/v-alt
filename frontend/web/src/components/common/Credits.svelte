@@ -1,7 +1,7 @@
 <script>
   // Credits and the source offer: V-alt is under the AGPL, so everyone who uses it over the network is offered its
   // source (section 13). A changed version must point SOURCE at its own source. full: the third-party credits too.
-  import { app, appCan } from "../../helpers/app.js";
+  import { app, appCan } from "../../helpers/state.svelte.js";
   let { full = false } = $props();
   const SOURCE = "https://github.com/Pranshur/v-alt";
 </script>

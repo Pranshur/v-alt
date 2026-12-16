@@ -1,7 +1,7 @@
 <script>
   // The badges on something shared with people, or out as a live link.
   import Icon from "../common/Icon.svelte";
-  import { marks } from "../../helpers/marks.svelte.js";
+  import { marks } from "../../helpers/state.svelte.js";
 
   let { path } = $props();
 </script>

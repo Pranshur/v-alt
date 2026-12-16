@@ -4,15 +4,15 @@
   // arc instead (Tide Seekers: First Sea, Sand Coast, … Last Isle), its episodes numbered straight through. A film's panel
   // ends by saying it's on its way; a series' stays open, for more episodes.
   import Icon from "../common/Icon.svelte";
-  import { bytes, failed, post, toast } from "../../helpers/data.svelte.js";
-  import { closeLayer, navigate } from "../../helpers/router.svelte.js";
-  import { askConfirm } from "../../helpers/actions.js";
-  import { CAM, RES_ORDER } from "../../helpers/titles.js";
-  import { RES_NOTE, castNote as castOf, health, qualitiesOf as qualities, resName, sizeSpan as span, suggestedQuality as suggested } from "../../helpers/releases.js";
-  import { arcEpisodes, arcsOf, seasonDetails } from "../../helpers/media.js";
-  import { arcEp, arcKey } from "../../helpers/arcs.js";
-  import { describe, groupReleases, norm } from "../../helpers/titles.js";
-  import { findReleases } from "../../helpers/discover.js";
+  import { bytes, failed, post, toast } from "../../helpers/state.svelte.js";
+  import { closeLayer, navigate } from "../../helpers/state.svelte.js";
+  import { askConfirm } from "../../helpers/state.svelte.js";
+  import { CAM, RES_ORDER } from "../../helpers/logic.js";
+  import { RES_NOTE, castNote as castOf, health, qualitiesOf as qualities, resName, sizeSpan as span, suggestedQuality as suggested } from "../../helpers/logic.js";
+  import { arcEpisodes, arcsOf, seasonDetails } from "../../helpers/media.svelte.js";
+  import { arcEp, arcKey } from "../../helpers/logic.js";
+  import { describe, groupReleases, norm } from "../../helpers/logic.js";
+  import { findReleases } from "../../helpers/media.svelte.js";
 
 
   let { group, info = null, order = (a, b) => b.r.seeders - a.r.seeders, arc = null, pick = null } = $props();

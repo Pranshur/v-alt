@@ -2,10 +2,10 @@
   // Sharing one file or folder from wherever it is: with people on this NAS, each as a reader or an editor, or as a
   // link anyone can open, without Tailscale, until it runs out.
   import Icon from "../common/Icon.svelte";
-  import { failed, get, post, toast } from "../../helpers/data.svelte.js";
-  import { closeLayer } from "../../helpers/router.svelte.js";
-  import { loadMarks } from "../../helpers/marks.svelte.js";
-  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/links.js";
+  import { failed, get, post, toast } from "../../helpers/state.svelte.js";
+  import { closeLayer } from "../../helpers/state.svelte.js";
+  import { loadMarks } from "../../helpers/state.svelte.js";
+  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/logic.js";
 
   let { entry } = $props();
   let tab = $state("people");

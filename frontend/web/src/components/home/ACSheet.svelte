@@ -2,9 +2,9 @@
   // An air conditioner: its temperature, mode and fan, and power, each change sent as the one code for that whole
   // setting; and its setup, which learns those codes a row at a time from the AC's own remote.
   import Icon from "../common/Icon.svelte";
-  import { tick } from "../../helpers/app.js";
-  import { failed, leaving, post, toast } from "../../helpers/data.svelte.js";
-  import { hearPress } from "../../helpers/learn.js";
+  import { tick } from "../../helpers/state.svelte.js";
+  import { failed, leaving, post, toast } from "../../helpers/state.svelte.js";
+  import { hearPress } from "../../helpers/state.svelte.js";
 
   let { ac: initial, remotes, close, changed, startSetup = false, owner = true } = $props();
   // svelte-ignore state_referenced_locally

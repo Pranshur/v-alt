@@ -1,13 +1,13 @@
 <script>
   // Photos follow your finger: swipe sideways for the next, pull down to close, pinch or double-tap to zoom.
-  import { inLibrary } from "../../helpers/titles.js";
+  import { inLibrary } from "../../helpers/logic.js";
   import { onMount } from "svelte";
   import Icon from "../common/Icon.svelte";
   import DocView from "./DocView.svelte";
   import Player from "../media/Player.svelte";
-  import { bytes, canThumb, fileURL, get, thumbURL } from "../../helpers/data.svelte.js";
-  import { moveToTrash, saveFile, setStar, showInfo, vlcLink } from "../../helpers/actions.js";
-  import { closeLayer, openLayer } from "../../helpers/router.svelte.js";
+  import { bytes, canThumb, fileURL, get, thumbURL } from "../../helpers/state.svelte.js";
+  import { moveToTrash, saveFile, setStar, showInfo, vlcLink } from "../../helpers/state.svelte.js";
+  import { closeLayer, openLayer } from "../../helpers/state.svelte.js";
 
   let { items: initial, index, flying = false } = $props();
   // svelte-ignore state_referenced_locally

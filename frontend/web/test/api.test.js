@@ -1,7 +1,7 @@
 // The NAS client, against a stand-in network: node --test test/
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { get, post, poll, ApiError, useNetwork, whenLost } from "../src/helpers/api.js";
+import { get, post, poll, ApiError, useNetwork, whenLost } from "../src/helpers/logic.js";
 
 let lost;
 beforeEach(() => { lost = 0; whenLost(() => lost++); });

@@ -2,8 +2,8 @@
   // This device, lent to the NAS (in the Android app): idle, on Wi-Fi (never mobile data), it converts films an older
   // Chromecast can't play, each one it can finish in half an hour. Its person picks the battery level below which it
   // starts none while charging, and the internet speed below which fetching or sending waits; and sees what it did.
-  import { app, appCan } from "../../helpers/app.js";
-  import { get } from "../../helpers/data.svelte.js";
+  import { app, appCan } from "../../helpers/state.svelte.js";
+  import { get } from "../../helpers/state.svelte.js";
   import Icon from "./Icon.svelte";
 
   const LEVELS = [30, 35, 40, 45, 50];

@@ -2,21 +2,21 @@
   // Media, in two tabs. Discover: something new to watch, from the film database. Library: what's on the NAS and
   // what's still on its way, every title as a poster. Both can show films, series or all. Search finds downloads.
   // The TV's Library page shows the same titles.
-  import { canDownload, offline, openDownloads } from "../../helpers/offline.svelte.js";
-  import { convOf, watchConversions } from "../../helpers/everywhere.svelte.js";
+  import { canDownload, offline, openDownloads } from "../../helpers/state.svelte.js";
+  import { convOf, watchConversions } from "../../helpers/media.svelte.js";
   import Skeleton from "../common/Skeleton.svelte";
   import { untrack } from "svelte";
   import Icon from "../common/Icon.svelte";
   import AppOffer from "./AppOffer.svelte";
-  import { APK, inApp, onAndroid } from "../../helpers/app.js";
+  import { APK, inApp, onAndroid } from "../../helpers/state.svelte.js";
   import Empty from "../common/Empty.svelte";
   import Discover from "./Discover.svelte";
-  import { genres, view } from "../../helpers/genres.svelte.js";
-  import { navigate, openLayer, route } from "../../helpers/router.svelte.js";
-  import { detailsFor, groupLibrary, knownPlaysHere, playsHere } from "../../helpers/media.js";
-  import { bytes, every, failed, get, post, toast, ui } from "../../helpers/data.svelte.js";
-  import { askConfirm, askName } from "../../helpers/actions.js";
-  import { describe, norm } from "../../helpers/titles.js";
+  import { genres, view } from "../../helpers/media.svelte.js";
+  import { navigate, openLayer, route } from "../../helpers/state.svelte.js";
+  import { detailsFor, groupLibrary, knownPlaysHere, playsHere } from "../../helpers/media.svelte.js";
+  import { bytes, every, failed, get, post, toast, ui } from "../../helpers/state.svelte.js";
+  import { askConfirm, askName } from "../../helpers/state.svelte.js";
+  import { describe, norm } from "../../helpers/logic.js";
 
   // #/library/discover (where Media opens) or #/library/mine; older links to movies or tv open the Library on those.
   const tab = $derived(route.path === "discover" || route.path === "" ? "discover" : "mine");
