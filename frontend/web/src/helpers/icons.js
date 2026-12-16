@@ -56,6 +56,7 @@ export const ICONS = {
   bolt: '<path d="M13 3 5.5 13.5H11L10 21l7.5-10.5H12z"/>',
   // VLC's cone: a title that needs VLC to play everywhere.
   cone: '<g fill="currentColor" stroke="none"><path d="M10.6 3h2.8l1.2 4.5H9.4z"/><path d="M8.9 9.5h6.2l1.1 4H7.8z"/><path d="M7.3 15.5h9.4l.9 3.3H6.4z"/><rect x="3.5" y="19.5" width="17" height="2" rx="1"/></g>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   tv: '<rect x="2.5" y="4.5" width="19" height="13" rx="2.5"/><path d="M8 21h8M12 17.5V21"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',

@@ -18,7 +18,7 @@ function parseHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   // Downloads are part of Media now; links to the old page, in older notifications, open Media.
   if (parts[0] === "downloads") parts.splice(0, parts.length, "library", "movies");
-  const view = ["files", "photos", "nas", "trash", "search", "starred", "insights", "album", "browse", "sites", "notifications", "people", "library", "services", "shared", "backup", "home", "private", "tv"].includes(parts[0]) ? parts[0] : "files";
+  const view = ["files", "photos", "nas", "trash", "search", "starred", "insights", "album", "browse", "sites", "mediasettings", "notifications", "people", "library", "services", "shared", "backup", "home", "private", "tv"].includes(parts[0]) ? parts[0] : "files";
   let tail = "";
   try { tail = decodeURIComponent(parts.slice(1).join("/")); } catch { /* a damaged link opens the top level */ }
   return { view, path: view === "files" || view === "album" || view === "library" ? tail : "", query: view === "search" || view === "browse" ? tail : "" };
@@ -67,7 +67,7 @@ export function goUp() {
 }
 
 export function openTab(id) {
-  const active = route.view === "search" ? "files" : ["browse", "sites", "library"].includes(route.view) ? "torrents" : route.view;
+  const active = route.view === "search" ? "files" : ["browse", "sites", "mediasettings", "library"].includes(route.view) ? "torrents" : route.view;
   if (id === active) {
     // Tapping the current tab goes to its top, as in most phone apps.
     if (id === "files" && route.path) navigate("#/files/");

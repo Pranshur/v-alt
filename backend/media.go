@@ -3169,11 +3169,15 @@ func (s *server) warmInside(ctx context.Context) bool {
 // Downloads: finding films and series and downloading them. Vault ships no sources and hosts nothing; it's a client
 // for services the owner runs and sets up themselves (a Torznab search service and a download client), like any
 // other front end for them. Off, every one of its requests is refused and the app shows none of it.
+//
+// GetEverywhere: with Downloads on, Get is on every film and series page, not only on titles someone searched for.
+// Off by default, so out of the box nothing suggests downloading what it shows.
 
 const addonsFile = "addons.json"
 
 type addons struct {
-	Downloads bool `json:"downloads"`
+	Downloads     bool `json:"downloads"`
+	GetEverywhere bool `json:"getEverywhere"`
 }
 
 // addonsOf reads which add-ons are on. Each is off until the owner turns it on in Services: a search service set up
@@ -3190,7 +3194,7 @@ func (s *server) handleAddons(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *server) handleAddonsSet(w http.ResponseWriter, r *http.Request) error {
-	var req struct{ Downloads *bool }
+	var req struct{ Downloads, GetEverywhere *bool }
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
@@ -3198,9 +3202,13 @@ func (s *server) handleAddonsSet(w http.ResponseWriter, r *http.Request) error {
 	if req.Downloads != nil {
 		a.Downloads = *req.Downloads
 	}
+	if req.GetEverywhere != nil {
+		a.GetEverywhere = *req.GetEverywhere
+	}
 	if err := WriteJSONFile(filepath.Join(s.cfg.state, addonsFile), a, 0o644); err != nil {
 		return err
 	}
+	log.Printf("[addons] downloads %v, get everywhere %v", a.Downloads, a.GetEverywhere)
 	WriteJSON(w, a)
 	return nil
 }

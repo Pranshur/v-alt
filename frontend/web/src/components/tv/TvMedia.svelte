@@ -331,8 +331,8 @@
   // Anime numbers its episodes its own way, so it keeps the panel of choices (TvGet).
   const today = new Date().toISOString().slice(0, 10);
   const getInfo = $derived(page ? page.ext || (infos[page.key]?.id ? infos[page.key] : null) : null);
-  const getsHere = $derived(!!page && !!ui.me?.downloads && !!getInfo && !more?.anime && (page.ext ? !!page.searched : page.kind === "tv"));
-  const animeGet = $derived(!!page?.ext && !!page.searched && !!ui.me?.downloads && !!more?.anime);
+  const getsHere = $derived(!!page && !!ui.me?.downloads && !!getInfo && !more?.anime && (page.ext ? !!page.searched || !!ui.me?.getEverywhere : page.kind === "tv"));
+  const animeGet = $derived(!!page?.ext && (!!page.searched || !!ui.me?.getEverywhere) && !!ui.me?.downloads && !!more?.anime);
   // A series here already: looked for only when the season shown is missing an episode that's out.
   const missingHere = $derived(page && !page.ext && page.kind === "tv"
     ? Object.entries(seasonEps).some(([sn, m]) => m && [...m].some(([n, e]) => e.aired && e.aired <= today && !page.items.some((it) => (it.season || 0) === +sn && it.episode === n))) : false);

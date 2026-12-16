@@ -1648,18 +1648,40 @@ await back(); await sleep(250);
 await back(); await sleep(200);
 await fetch("http://127.0.0.1:8128/api/progress", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:8128", "X-Vault": "1" }, body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", position: 0, duration: 0, device: "vlc" }) });
 // The Downloads add-on: off, none of it shows and its pages say so; on again only after its notice is agreed to.
-await cdp("Page.navigate", { url: BASE + "#/services" }); await until(`!!document.querySelector('[aria-label="Downloads add-on"]')`, "add-on switch");
-await click('[aria-label="Downloads add-on"]'); await sleep(800);
+await cdp("Page.navigate", { url: BASE + "#/mediasettings" }); await until(`!!document.querySelector('[aria-label="Downloads"]')`, "add-on switch");
+await click('[aria-label="Downloads"]'); await sleep(800);
 await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await title("Media"); await sleep(800);
 check(await ev(`!document.querySelector('[aria-label="Find films and series"]')`), "with the Downloads add-on off, Media has no download search");
 await cdp("Page.navigate", { url: BASE + "#/browse" }); await sleep(800);
 check(await ev(`/Downloads is off/.test(document.body.textContent)`), "and its pages say it's an add-on that's off");
-await cdp("Page.navigate", { url: BASE + "#/services" }); await until(`!!document.querySelector('[aria-label="Downloads add-on"]')`, "add-on switch");
-await click('[aria-label="Downloads add-on"]'); await until(`/responsible/.test(document.querySelector('.dialog')?.textContent||"")`, "add-on notice");
+await cdp("Page.navigate", { url: BASE + "#/mediasettings" }); await until(`!!document.querySelector('[aria-label="Downloads"]')`, "add-on switch");
+check(await ev(`!document.querySelector('[aria-label="Get on every title"]') && !/Sites/.test(document.querySelector(".notes").textContent)`), "with Downloads off, Media settings hides Get and Sites");
+await click('[aria-label="Downloads"]'); await until(`/responsible/.test(document.querySelector('.dialog')?.textContent||"")`, "add-on notice");
 check(true, "turning it on first shows what the owner is responsible for");
 await sleep(200); await shot("50-addon-notice");
 await clickText(".dialog button", "I understand"); await sleep(800);
-check(await ev(`document.querySelector('[aria-label="Downloads add-on"]').checked`), "agreeing turns it on");
+check(await ev(`document.querySelector('[aria-label="Downloads"]').checked`), "agreeing turns it on");
+// Media settings: Downloads, Get on every title (off at first), Sites with its count, nightly conversions, lent
+// devices and the two media services, all on one page, reached from the Library's menu.
+await until(`/for films & series/.test(document.body.textContent)`, "sites row");
+check(await ev(`!document.querySelector('[aria-label="Get on every title"]').checked && !!document.querySelector('[aria-label="Convert nightly"]') && /Lent devices/.test(document.body.textContent) && /Film details/.test(document.body.textContent) && /Subtitles/.test(document.body.textContent)`), "Media settings has Get (off), Sites, nightly conversions, lent devices and the media services");
+await sleep(300); await noOverflow("media-settings"); await shot("60-media-settings");
+check(await ev(`(()=>{const c=document.querySelector(".ms-chev svg").getBoundingClientRect(); return c.width<=24 && c.height<=24;})()`), "the Sites row's arrow is icon-sized");
+await ev(`window.scrollTo(0, document.body.scrollHeight)`); await sleep(300); await shot("60b-media-settings-end"); await ev(`window.scrollTo(0, 0)`);
+await click('[aria-label="Get on every title"]'); await sleep(600);
+await cdp("Page.navigate", { url: BASE + "#/library/discover" }); await title("Media");
+await until(`[...document.querySelectorAll(".lib-rail .title-card")].some((c)=>/Test Item One/.test(c.textContent))`, "discover rows", 15000);
+await ev(`[...document.querySelectorAll(".lib-rail .title-card")].find((c)=>/Test Item One/.test(c.textContent)).click()`);
+await until(`!!document.querySelector(".dp .dp-get")`, "Get on a suggestion");
+check(true, "with Get on every title, a suggestion from Discover offers Get too");
+await sleep(400); await shot("61-get-everywhere");
+await back(); await sleep(300);
+await cdp("Page.navigate", { url: BASE + "#/library/mine" }); await until(`!!document.querySelector('[aria-label="Library options"]')`, "library menu button");
+await click('[aria-label="Library options"]'); await until(`!!document.querySelector(".sheet")`, "library menu");
+check(await ev(`[...document.querySelectorAll(".sheet-btn")].some((b)=>/Media settings/.test(b.textContent))`), "the Library's menu opens Media settings");
+await cdp("Page.navigate", { url: BASE + "#/mediasettings" }); await until(`!!document.querySelector('[aria-label="Get on every title"]')`, "get switch");
+await click('[aria-label="Get on every title"]'); await sleep(500);
+check(await ev(`!document.querySelector('[aria-label="Get on every title"]').checked`), "and it turns off again");
 
 // An Android phone's browser is offered the app; iPhones never are.
 const plainUA = await ev(`navigator.userAgent`);

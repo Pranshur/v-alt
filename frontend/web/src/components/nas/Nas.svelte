@@ -1,6 +1,5 @@
 <script>
   import Credits from "../common/Credits.svelte";
-  import ThisPhone from "../common/ThisPhone.svelte";
   import { navigate } from "../../helpers/router.svelte.js";
   import { app, appCan, fromApp } from "../../helpers/app.js";
   import { onMount } from "svelte";
@@ -604,7 +603,6 @@
     </div>
   {/if}
 
-  <ThisPhone />
   <Credits full />
 
 {:else}

@@ -314,6 +314,13 @@ func TestDownloadsAddon(t *testing.T) {
 	if get(h, "/api/sites").Code != http.StatusServiceUnavailable || !strings.Contains(get(h, "/api/me").Body.String(), `"downloads":true`) {
 		t.Error("on, with the add-on not running: V-alt says so, and the app is told it's on")
 	}
+	// Get on every title is its own choice, off until the owner turns it on, and the app is told.
+	if !strings.Contains(get(h, "/api/me").Body.String(), `"getEverywhere":false`) {
+		t.Error("Get on every title should start off")
+	}
+	if w := post(h, "/api/addons", `{"getEverywhere":true}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"downloads":true,"getEverywhere":true`) || !strings.Contains(get(h, "/api/me").Body.String(), `"getEverywhere":true`) {
+		t.Errorf("turning on Get on every title: %d %s", w.Code, w.Body.String())
+	}
 	// Running, the add-on answers its requests, once they've passed Vault's own checks.
 	var mu sync.Mutex
 	var reached []string
