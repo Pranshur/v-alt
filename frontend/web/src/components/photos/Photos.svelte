@@ -58,7 +58,7 @@
     // This grid sits inside the page's own margin, so it adds none of its own.
     const w = width || 360, pad = 0, inner = w;
     const cols = w < 720 ? 2 : Math.max(3, Math.floor(inner / 240)), gap = 10;
-    const cw = Math.floor((inner - gap * (cols - 1)) / cols), ch = Math.round(cw * 0.72) + 50 + gap;
+    const cw = Math.floor((inner - gap * (cols - 1)) / cols), ch = Math.round(cw * 0.75) + 10 + 50 + gap; // 4:3 cover, its stacked edges, name and count
     const out = [];
     for (let i = 0; i < albums.length; i += cols) out.push({ key: "a" + albums[i].path, h: ch, items: albums.slice(i, i + cols), cols, cw, gap, pad });
     return out;

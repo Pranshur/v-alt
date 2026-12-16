@@ -1279,7 +1279,7 @@ check(await ev(`![...document.querySelectorAll(".genre-grid button")].some((b)=>
 await clickText(".genre-sheet button", "Clear"); await click('.genre-sheet [aria-label="Close"]');
 await clickText('[aria-label="What to show"] button', "All");
 await until(`[...document.querySelectorAll(".lib-row-title")].some((h)=>h.textContent==="Popular films")`, "genres cleared");
-await ev(`[...document.querySelectorAll(".lib-rail .title-card")].find((c)=>/Test Item One/.test(c.textContent)).click()`);
+await until(`[...document.querySelectorAll(".lib-rail .title-card")].some((c)=>/Test Item One/.test(c.textContent))`, "its card"); await ev(`[...document.querySelectorAll(".lib-rail .title-card")].find((c)=>/Test Item One/.test(c.textContent)).click()`);
 await until(`/Test Item One/.test(document.querySelector(".dp h2")?.textContent||"")`, "discover title");
 await sleep(500); await noOverflow("discover-title"); await shot("47d-discover-title");
 // A suggestion has no Get; the same title searched for does. Get finds its downloads and shows them right there,
@@ -1674,7 +1674,7 @@ await ev(`window.scrollTo(0, document.body.scrollHeight)`); await sleep(300); aw
 await click('[aria-label="Get on every title"]'); await sleep(600);
 await cdp("Page.navigate", { url: BASE + "#/library/discover" }); await title("Media");
 await until(`[...document.querySelectorAll(".lib-rail .title-card")].some((c)=>/Test Item One/.test(c.textContent))`, "discover rows", 15000);
-await ev(`[...document.querySelectorAll(".lib-rail .title-card")].find((c)=>/Test Item One/.test(c.textContent)).click()`);
+await until(`[...document.querySelectorAll(".lib-rail .title-card")].some((c)=>/Test Item One/.test(c.textContent))`, "its card"); await ev(`[...document.querySelectorAll(".lib-rail .title-card")].find((c)=>/Test Item One/.test(c.textContent)).click()`);
 await until(`!!document.querySelector(".dp .dp-get")`, "Get on a suggestion");
 check(true, "with Get on every title, a suggestion from Discover offers Get too");
 await sleep(400); await shot("61-get-everywhere");
@@ -1864,6 +1864,13 @@ await until(`!!document.querySelector(".tp-album")`, "photo albums", 6000).catch
 check(await ev(`document.querySelector(".tp-head h1")?.textContent==="Albums" && !!document.querySelector(".tp-album .tp-cover img") && /\\d+ photos?/.test(document.querySelector(".tp-count")?.textContent||"") && [...document.querySelectorAll(".tp-btn")].map((b)=>b.textContent.trim()).join(",")==="Slideshow,Shuffle,By date"`), "Photos opens on albums, each a cover, a name and a count, under Slideshow, Shuffle and By date");
 await tvKey("ArrowDown", 40); await sleep(200);
 check(await ev(`document.querySelector(".tp-album.tv-focus")===document.querySelector(".tp-album")`), "down reaches the first album");
+{ // the album wall as a TV sees it (a picture only: the TV's tint reaches past the edges on purpose)
+  const w = await ev("innerWidth"), h = await ev("innerHeight");
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }); await sleep(700);
+  check(await ev(`[...document.querySelectorAll(".tp-cover img")].every((i)=>getComputedStyle(i).opacity==="1") && !!document.querySelector(".tp-stack:not(.one)")`), "each album shows its key photo, with the rest stacked behind");
+  writeFileSync(join(shots, "91-tv-albums.png"), Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+}
 await tvKey("Enter", 13); await sleep(600);
 check(await ev(`!!document.querySelector(".tp-photo.tv-focus img") && document.querySelector(".tp-head h1")?.textContent!=="Albums"`), "OK opens the album: its photos, the first in focus");
 await tvKey("Enter", 13); await sleep(500);

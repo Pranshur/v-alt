@@ -243,13 +243,14 @@ button.readout:hover { color: var(--accent); }
 .fcard { position: relative; min-width: 0; }
 .fcard-open { position: relative; display: block; width: 100%; text-align: left; transition: transform .35s var(--spring); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fcard-open:active { transform: scale(.96); }
-.mosaic { position: relative; display: grid; aspect-ratio: 1 / .78; gap: 2px; background: var(--panel); border-radius: 20px; overflow: hidden; box-shadow: var(--sheen); }
-.mosaic.n2 { grid-template-columns: 1fr 1fr; }
-.mosaic.n3, .mosaic.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
-.mosaic.n3 img:first-child { grid-row: span 2; }
-/* If a thumbnail couldn't be made, its neighbour fills the gap. */
-.mosaic.n4 img:nth-child(3):last-child { grid-column: span 2; }
-.mosaic img { width: 100%; height: 100%; min-height: 0; object-fit: cover; display: block; -webkit-user-drag: none; }
+.cover { position: relative; display: block; padding-top: 10px; }
+.cover.stack::before, .cover.stack::after { content: ""; position: absolute; left: 7%; right: 7%; top: 5px; height: 20px; border-radius: 14px 14px 0 0; background: rgba(255, 255, 255, .16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08); transition: transform .45s var(--spring); }
+.cover.stack::before { left: 14%; right: 14%; top: 0; background: rgba(255, 255, 255, .08); }
+.mosaic { position: relative; z-index: 1; display: block; aspect-ratio: 4 / 3; background: linear-gradient(160deg, #26262a, #161618); border-radius: 20px; overflow: hidden; box-shadow: var(--sheen), 0 10px 24px -12px rgba(0, 0, 0, .7); }
+.mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; opacity: 0; transform: scale(1.04); transition: opacity .5s var(--ease), transform .9s var(--ease); }
+.mosaic img.in { opacity: 1; transform: none; }
+.mosaic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .12); pointer-events: none; }
+@media (hover: hover) { .fcard-open:hover .mosaic img.in { transform: scale(1.035); } .fcard-open:hover .cover.stack::after { transform: translateY(-2px); } .fcard-open:hover .cover.stack::before { transform: translateY(-4px); } }
 .fcard.on .mosaic { box-shadow: 0 0 0 3px var(--accent); }
 .fcard.on .mosaic img { filter: brightness(.7); }
 .fglyph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent); background: linear-gradient(160deg, #2c2c2e, #1c1c1e); }

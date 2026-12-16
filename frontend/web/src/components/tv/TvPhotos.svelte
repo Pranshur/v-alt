@@ -51,7 +51,9 @@
     }
     return [...out, ...months.values()];
   });
-  // Three photos for an album's cover, spread through it.
+  // An album's cover: its first photo, with edges stacked behind when it holds more (as on the phone).
+  // A photo fades in once it's there (at once if it already was).
+  const fadeIn = (img) => { const on = () => img.classList.add("in"); if (img.complete && img.naturalWidth) on(); else img.addEventListener("load", on, { once: true }); };
   const cover = (items) => (items.length < 3 ? [items[0]] : [items[0], items[Math.floor(items.length / 2)], items.at(-1)]);
 
   // The grid: albums four across; an album's photos six across.
@@ -172,8 +174,8 @@
             {:else}
               {@const pics = cover(x.items)}
               <div class="tp-album" class:tv-focus={at === i} style:grid-row={r + 1} style:grid-column={(i % COLS) + 1}>
-                <div class="tp-cover tv-sheen" class:one={pics.length === 1}>
-                  {#each pics as p (p.path)}<img src={thumbURL(p.path, p.mtime)} alt="" loading="lazy" />{/each}
+                <div class="tp-stack" class:one={x.items.length === 1}>
+                  <div class="tp-cover tv-sheen"><img src={thumbURL(pics[0].path, pics[0].mtime)} alt="" loading="lazy" {@attach fadeIn} /></div>
                 </div>
                 <p class="tp-name">{x.name}</p>
                 <p class="tp-count">{x.items.length} {x.items.length === 1 ? "photo" : "photos"}</p>
@@ -220,13 +222,16 @@
   .tp-grid-wrap::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 8vh; background: linear-gradient(rgba(0, 0, 0, 0), #000); pointer-events: none; z-index: 3; }
   .tp-grid { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 2vw; row-gap: 0; grid-auto-rows: 22.6vw; transition: transform .4s var(--tv-ease); }
   .tp-grid.photos { grid-template-columns: repeat(6, 1fr); column-gap: 1.2vw; grid-auto-rows: 12.2vw; }
-  /* An album: three of its photos as one cover, the first large. */
-  .tp-cover { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: 1fr 1fr; gap: .25vw; aspect-ratio: 4 / 3; border-radius: 1vw; overflow: hidden; background: #1c1c1e;
+  /* An album: its first photo as the cover, the rest as edges stacked behind it. */
+  .tp-stack { position: relative; padding-top: 1.1vw; }
+  .tp-stack:not(.one)::before, .tp-stack:not(.one)::after { content: ""; position: absolute; left: 7%; right: 7%; top: .55vw; height: 2vw; border-radius: .8vw .8vw 0 0; background: rgba(255, 255, 255, .1); transition: transform var(--tv-quick) var(--tv-ease); }
+  .tp-stack:not(.one)::before { left: 14%; right: 14%; top: 0; background: rgba(255, 255, 255, .05); }
+  .active .tp-album.tv-focus .tp-stack::after { transform: translate3d(0, -.5vw, 0); }
+  .active .tp-album.tv-focus .tp-stack::before { transform: translate3d(0, -1vw, 0); }
+  .tp-cover { position: relative; z-index: 1; aspect-ratio: 4 / 3; border-radius: 1vw; overflow: hidden; background: linear-gradient(160deg, #26262a, #161618);
     transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick); }
-  .tp-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .tp-cover img:first-child { grid-row: span 2; }
-  .tp-cover.one { grid-template-columns: 1fr; grid-template-rows: 1fr; }
-  .tp-cover.one img:first-child { grid-row: auto; }
+  .tp-cover img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .6s var(--tv-ease); }
+  .tp-cover img:global(.in) { opacity: 1; } /* set by fadeIn, so Svelte can't see it in the markup */
   .active .tp-album.tv-focus .tp-cover { transform: scale(1.07); box-shadow: var(--tv-ring), var(--tv-lift); }
   .tp-name { margin: 2.2vh .2vw 0; font-size: var(--tv-body); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, .8); transition: transform var(--tv-quick) var(--tv-ease), color .2s; }
   .tp-count { margin: .4vh .2vw 0; font-size: var(--tv-small); color: rgba(255, 255, 255, .5); transition: transform var(--tv-quick) var(--tv-ease); }

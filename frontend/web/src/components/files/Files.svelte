@@ -61,7 +61,7 @@
       const cols = w < 720 ? 2 : Math.max(3, Math.floor(inner / 240));
       const gap = 10;
       const cw = Math.floor((inner - gap * (cols - 1)) / cols);
-      const ch = Math.round(cw * 0.72) + 50 + gap;
+      const ch = Math.round(cw * 0.75) + 10 + 50 + gap; // 4:3 cover, its stacked edges, name and count
       for (let i = 0; i < cardList.length; i += cols) out.push({ key: "c" + cardList[i].path, h: ch, kind: "cards", items: cardList.slice(i, i + cols), cols, cw, gap, pad });
     }
     const tiles = (id, label, list) => {
