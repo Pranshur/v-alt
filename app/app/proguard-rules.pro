@@ -5,4 +5,4 @@
 # The page calls the bridge's methods by name.
 -keepclassmembers class io.github.pranshur.valt.MainActivity$Bridge { @android.webkit.JavascriptInterface <methods>; }
 # Google Cast finds its options class by name, from the manifest.
--keep class io.github.pranshur.valt.CastOptions { *; }
+-keep class io.github.pranshur.valt.MainActivity$CastOptions { *; }

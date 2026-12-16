@@ -17,8 +17,13 @@
   - `home.go`: `vault home`, lights and infrared remotes. `links.go`: `vault links`, the share-link server.
   - `server_test.go`: every test.
 - `frontend/web/`: the Svelte interface, built into `backend/web/` and compiled into the program.
-- `app/`: the Android app (a WebView shell with its own libVLC player, Cast and offline downloads).
-- `vault-downloads/`: the optional Downloads add-on. `mac-helper/`: an optional helper that lets a Mac convert films
+- `app/`: the Android app, in four files under `app/app/src/main/java/io/github/pranshur/valt/`:
+  `MainActivity.java` (the shell around V-alt's pages, its bridge, updates, notifications, About, Cast options),
+  `PlayerActivity.java` (the libVLC player and casting), `Downloads.java` (films kept on the phone, their screen and
+  the service that fetches them) and `Lending.java` (a device lent to the NAS to convert films). Logs go to logcat
+  under `valt`, `valt-player`, `valt-downloads` and `valt-lend`.
+- `vault-downloads/`: the optional Downloads add-on (`main.go`: start-up, routes, sites, search; `torrents.go`: the
+  download client and finished downloads). `mac-helper/`: an optional helper that lets a Mac convert films
   for older Chromecast devices on the home network.
 
 State lives in `/var/lib/vault` on the SD card, so the NAS page still works when the drive is missing.

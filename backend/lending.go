@@ -835,7 +835,7 @@ func (s *server) handleHelperJoin(w http.ResponseWriter, r *http.Request) error 
 	if s.life != nil {
 		helperPortOnce.Do(func() { go s.listenHelpers(s.life) })
 	}
-	log.Printf("[helperJoin] a device was lent to the NAS: %s", l.Device)
+	log.Printf("[helper] a device was lent to the NAS: %s", l.Device)
 	WriteJSON(w, map[string]any{"id": l.ID, "key": key, "lan": lan})
 	return nil
 }

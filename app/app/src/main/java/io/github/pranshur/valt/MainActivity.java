@@ -1,13 +1,31 @@
 package io.github.pranshur.valt;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.Settings;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
@@ -21,16 +39,36 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
-
+import com.google.android.gms.cast.CastMediaControlIntent;
+import com.google.android.gms.cast.framework.CastOptions.Builder;
+import com.google.android.gms.cast.framework.OptionsProvider;
+import com.google.android.gms.cast.framework.SessionProvider;
+import com.google.android.gms.cast.framework.media.CastMediaOptions;
+import com.google.android.gms.cast.framework.media.NotificationOptions;
+import io.github.pranshur.valt.Downloads.DownloadsActivity;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.lang.ref.WeakReference;
+
 
 /**
  * Vault, as on the web: the NAS's own pages, so every update to them is here at once. What the app adds is the
  * player: films and episodes play in VLC, built in, which plays every kind of file on the phone itself.
  */
 public class MainActivity extends Activity implements Downloads.Listener {
+    static final String TAG = "valt";
     private static final int PICK_FILES = 1, ASK_NOTICES = 2;
     // The player reports how far someone got here, for the page to keep.
     static WeakReference<MainActivity> current = new WeakReference<>(null);
@@ -115,10 +153,12 @@ public class MainActivity extends Activity implements Downloads.Listener {
                 // V-alt reached: places watched offline go to it, and anything new to say is said.
                 if (url != null && url.startsWith(home)) {
                     Downloads.sync(MainActivity.this);
+                    // The notices job is scheduled again while it's on, in case an update renamed what it runs.
+                    if (NoticeJob.enabled(MainActivity.this)) NoticeJob.set(MainActivity.this, true);
                     new Thread(() -> NoticeJob.check(MainActivity.this)).start();
                     new Thread(() -> {
-                        Lender.ensure(MainActivity.this);
-                        runOnUiThread(() -> { if (!isFinishing()) Lender.askToRun(MainActivity.this); });
+                        Lending.ensure(MainActivity.this);
+                        runOnUiThread(() -> { if (!isFinishing()) Lending.askToRun(MainActivity.this); });
                     }).start();
                 }
             }
@@ -447,7 +487,8 @@ public class MainActivity extends Activity implements Downloads.Listener {
             runOnUiThread(() -> {
                 if (text == null || text.isEmpty()) { setup(null); return; }
                 String url = serverFrom(text);
-                if (url == null) { setup("That doesn't look like a V-alt address."); return; }
+                if (url == null) { Log.w(TAG, "[connect] not a V-alt address"); setup("That doesn't look like a V-alt address."); return; }
+                Log.i(TAG, "[connect] " + url);
                 useServer(url);
                 web.loadUrl(startPage());
             });
@@ -462,6 +503,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
                 if (!ours(o.optString("subtitleUrl", ""))) o.put("subtitleUrl", "");
                 Downloads.add(MainActivity.this, o);
             } catch (Exception e) {
+                Log.w(TAG, "[download] refused: " + e);
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "That can't be downloaded.", Toast.LENGTH_SHORT).show());
             }
         }
@@ -488,11 +530,11 @@ public class MainActivity extends Activity implements Downloads.Listener {
         @JavascriptInterface
         public String lending() {
             try {
-                return new org.json.JSONObject().put("joined", Lender.joined(MainActivity.this))
-                        .put("id", Lender.prefs(MainActivity.this).getString("id", ""))
-                        .put("battery", Lender.minBattery(MainActivity.this))
-                        .put("slow", Lender.slowMbps(MainActivity.this))
-                        .put("hasBattery", Lender.hasBattery(MainActivity.this)).toString();
+                return new org.json.JSONObject().put("joined", Lending.joined(MainActivity.this))
+                        .put("id", Lending.prefs(MainActivity.this).getString("id", ""))
+                        .put("battery", Lending.minBattery(MainActivity.this))
+                        .put("slow", Lending.slowMbps(MainActivity.this))
+                        .put("hasBattery", Lending.hasBattery(MainActivity.this)).toString();
             } catch (org.json.JSONException e) {
                 return "{}";
             }
@@ -500,13 +542,15 @@ public class MainActivity extends Activity implements Downloads.Listener {
 
         @JavascriptInterface
         public void setLendBattery(int pct) {
-            Lender.setMinBattery(MainActivity.this, pct);
+            Log.i(TAG, "[lending] lowest battery " + pct + "%");
+            Lending.setMinBattery(MainActivity.this, pct);
         }
 
         /** The speed (Mbit/s, 1 to 1.5) below which fetching or sending a film waits. */
         @JavascriptInterface
         public void setLendSlow(float mbps) {
-            Lender.setSlowMbps(MainActivity.this, mbps);
+            Log.i(TAG, "[lending] slowest network " + mbps + " Mbit/s");
+            Lending.setSlowMbps(MainActivity.this, mbps);
         }
 
         /** V-alt's notifications as the phone's own: "on", "off" or "blocked". */
@@ -521,6 +565,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
 
         @JavascriptInterface
         public void setNotices(boolean on) {
+            Log.i(TAG, "[notices] turned " + (on ? "on" : "off"));
             runOnUiThread(() -> {
                 if (!on) { NoticeJob.set(MainActivity.this, false); return; }
                 if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -539,6 +584,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
             if (!ours(url)) return;
             // A 32-bit device (many TVs) gets the APK made for it.
             String apk = arm64() ? url : url.replace("/vault.apk", "/vault-armv7.apk");
+            Log.i(TAG, "[update] fetching " + apk);
             runOnUiThread(() -> {
                 updateAsked = true;
                 Updater.start(MainActivity.this, apk, MainActivity.this::updateSaid);
@@ -604,6 +650,435 @@ public class MainActivity extends Activity implements Downloads.Listener {
             if (url == null || url.isEmpty()) return true;
             Uri u = Uri.parse(url);
             return secure(u.getScheme()) && host.equals(u.getHost());
+        }
+    }
+
+    /** About the app: its licence and source, and the libraries it's built with and theirs (libVLC's LGPL among them).
+     *  All of it is inside the app, so it opens without the NAS; links out open in the browser. */
+    public static class AboutActivity extends Activity {
+        private WebView web;
+
+        @Override
+        protected void onCreate(Bundle saved) {
+            super.onCreate(saved);
+            web = new WebView(this);
+            web.setBackgroundColor(0xFF000000);
+            web.getSettings().setJavaScriptEnabled(false);
+            web.getSettings().setAllowFileAccess(false); // the app's own assets are still readable; nothing else is
+            web.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                    Uri u = r.getUrl();
+                    String p = u.getPath();
+                    if ("file".equals(u.getScheme()) && p != null && p.startsWith("/android_asset/")) {
+                        if (p.endsWith(".txt")) showText(p.substring("/android_asset/".length()));
+                        return true;
+                    }
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, u));
+                    } catch (Exception ignored) {
+                    }
+                    return true;
+                }
+            });
+            setContentView(web);
+            web.loadUrl("file:///android_asset/about.html");
+        }
+
+        // A licence's full text, white on black like the rest; Back returns to the list.
+        private void showText(String asset) {
+            String text;
+            try (java.io.InputStream in = getAssets().open(asset)) {
+                text = new String(IO.readAll(in), java.nio.charset.StandardCharsets.UTF_8);
+            } catch (java.io.IOException e) {
+                return;
+            }
+            String safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            web.loadDataWithBaseURL("file:///android_asset/", "<!doctype html><meta name=viewport content='width=device-width'>"
+                    + "<body style='margin:0;padding:16px;background:#000;color:#e5e5ea'><pre style='white-space:pre-wrap;"
+                    + "font:12px/1.45 monospace'>" + safe + "</pre>", "text/html", "utf-8", null);
+            reading = true;
+        }
+
+        private boolean reading;
+
+        @Override
+        public void onBackPressed() {
+            if (reading) {
+                reading = false;
+                web.loadUrl("file:///android_asset/about.html");
+            } else {
+                super.onBackPressed();
+            }
+        }
+    }
+
+    /**
+     * Casting the way Chromecast devices and Google TVs mean it: the TV is given the film's address on V-alt and plays it
+     * itself, so the phone is only a remote. Closing the app, or the phone's screen going off, leaves the film playing;
+     * its controls stay in the notifications and on the lock screen.
+     */
+    public static class CastOptions implements OptionsProvider {
+        @Override
+        public com.google.android.gms.cast.framework.CastOptions getCastOptions(Context c) {
+            NotificationOptions note = new NotificationOptions.Builder()
+                    .setTargetActivityClassName(PlayerActivity.class.getName())
+                    .build();
+            return new Builder()
+                    .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
+                    .setCastMediaOptions(new CastMediaOptions.Builder().setNotificationOptions(note).setExpandedControllerActivityClassName(PlayerActivity.class.getName()).build())
+                    .setStopReceiverApplicationWhenEndingSession(true)
+                    .build();
+        }
+
+        @Override
+        public List<SessionProvider> getAdditionalSessionProviders(Context c) { return null; }
+    }
+
+    /**
+     * Updates the app from the NAS, inside the app: the new version is downloaded, then handed to Android's installer.
+     * Android asks once for V-alt to be allowed to install apps, and confirms the first update; from then on (Android 12
+     * and newer) V-alt updates itself with no questions, as it's the one that installed itself.
+     */
+    public static final class Updater {
+        /** How it's going, for the page: "downloading" with a percentage, "allow", "installing" or "failed". */
+        interface Progress { void said(String state, int pct); }
+
+        private static volatile boolean busy;
+        // An install handed to Android and not yet answered: never a second one meanwhile (each would ask again).
+        private static volatile boolean installing;
+        // Sent to Settings to allow installing apps: tried once more on coming back, and only then.
+        private static volatile boolean needsAllow;
+
+        private Updater() { }
+
+        static File file(Context c) { return new File(c.getCacheDir(), "update.apk"); }
+
+        /** Downloads the new version and installs it. */
+        static void start(Activity a, String url, Progress p) {
+            if (busy) return;
+            busy = true;
+            new Thread(() -> {
+                try {
+                    download(url, file(a), p);
+                    a.runOnUiThread(() -> install(a, p));
+                } catch (Exception e) {
+                    Log.w(TAG, "[update] download failed: " + e);
+                    p.said("failed", 0);
+                } finally {
+                    busy = false;
+                }
+            }, "valt-update").start();
+        }
+
+        private static void download(String url, File to, Progress p) throws Exception {
+            HttpURLConnection h = VaultApi.open(url, 15000, 30000);
+            try (OutputStream out = new FileOutputStream(to)) {
+                if (h.getResponseCode() != 200) throw new Exception("HTTP " + h.getResponseCode());
+                long total = h.getContentLengthLong(), got = 0, told = 0;
+                InputStream in = h.getInputStream();
+                byte[] buf = new byte[128 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                    got += n;
+                    long now = System.currentTimeMillis();
+                    if (now - told > 250) {
+                        told = now;
+                        p.said("downloading", total > 0 ? (int) (got * 100 / total) : 0);
+                    }
+                }
+            } finally {
+                h.disconnect();
+            }
+            p.said("downloading", 100);
+        }
+
+        /** Installs what's been downloaded; first, if needed, asks for V-alt to be allowed to install apps. */
+        static void install(Activity a, Progress p) {
+            File f = file(a);
+            if (!f.exists()) { p.said("failed", 0); return; }
+            if (installing) return;
+            if (!a.getPackageManager().canRequestPackageInstalls()) {
+                needsAllow = true;
+                p.said("allow", 0);
+                a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
+                return; // MainActivity tries again when it's back in front
+            }
+            p.said("installing", 100);
+            installing = true;
+            try {
+                PackageInstaller pi = a.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(a.getPackageName());
+                if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                int id = pi.createSession(params);
+                try (PackageInstaller.Session s = pi.openSession(id)) {
+                    try (InputStream in = new FileInputStream(f); OutputStream out = s.openWrite("valt.apk", 0, f.length())) {
+                        IO.copy(in, out);
+                        s.fsync(out);
+                    }
+                    Intent done = new Intent(a, Done.class).setPackage(a.getPackageName());
+                    PendingIntent pending = PendingIntent.getBroadcast(a, id, done, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+                    s.commit(pending.getIntentSender());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "[update] install couldn't start: " + e);
+                installing = false;
+                p.said("failed", 0);
+            }
+        }
+
+        /** Whether an update is waiting on permission to install apps, just granted: coming back from Settings carries on. */
+        static boolean resumeAfterAllow(Context c) {
+            if (!needsAllow || busy || installing || !file(c).exists() || !c.getPackageManager().canRequestPackageInstalls()) return false;
+            needsAllow = false;
+            return true;
+        }
+
+        /** Android's answer: it may want the first update confirmed; otherwise it's done (and the app restarts). */
+        public static class Done extends BroadcastReceiver {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                Log.i(TAG, "[update] Android says " + status + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+                if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) installing = false;
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm != null) c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } else if (status == PackageInstaller.STATUS_SUCCESS) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file(c).delete();
+                } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                    Toast.makeText(c, "The update couldn't be installed.", Toast.LENGTH_LONG).show();
+                }
+            }
+        }
+    }
+
+    /** The app's way of asking V-alt something: every request to the NAS goes through here, each with its own time
+     *  limits, V-alt's headers on anything that changes something (as its own pages send them), and the connection
+     *  always closed afterwards. Call it off the main thread. */
+    public static final class VaultApi {
+        private VaultApi() { }
+
+        /** V-alt's answer to a change: its status and what it said (its error, when it refused). */
+        static final class Answer {
+            final int code;
+            final String body;
+
+            Answer(int code, String body) { this.code = code; this.body = body; }
+
+            boolean ok() { return code >= 200 && code < 300; }
+
+            /** What V-alt said when it refused, or otherwise when it said nothing readable. */
+            String why(String otherwise) {
+                try {
+                    String e = new org.json.JSONObject(body).optString("error");
+                    return e.isEmpty() ? otherwise : e;
+                } catch (Exception ex) {
+                    return otherwise;
+                }
+            }
+        }
+
+        /** V-alt answered, and said no (anything but 200): unlike the NAS being away, asking again won't change it. */
+        static final class Refused extends IOException {
+            final int code;
+
+            Refused(int code) { super("HTTP " + code); this.code = code; }
+        }
+
+        /** One look at a job on the NAS: null while it's still going, else how it ended. */
+        interface Step<T> { T ask() throws Exception; }
+
+        /** Waits on a job on the NAS by V-alt's own pages' rules: asks every everyMs until step answers, and returns that.
+         *  While the NAS can't be reached it keeps asking; anything else going wrong (V-alt refusing, say) ends it. After
+         *  withinMs it gives up with a TimeoutException, so nothing waits for ever; once stop says so, with an
+         *  InterruptedException. Call it off the main thread. */
+        static <T> T waitFor(Step<T> step, long everyMs, long withinMs, java.util.function.BooleanSupplier stop) throws Exception {
+            for (long asked = 0; ; asked += everyMs) {
+                if (asked >= withinMs) throw new java.util.concurrent.TimeoutException("Taking too long.");
+                Thread.sleep(everyMs);
+                if (stop.getAsBoolean()) throw new InterruptedException();
+                try {
+                    T done = step.ask();
+                    if (done != null) return done;
+                } catch (Refused r) {
+                    throw r;
+                } catch (IOException away) {
+                    // The NAS is away for now (Wi-Fi changing, a restart): asked again next time.
+                }
+            }
+        }
+
+        /** Reads url; anything but 200 is an IOException. */
+        static byte[] getBytes(String url, int connectMs, int readMs) throws IOException {
+            HttpURLConnection c = open(url, connectMs, readMs);
+            try {
+                if (c.getResponseCode() != 200) throw new Refused(c.getResponseCode());
+                try (InputStream in = c.getInputStream()) { return IO.readAll(in); }
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        static String get(String url, int connectMs, int readMs) throws IOException {
+            return new String(getBytes(url, connectMs, readMs), StandardCharsets.UTF_8);
+        }
+
+        /** POSTs json to url, with the headers V-alt asks of a change. */
+        static Answer post(String url, String json, int connectMs, int readMs) throws IOException {
+            URL u = new URL(url);
+            HttpURLConnection h = open(url, connectMs, readMs);
+            try {
+                h.setRequestMethod("POST");
+                h.setDoOutput(true);
+                h.setRequestProperty("Content-Type", "application/json");
+                h.setRequestProperty("X-Vault", "1");
+                h.setRequestProperty("Origin", u.getProtocol() + "://" + u.getAuthority());
+                try (OutputStream out = h.getOutputStream()) { out.write(json.getBytes(StandardCharsets.UTF_8)); }
+                int code = h.getResponseCode();
+                InputStream in = code < 400 ? h.getInputStream() : h.getErrorStream();
+                String body = "";
+                if (in != null) try (InputStream i = in) { body = new String(IO.readAll(i), StandardCharsets.UTF_8); }
+                return new Answer(code, body);
+            } finally {
+                h.disconnect();
+            }
+        }
+
+        /** A POST to base + path that's done with once sent, for syncing in the background: whether V-alt took it. A
+         *  refusal that will never change (the film is gone, say) counts as taken, so it isn't sent again and again. Not for
+         *  anything someone is waiting on: they're told what V-alt said (post, Answer.why). */
+        static boolean postTaken(String base, String path, String json) {
+            if (base == null || base.isEmpty()) return false;
+            try {
+                int code = post(base + path, json, 8000, 15000).code;
+                return code >= 200 && code < 300 || code == 400 || code == 404;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        /** A connection to read as it comes (a download): the caller reads it and disconnects it. */
+        static HttpURLConnection open(String url, int connectMs, int readMs) throws IOException {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(connectMs);
+            c.setReadTimeout(readMs);
+            return c;
+        }
+    }
+
+    /**
+     * V-alt's notifications, as Android ones: the web app's push doesn't reach inside the app, so the app asks V-alt
+     * for anything new every quarter of an hour (as often as Android lets an app look in the background) and whenever
+     * it's opened, and shows what's new: a download finished, the drive needs a look.
+     */
+    public static class NoticeJob extends JobService {
+        private static final int JOB = 11;
+        private static final String CHANNEL = "notices", CHANNEL_ALERTS = "alerts";
+
+        static boolean enabled(Context c) {
+            return c.getSharedPreferences("valt", MODE_PRIVATE).getBoolean("notices", false)
+                    && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        /** Turns them on or off; on, it starts from what's there now rather than everything ever said. */
+        static void set(Context c, boolean on) {
+            SharedPreferences p = c.getSharedPreferences("valt", MODE_PRIVATE);
+            p.edit().putBoolean("notices", on).apply();
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (!on) { js.cancel(JOB); return; }
+            if (p.getLong("noticeSeen", 0) == 0) p.edit().putLong("noticeSeen", System.currentTimeMillis() / 1000).apply();
+            js.schedule(new JobInfo.Builder(JOB, new ComponentName(c, NoticeJob.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(15 * 60 * 1000L)
+                    .setPersisted(true)
+                    .build());
+        }
+
+        @Override
+        public boolean onStartJob(JobParameters params) {
+            new Thread(() -> {
+                check(this);
+                Downloads.sync(this);
+                jobFinished(params, false);
+            }).start();
+            return true;
+        }
+
+        @Override
+        public boolean onStopJob(JobParameters params) { return true; }
+
+        /** Asks V-alt for anything new and shows it. */
+        static void check(Context c) {
+            if (!enabled(c)) return;
+            SharedPreferences p = c.getSharedPreferences("valt", MODE_PRIVATE);
+            String base = p.getString("server", BuildConfig.VAULT_URL);
+            if (base == null || base.isEmpty()) return;
+            try {
+                String body = VaultApi.get(base + "api/notifications", 8000, 15000);
+                JSONArray items = new JSONObject(body).optJSONArray("items");
+                if (items == null) return;
+                long seen = p.getLong("noticeSeen", 0), newest = seen;
+                NotificationManager nm = c.getSystemService(NotificationManager.class);
+                channels(nm);
+                // Oldest of the new first, so they stack in order.
+                for (int i = items.length() - 1; i >= 0; i--) {
+                    JSONObject n = items.getJSONObject(i);
+                    long t = n.optLong("time");
+                    if (t <= seen) continue;
+                    newest = Math.max(newest, t);
+                    String link = n.optString("link", "");
+                    Intent open = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW)
+                            .setData(Uri.parse(link.isEmpty() ? base : base + link.replaceFirst("^/", "")));
+                    boolean alert = "alert".equals(n.optString("kind"));
+                    Notification.Builder b = new Notification.Builder(c, alert ? CHANNEL_ALERTS : CHANNEL)
+                            .setSmallIcon(R.drawable.ic_bell)
+                            .setContentTitle(n.optString("title"))
+                            .setContentText(n.optString("body"))
+                            .setStyle(new Notification.BigTextStyle().bigText(n.optString("body")))
+                            .setAutoCancel(true)
+                            .setWhen(t * 1000)
+                            .setShowWhen(true)
+                            .setContentIntent(PendingIntent.getActivity(c, n.optString("id").hashCode(), open, PendingIntent.FLAG_IMMUTABLE));
+                    nm.notify(n.optString("id").hashCode(), b.build());
+                    Log.i(TAG, "[notices] shown: " + n.optString("title"));
+                }
+                p.edit().putLong("noticeSeen", newest).apply();
+            } catch (Exception e) {
+                // Not reachable now (Tailscale off): asked again next time.
+                Log.i(TAG, "[notices] V-alt not reachable: " + e);
+            }
+        }
+
+        private static void channels(NotificationManager nm) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT));
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_ALERTS, "NAS alerts", NotificationManager.IMPORTANCE_HIGH));
+        }
+    }
+
+    /** Reading and copying streams the way every Android from 8 on can (InputStream's own readAllBytes and transferTo
+     *  only exist from Android 13, and crash older phones and most TVs). */
+    public static final class IO {
+        private IO() { }
+
+        static byte[] readAll(InputStream in) throws IOException {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            copy(in, out);
+            return out.toByteArray();
+        }
+
+        static long copy(InputStream in, OutputStream out) throws IOException {
+            byte[] buf = new byte[64 * 1024];
+            long total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            return total;
         }
     }
 }
