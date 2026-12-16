@@ -24,6 +24,8 @@
       ["#/services", "link", "Remote access", "Reach the NAS away from home"],
     ]],
   ].filter(Boolean).map(([t, rows]) => [t, rows.filter(Boolean)]));
+  // Each row's tile in its own colour, as in the phone's own settings.
+  const HUES = { lock: 265, bell: 0, video: 225, drive: 150, users: 200, copy: 30, link: 190, globe: 190 };
 </script>
 
 <header class="top">
@@ -36,7 +38,7 @@
   <div class="notes">
     {#each rows as [href, icon, name, what] (href)}
       <a class="note-item st-row" {href}>
-        <span class="person-badge share-badge"><Icon name={icon} /></span>
+        <span class="share-badge tint" style:--hue={HUES[icon] ?? 220}><Icon name={icon} /></span>
         <span class="note-text"><span class="note-title">{name}</span><span class="note-body">{what}</span></span>
         <span class="st-go"><Icon name="next" /></span>
       </a>

@@ -311,14 +311,14 @@ await cdp("Page.navigate", { url: BASE });
 console.log("\n-- Grid home --");
 await until(`document.querySelectorAll('.fcard').length===3`, "folders appear as a grid by default");
 check(true, "folders show as cards in grid view");
-await until(`/free/.test(document.querySelector('.readout')?.textContent||'') && /OK|alert/.test(document.querySelector('.readout').textContent)`, "readings");
+await until(`/free/.test(document.querySelector('.readout')?.textContent||'') && /all good|alert/.test(document.querySelector('.readout').textContent)`, "readings");
 check(true, "storage and live readings fit one line");
 check(!(await ev(`!!document.querySelector('.recent')`)), "no Recent panel");
 await ev("Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})))"); // measured after the page has slid into place
 const barH = await ev(`document.querySelector('.top').getBoundingClientRect().height`);
-check(barH <= 56, "the top bar stays slim", `${barH}px`);
+check(barH <= 70, "the top bar stays slim, its large title included", `${barH}px`);
 const firstCard = await ev(`document.querySelector('.fcard').getBoundingClientRect().top`);
-check(firstCard <= 130, "content starts right under the bar and the search bar", `${firstCard}px`);
+check(firstCard <= 150, "content starts right under the bar and the search bar", `${firstCard}px`);
 await sleep(900);
 await until(`document.querySelectorAll('.fcard img').length>=1`, "mosaic");
 await noOverflow("grid home"); await sleep(700); await shot("00-home");
@@ -454,7 +454,7 @@ await setView("List");
 console.log("\n-- Tabs --");
 await clickText(".nav button", "Gallery"); await title("Gallery");
 await until(`[...document.querySelectorAll('.fcard-open')].some(b=>b.getAttribute('aria-label')==='Trip')`, "album covers");
-check(await ev(`(()=>{const g=[...document.querySelectorAll('.seg')].find((x)=>/Albums/.test(x.textContent)); const b=[...g.querySelectorAll('button')]; return b[0].textContent==="Albums" && b[0].getAttribute('aria-selected')==="true" && b[1].textContent==="Timeline";})()`), "the Gallery opens on Albums, the first choice; Timeline second");
+check(await ev(`(()=>{const g=[...document.querySelectorAll('.seg')].find((x)=>/Albums/.test(x.textContent)); const b=[...g.querySelectorAll('button')]; return b[0].textContent==="Albums" && b[0].getAttribute('aria-selected')==="true" && b[1].textContent==="Timeline" && b[2].textContent==="Videos";})()`), "the Gallery opens on Albums, the first choice; Timeline, then Videos");
 await noOverflow("photos"); await sleep(400); await shot("06-photos");
 await clickText(".nav button", "Files"); await title("Trip"); check(true, "Files tab returns to the folder you were in");
 await clickText(".nav button", "Files"); await title("Files"); check(true, "tapping Files again goes to the top");
@@ -758,8 +758,8 @@ await clickText(".seg button", "Albums"); await sleep(400);
 const sides = await ev(`(()=>{const c=[...document.querySelectorAll('.fcard')];const l=Math.min(...c.map(x=>x.getBoundingClientRect().left)),r=Math.max(...c.map(x=>x.getBoundingClientRect().right));return [l, innerWidth-r]})()`);
 check(Math.abs(sides[0] - sides[1]) <= 2, "album covers are centred, equal margins", sides.map((x) => x.toFixed(0)).join(" / "));
 await clickText(".seg button", "Timeline");
-check(await ev(`!!document.querySelector('.searchbar.as-link')`), "a search bar is visible on Photos");
-await click(".searchbar.as-link"); await title("Search");
+check(await ev(`!!document.querySelector('.top [aria-label="Search"]')`), "Search is in the Gallery's header");
+await click('.top [aria-label="Search"]'); await title("Search");
 check(await ev(`document.activeElement?.matches('.searchbar input')`), "it opens Search ready to type");
 await back(); await title("Gallery");
 await clickText(".nav button", "Home"); await title("Home");
@@ -767,7 +767,8 @@ await until(`/NAS/.test(document.querySelector(".hm-nas")?.textContent||"")`, "t
 check(await ev(`!document.querySelector('.nav button[aria-label="NAS"]') && [...document.querySelectorAll(".nav button")].at(-1).textContent.trim()==="Home"`), "the last tab is Home, with the NAS as a device in it");
 await sleep(300); await shot("08b-home");
 await until(`/Desk strip/.test(document.querySelector(".hm-tile:not(.hm-nas)")?.textContent||"")`, "a light in Home");
-check(await ev(`(()=>{const t=[...document.querySelectorAll(".hm-tiles .hm-tile")].map((e)=>e.getBoundingClientRect()); return t.length>=2 && t.every((r)=>Math.abs(r.height-t[0].height)<1 && Math.abs(r.width-t[0].width)<1);})()`), "the NAS and the devices are the same size of tile, side by side");
+check(await ev(`(()=>{const t=[...document.querySelectorAll(".hm-tiles .hm-tile:not(.hm-light.on)")].map((e)=>e.getBoundingClientRect()); const w=document.querySelector(".hm-light.on")?.getBoundingClientRect(), g=document.querySelector(".hm-tiles").getBoundingClientRect(); return t.length>=2 && t.every((r)=>Math.abs(r.height-t[0].height)<1 && Math.abs(r.width-t[0].width)<1) && (!w || Math.abs(w.width-g.width)<1);})()`), "the NAS and the devices are the same size of tile, side by side; a light that's on takes the full width");
+check(await ev(`!!document.querySelector(".hm-light.on .hm-dim")`), "a light that's on has its brightness on its tile");
 check(await ev(`document.querySelector(".hm-tile:not(.hm-nas)").classList.contains("on") && getComputedStyle(document.querySelector(".hm-tile:not(.hm-nas)")).backgroundImage.includes("gradient") && getComputedStyle(document.querySelector(".hm-nas")).backgroundImage==="none"`), "a light that is on tints its tile in its colour");
 check(await ev(`/87%/.test(document.querySelector(".hm-tile:not(.hm-nas)").textContent)`), "a light shows how bright it is");
 await click('.hm-tile:not(.hm-nas) .hm-bulb'); await until(`/Off/.test(document.querySelector(".hm-tile:not(.hm-nas) .hm-sub")?.textContent||"")`, "light off");
@@ -1274,7 +1275,7 @@ await phone(); await sleep(400); await shot("47g-genre-picker");
 await clickText(".genre-grid button", "Action"); await clickText(".genre-grid button", "Comedy");
 await clickText(".genre-sheet .lib-play", "Show"); await until(`!document.querySelector(".genre-grid")`, "picker closed");
 await until(`[...document.querySelectorAll(".lib-row-title")].some((h)=>h.textContent==="Popular") && /Action \\+ Comedy/.test(document.querySelector(".genre-head h2")?.textContent||"")`, "genre rows").catch(async () => console.log("rows:", await ev(`[...document.querySelectorAll(".lib-row-title, .genre-none")].map((h)=>h.textContent).join(" | ")`)));
-check(await ev(`[...document.querySelectorAll(".lib-row-title")].some((h)=>/Best rated/.test(h.textContent)) && /Action \\+ Comedy/.test(document.querySelector(".genre-head h2")?.textContent||"") && document.querySelector(".lib-genres i")?.textContent==="2" && !document.querySelector(".lib-stage")`), "Discover can show what's in two genres at once, popular and best rated");
+check(await ev(`[...document.querySelectorAll(".lib-row-title")].some((h)=>/Best rated/.test(h.textContent)) && /Action \\+ Comedy/.test(document.querySelector(".genre-head h2")?.textContent||"") && /Genres · 2/.test(document.querySelector(".lib-genres")?.textContent||"") && !document.querySelector(".lib-stage")`), "Discover can show what's in two genres at once, popular and best rated");
 check(await ev(`!!document.querySelector(".genre-head .btn-soft") && !document.querySelector(".dp-body .text-btn, .genre-head .text-btn, .note-foot .text-btn, .svc-links .text-btn")`), "buttons in a page are capsules, not blue words");
 await sleep(400); await noOverflow("genres"); await shot("47f-genres");
 await clickText('[aria-label="What to show"] button', "Series"); await sleep(300); await click(".lib-genres"); await until(`!!document.querySelector(".genre-grid")`, "genre picker");
@@ -1314,9 +1315,9 @@ await clickText(".toast button", "Undo");
 await until(`[...document.querySelectorAll(".title-card")].some((c)=>c.textContent.includes("Orbit Part Two"))`, "film back");
 check(true, "and Undo brings it back");
 await clickText(".nav button", "Gallery"); await title("Gallery"); await sleep(300);
-await clickText('[aria-label="Photos or videos"] button', "Videos"); await sleep(400);
-check(await ev(`!/Orbit|Hollow/.test(document.body.textContent) && !![...document.querySelectorAll('[aria-label="Photos or videos"] button')].find((b)=>b.textContent==="Videos" && b.getAttribute("aria-selected")==="true")`), "the Gallery's Videos never show films or series");
-await clickText('[aria-label="Photos or videos"] button', "Photos");
+await clickText('[aria-label="Arrange"] button', "Videos"); await sleep(400);
+check(await ev(`!/Orbit|Hollow/.test(document.body.textContent) && !![...document.querySelectorAll('[aria-label="Arrange"] button')].find((b)=>b.textContent==="Videos" && b.getAttribute("aria-selected")==="true")`), "the Gallery's Videos never show films or series");
+await clickText('[aria-label="Arrange"] button', "Albums");
 await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await title("Media");
 await until(`!!document.querySelector(".title-card:not(.coming)")`, "film library again");
 await click(".title-card:not(.coming)"); await until(`!!document.querySelector(".media-page")`, "film page");
@@ -1347,6 +1348,11 @@ expectNoise = true;
 await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await title("Media");
 await until(`!!document.querySelector(".title-card")`, "film library");
 check(await ev(`!document.querySelector(".lib-continue") && !/Continue watching/.test(document.body.textContent)`), "no Continue watching row: just the films");
+await cdp("Page.navigate", { url: BASE + "#/library/discover" }); await title("Media");
+await until(`!!document.querySelector(".cw-card")`, "continue watching").catch(() => {});
+check(await ev(`/Continue watching/.test(document.body.textContent) && /Orbit Part Two/.test(document.querySelector(".cw-card")?.textContent||"") && parseFloat(document.querySelector(".cw-bar i")?.style.width) > 10`), "Discover has Continue watching, with how far you got");
+await sleep(300); await shot("47i-continue");
+await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await title("Media"); await until(`!!document.querySelector(".title-card")`, "film library");
 await sleep(300); await shot("47-library");
 expectNoise = false;
 // What's still downloading shows on the Media page.
@@ -1528,7 +1534,7 @@ await back(); await sleep(300); await clickText(".lib-filter button", "All"); aw
 
 console.log("\n-- People --");
 await cdp("Page.navigate", { url: BASE + "#/shared" }); await title("Shared");
-await click('[aria-label="People"]'); await title("People");
+await cdp("Page.navigate", { url: BASE + "#/settings" }); await title("Settings"); await clickText(".st-row .note-title", "People"); await title("People");
 await click('[aria-label="Add someone"]'); await until(`!!document.querySelector(".people-form")`, "add form");
 await ev(`(()=>{const set=(i,v)=>{i.value=v;i.dispatchEvent(new Event("input",{bubbles:true}));}; const f=[...document.querySelectorAll(".people-form input")]; set(f[0],"Asha"); set(f[1],"asha@gmail.com"); set(f[2],"50");})()`);
 await click(".people-form .pill.primary");
@@ -1618,7 +1624,7 @@ await sleep(500); expectNoise = false;
 await clickText(".nav button", "Files"); await sleep(200);
 if ((await h1()) !== "Files") { await clickText(".nav button", "Files"); await title("Files"); }
 await clickText(".nav button", "Shared"); await title("Shared");
-await click('[aria-label="People"]'); await title("People");
+await cdp("Page.navigate", { url: BASE + "#/settings" }); await title("Settings"); await clickText(".st-row .note-title", "People"); await title("People");
 // Media access lives in the Shared tab too, as your films and series shared with chosen people.
 await clickText(".nav button", "Shared"); await title("Shared");
 await until(`!!document.querySelector(".media-share")`, "media card"); await click(".media-share"); await until(`!!document.querySelector(".sheet")`, "media menu");
@@ -1628,7 +1634,7 @@ await click(".share-form .pill.primary");
 await until(`/With Asha/.test(document.querySelector(".media-share")?.textContent||"")`, "media access shown");
 check(JSON.parse(readFileSync(join(state, "users.json"), "utf8")).members.find((m) => m.id === "asha")?.media === true, "media access is given in the Shared tab, and saved for the NAS to set up");
 await clickText(".nav button", "Shared"); await title("Shared");
-await click('[aria-label="People"]'); await title("People");
+await cdp("Page.navigate", { url: BASE + "#/settings" }); await title("Settings"); await clickText(".st-row .note-title", "People"); await title("People");
 check(await ev(`(()=>{let t=document.body.textContent; for (const e of document.querySelectorAll('.toast')) t=t.replace(e.textContent,''); return !/media access|Shared folders they/i.test(t);})()`), "People is only for people: no sharing there");
 // Removing someone keeps their files 30 days, to restore or delete.
 await until(`[...document.querySelectorAll(".people-list .note-item")].some((b)=>b.textContent.includes("Asha"))`, "Asha listed", 8000);
@@ -1681,7 +1687,7 @@ check(true, "turning it on first shows what the owner is responsible for");
 await sleep(200); await shot("50-addon-notice");
 await clickText(".dialog button", "I understand"); await sleep(800);
 check(await ev(`document.querySelector('[aria-label="Downloads"]').checked`), "agreeing turns it on");
-await sleep(1500); expectNoise = false;
+await sleep(4000); expectNoise = false; // a poll sent while it was off can answer a moment later
 // Media settings: Downloads, Get on every title (off at first), Sites with its count, nightly conversions, lent
 // devices and the two media services, all on one page, reached from the Library's menu.
 await until(`/For films & series/.test(document.body.textContent)`, "sites section");

@@ -204,6 +204,21 @@
   });
 
   const open = (t) => openLayer("media", { title: t, info: infos[t.key] || null });
+  // Continue watching, first on Discover: what was started and not finished, a series by its latest episode, newest first.
+  let progress = $state([]);
+  $effect(() => { get("api/progress").then((d) => (progress = d.items || [])).catch(() => {}); });
+  const resume = $derived.by(() => {
+    const out = [], seen = new Set();
+    for (const p of progress) {
+      if (!p.resumeAt || !p.duration) continue;
+      const t = titles.find((x) => x.items.some((it) => it.path === p.path));
+      if (!t || seen.has(t.key) || (filter !== "all" && !(filter === "tv" ? series : films).includes(t))) continue;
+      seen.add(t.key);
+      const it = t.items.find((x) => x.path === p.path);
+      out.push({ t, p, label: it?.season ? `S${it.season} E${it.episode}` : "" });
+    }
+    return out.slice(0, 12);
+  });
   // Its best quality: from the file names, else from the pictures themselves, as the NAS read them.
   const best = (t) => {
     const n = t.items.map((i) => i.path).join(" ");
@@ -224,20 +239,36 @@
     <button role="tab" aria-selected={tab === "discover"} onclick={() => navigate("#/library/discover", { replace: true })}>Discover</button>
     <button role="tab" aria-selected={tab === "mine"} onclick={() => navigate("#/library/mine", { replace: true })}>Library{#if torrents.some((t) => t.progress < 1)}<i class="lib-tab-dot" aria-label="downloading"></i>{/if}</button>
   </div>
-  {#if canDownload}<button class="lib-search" aria-label="Downloads" onclick={openDownloads}><Icon name="download" />{#if offline.list.some((d) => d.state !== "done")}<i class="dl-dot"></i>{/if}</button>{/if}
+  {#if canDownload && (tab === "mine" || offline.list.some((d) => d.state !== "done"))}<button class="lib-search" aria-label="Downloads" onclick={openDownloads}><Icon name="download" />{#if offline.list.some((d) => d.state !== "done")}<i class="dl-dot"></i>{/if}</button>{/if}
   {#if tab === "mine" && mine}<button class="lib-search" aria-label="Library options" onclick={libraryMenu}><Icon name="more" /></button>{/if}
   {#if ui.me?.downloads}<button class="lib-search" aria-label="Find films and series" onclick={() => navigate("#/browse")}><Icon name="search" /></button>{/if}
-  {#if tab === "discover"}<button class="lib-search lib-genres" class:on={genres.picked.length} aria-label={genres.picked.length ? `Genres: ${genres.picked.join(", ")}` : "Genres"} aria-haspopup="dialog" onclick={() => (genres.open = true)}><Icon name="grid" />{#if genres.picked.length}<i>{genres.picked.length}</i>{/if}</button>{/if}
-  <SettingsButton cls="lib-search" />
+  <SettingsButton />
 </header>
 <div class="lib-filter" class:over={tab === "discover" && !genres.picked.length} role="radiogroup" aria-label="What to show">
   {#each [["all", "All"], ["movie", "Films"], ["tv", "Series"], ["anime", "Anime"]] as [id, label] (id)}<button role="radio" aria-checked={filter === id} onclick={() => setFilter(id)}>{label}</button>{/each}
+  {#if tab === "discover"}<button class="lib-genres" class:on={genres.picked.length} aria-label={genres.picked.length ? `Genres: ${genres.picked.join(", ")}` : "Genres"} aria-haspopup="dialog" onclick={() => (genres.open = true)}>{genres.picked.length ? `Genres · ${genres.picked.length}` : "Genres"}</button>{/if}
 </div>
 <!-- On the Library tab, where the films on the NAS are: the Android app that plays them all -->
 {#if tab === "mine"}<AppOffer />{/if}
 
 {#if tab === "discover"}
-  <Discover {entries} {filter} owned={titles} />
+  <Discover {entries} {filter} owned={titles}>
+    {#snippet carryOn()}
+      {#if resume.length}
+        <h2 class="lib-row-title">Continue watching</h2>
+        <div class="lib-rail cw-rail">
+          {#each resume as r (r.t.key)}
+            {@const info = infos[r.t.key]}
+            <button class="cw-card" onclick={() => open(r.t)}>
+              {#if info?.backdrop || info?.poster}<img src={info.backdrop || info.poster} alt="" loading="lazy" />{/if}
+              <span class="cw-name">{info?.title || r.t.title}{r.label ? ` · ${r.label}` : ""}</span>
+              <span class="cw-bar"><i style:width="{Math.min(100, (100 * r.p.resumeAt) / r.p.duration)}%"></i></span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    {/snippet}
+  </Discover>
 {:else if problem && !entries}
   <Empty glyph="video" title="The library isn't available" text={problem} />
 {:else if entries}

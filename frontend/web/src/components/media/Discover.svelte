@@ -4,7 +4,7 @@
   // a tap on something already here opens it, to watch. Discover suggests what to watch; it never offers to download
   // (that's only for what someone searches for themselves), and has no "in cinemas now" or "new this week" rows.
   import Skeleton from "../common/Skeleton.svelte";
-  import { ui } from "../../helpers/state.svelte.js";
+  import { ui, setGlow } from "../../helpers/state.svelte.js";
   import Icon from "../common/Icon.svelte";
   import { openLayer } from "../../helpers/state.svelte.js";
   import { detailsFor, groupLibrary, openTitle, ownedMatch } from "../../helpers/media.svelte.js";
@@ -17,7 +17,7 @@
   // My List, filtered like the rest of the page.
   const listed = $derived((myList.items || []).filter((x) => filter === "all" || filter === "anime" || x.kind === filter));
 
-  let { entries = [], filter = "all", owned = [] } = $props();
+  let { entries = [], filter = "all", owned = [], carryOn = null } = $props();
 
   // What's already here, by name, so it can be marked; and the newest of it, for "Because you have…".
   const have = $derived(new Set((entries || []).map((e) => norm(e.title))));
@@ -108,6 +108,8 @@
   });
 
   const hero = $derived(rows?.[0]?.items.find((x) => !have.has(norm(x.title))) || rows?.[0]?.items[0]);
+  // The trending poster lights the page.
+  $effect(() => { if (hero?.poster) setGlow("library", { img: hero.poster }); });
   // A film already here: straight to it, to watch. A series, or anything new: its whole page (a series' episodes
   // here marked Downloaded), and the way to get the rest.
   function open(x) {
@@ -147,6 +149,7 @@
       </div>
     </section>
   {/if}
+  {#if !chosen.length && filter !== "anime"}{@render carryOn?.()}{/if}
   {#if genres.open}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="dl-scrim" onclick={(ev) => { if (ev.target === ev.currentTarget) genres.open = false; }}>
