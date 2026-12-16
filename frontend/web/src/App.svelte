@@ -45,7 +45,18 @@
   import { startRouter, route } from "./helpers/state.svelte.js";
   import { every, get, load, post, ui } from "./helpers/state.svelte.js";
   import { addUploads, filesFromDrop, stopUploads, togglePause, uploads } from "./helpers/state.svelte.js";
-  import { navigate } from "./helpers/state.svelte.js";
+  import { navigate, glow } from "./helpers/state.svelte.js";
+  // Each tab's own light, for pages that don't take it from a picture or a lamp.
+  const GLOWS = {
+    files: { a: "rgba(150, 150, 175, .2)", b: "rgba(90, 90, 120, .12)" }, search: { a: "rgba(150, 150, 175, .2)" },
+    photos: { a: "rgba(255, 150, 80, .26)", b: "rgba(80, 160, 255, .22)" }, album: { a: "rgba(255, 150, 80, .2)", b: "rgba(80, 160, 255, .16)" },
+    library: { a: "rgba(70, 120, 200, .26)", b: "rgba(120, 80, 200, .18)" }, browse: { a: "rgba(70, 120, 200, .22)" },
+    shared: { a: "rgba(10, 132, 255, .3)", b: "rgba(94, 92, 230, .2)" }, people: { a: "rgba(10, 132, 255, .24)" },
+    home: { a: "rgba(94, 92, 230, .28)", b: "rgba(255, 55, 95, .14)" },
+    nas: { a: "rgba(48, 209, 88, .18)", b: "rgba(10, 132, 255, .16)" },
+    settings: { a: "rgba(94, 92, 230, .24)", b: "rgba(10, 132, 255, .14)" }, mediasettings: { a: "rgba(70, 120, 200, .22)" },
+  };
+  const lit = $derived(glow.view === route.view ? glow : GLOWS[route.view] || {});
 
   // Keyboard, for a computer: / searches, Ctrl+A selects everything, Delete moves the selection to Trash.
   function onKey(ev) {
@@ -137,6 +148,10 @@
   }}
 />
 
+<!-- The light behind the top of the page: its picture, blurred, or its colours; it fades from one page's to the next. -->
+<div class="glow" aria-hidden="true" style:--g1={lit.a || "transparent"} style:--g2={lit.b || "transparent"}>
+  {#key lit.img}{#if lit.img}<img src={lit.img} alt="" decoding="async" />{/if}{/key}
+</div>
 {#key route.key}
   <main class="page" class:enter={!route.pop}>
     {#if route.view === "tv"}<!-- A TV title page: the TV's screens draw it; the phone's pages stay idle. -->

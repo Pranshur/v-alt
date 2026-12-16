@@ -10,7 +10,7 @@
   import { bytes, failed, get, post, toast, ui } from "../../helpers/state.svelte.js";
   import { folderHash, navigate, openLayer } from "../../helpers/state.svelte.js";
   import { askConfirm } from "../../helpers/state.svelte.js";
-  import { endsText, linkBadges, linkLive, opensText } from "../../helpers/logic.js";
+  import { endsText, folderHue, linkBadges, linkLive, opensText } from "../../helpers/logic.js";
 
   let d = $state(null);
   let problem = $state(null);
@@ -135,7 +135,6 @@
     <h1>Shared</h1>
     {#if d}<span class="readout">{d.withMe.length + (d.media === true ? 1 : 0) + (d.home === true ? 1 : 0)} with you · {d.byMe.length + (Array.isArray(d.media) && d.media.length ? 1 : 0) + (Array.isArray(d.home) && d.home.length ? 1 : 0)} by you</span>{/if}
   </div>
-  {#if owner}<button class="square" aria-label="People" onclick={() => navigate("#/people")}><Icon name="users" /></button>{/if}
   {#if d && !editing}<button class="square primary" aria-label="Share a folder" onclick={() => startShare()}><Icon name="plus" /></button>{/if}
   <SettingsButton />
 </header>
@@ -187,97 +186,88 @@
     </form>
   {/if}
 
-  <h2 class="lib-row-title">Shared with you</h2>
+  <!-- By you first (what you're in charge of), then with you, then links. One line under each name; faces show who has it. -->
+  {#snippet faces(names)}
+    {#if names.length}<span class="faces" aria-hidden="true">{#each names.slice(0, 3) as n, i (i)}<i style:--hue={folderHue(n)}>{n.trim().charAt(0).toUpperCase()}</i>{/each}{#if names.length > 3}<i class="more">+{names.length - 3}</i>{/if}</span>{/if}
+  {/snippet}
+  {#if Array.isArray(d.media) || d.byMe.length || owner}
+    <h2 class="lib-row-title">By you</h2>
+    {#if Array.isArray(d.media) || d.byMe.length}
+      <div class="notes">
+        {#if Array.isArray(d.media)}
+          <button class="note-item share-item media-share" onclick={() => accessMenu("media")}>
+            <span class="share-badge tint" style:--hue="225"><Icon name="video" /></span>
+            <span class="note-text"><span class="note-title">Movies & TV Shows</span><span class="note-body">{d.media.length ? `With ${d.media.map((m) => m.name).join(", ")}` : "Watch & download · nobody yet"}</span></span>
+            {@render faces(d.media.map((m) => m.name))}
+          </button>
+        {/if}
+        {#if Array.isArray(d.home)}
+          <button class="note-item share-item media-share" onclick={() => accessMenu("home")}>
+            <span class="share-badge tint" style:--hue="20"><Icon name="house" /></span>
+            <span class="note-text"><span class="note-title">Home</span><span class="note-body">{d.home.length ? `With ${d.home.map((m) => m.name).join(", ")}` : "Lights, AC & remotes · nobody yet"}</span></span>
+            {@render faces(d.home.map((m) => m.name))}
+          </button>
+        {/if}
+        {#each d.byMe as sh (sh.name)}
+          <button class="note-item share-item" onclick={() => menu(sh)}>
+            <span class="share-badge tint" style:--hue={folderHue(sh.name)}><Icon name="folder" /></span>
+            <span class="note-text"><span class="note-title">{sh.name}</span><span class="note-body">With {others(sh)}{sh.used != null ? ` · ${bytes(sh.used)}` : ""}</span></span>
+            {@render faces(sh.people.map((p) => p.name))}
+          </button>
+        {/each}
+      </div>
+    {:else if !editing}
+      <button class="empty-card" onclick={() => startShare()}>Share a folder with someone on this NAS</button>
+    {/if}
+  {/if}
+
+  <h2 class="lib-row-title">With you</h2>
   {#if d.withMe.length || d.media === true || d.home === true}
     <div class="notes">
-      {#if d.home === true}
-        <button class="note-item share-item" onclick={() => navigate("#/home")}>
-          <span class="person-badge share-badge"><Icon name="house" /></span>
-          <span class="note-text">
-            <span class="note-title">Home<i class="role-chip">Lights, AC & remotes</i></span>
-            <span class="note-body">From NAS owner</span>
-            <span class="note-body">In your Home tab</span>
-          </span>
-        </button>
-      {/if}
       {#if d.media === true}
         <button class="note-item share-item" onclick={() => navigate("#/library/movies")}>
-          <span class="person-badge share-badge"><Icon name="video" /></span>
-          <span class="note-text">
-            <span class="note-title">Movies & TV Shows<i class="role-chip">Watch & download</i></span>
-            <span class="note-body">From NAS owner</span>
-            <span class="note-body">In your Media tab</span>
-          </span>
+          <span class="share-badge tint" style:--hue="225"><Icon name="video" /></span>
+          <span class="note-text"><span class="note-title">Movies & TV Shows</span><span class="note-body">Watch & download · in Media</span></span>
+        </button>
+      {/if}
+      {#if d.home === true}
+        <button class="note-item share-item" onclick={() => navigate("#/home")}>
+          <span class="share-badge tint" style:--hue="20"><Icon name="house" /></span>
+          <span class="note-text"><span class="note-title">Home</span><span class="note-body">Lights, AC & remotes · in Home</span></span>
         </button>
       {/if}
       {#each d.withMe as sh (sh.name)}
         <button class="note-item share-item" onclick={() => open(sh)}>
-          <span class="person-badge share-badge"><Icon name="folder" /></span>
-          <span class="note-text">
-            <span class="note-title">{sh.name}<i class="role-chip {sh.role}">{ROLE[sh.role]}</i></span>
-            <span class="note-body">From {sh.by}</span>
-            <span class="note-body">Also: {others(sh)}</span>
-          </span>
+          <span class="share-badge tint" style:--hue={folderHue(sh.name)}><Icon name="folder" /></span>
+          <span class="note-text"><span class="note-title">{sh.name}<i class="role-chip {sh.role}">{ROLE[sh.role]}</i></span><span class="note-body">From {sh.by}</span></span>
+          {@render faces([sh.by])}
         </button>
       {/each}
     </div>
-  {:else}<p class="readout note-foot">Nothing yet. When someone shares a folder with you, it shows here with who shared it.</p>{/if}
-
-  <h2 class="lib-row-title">Shared by you</h2>
-  {#if Array.isArray(d.media)}
-    <div class="notes">
-      <button class="note-item share-item media-share" onclick={() => accessMenu("media")}>
-        <span class="person-badge share-badge"><Icon name="video" /></span>
-        <span class="note-text">
-          <span class="note-title">Movies & TV Shows</span>
-          <span class="note-body">Your media library · to watch and download</span>
-          <span class="note-body">{d.media.length ? `With ${d.media.map((m) => m.name).join(", ")}` : "Nobody yet"}</span>
-        </span>
-      </button>
-      {#if Array.isArray(d.home)}
-        <button class="note-item share-item media-share" onclick={() => accessMenu("home")}>
-          <span class="person-badge share-badge"><Icon name="house" /></span>
-          <span class="note-text">
-            <span class="note-title">Home</span>
-            <span class="note-body">Your lights, AC and remotes · to use</span>
-            <span class="note-body">{d.home.length ? `With ${d.home.map((m) => m.name).join(", ")}` : "Nobody yet"}</span>
-          </span>
-        </button>
-      {/if}
-    </div>
-  {/if}
-  {#if d.byMe.length}
-    <div class="notes">
-      {#each d.byMe as sh (sh.name)}
-        <button class="note-item share-item" onclick={() => menu(sh)}>
-          <span class="person-badge share-badge"><Icon name="users" /></span>
-          <span class="note-text">
-            <span class="note-title">{sh.name}</span>
-            <span class="note-body">{sh.newFolder ? "A shared folder" : `Your ${sh.file ? "file" : "folder"} ${sh.path}`}{sh.used != null ? ` · ${bytes(sh.used)}` : ""}</span>
-            <span class="note-body">With {others(sh)}</span>
-          </span>
-        </button>
-      {/each}
-    </div>
-  {:else if !editing}<p class="readout note-foot">Share a folder with anyone on this NAS, as a reader or an editor.</p>
-    <div class="note-actions"><button class="btn-soft" onclick={() => startShare()}>Share a folder</button></div>{/if}
+  {:else}<p class="empty-card">Folders people share with you land here.</p>{/if}
 
   <h2 class="lib-row-title">Links</h2>
   {#if links.length}
     <div class="notes">
       {#each links as l (l.token)}
         <button class="note-item share-item" onclick={() => linkMenu(l)}>
-          <span class="person-badge share-badge"><Icon name="external" /></span>
+          <span class="share-badge"><Icon name="external" /></span>
           <span class="note-text">
             <span class="note-title">{l.name}{#each linkBadges(l) as [label, tone] (label)}<i class="link-badge {tone}">{label}</i>{/each}</span>
-            <span class="note-body">Anyone with the link · {endsText(l)}</span>
-            <span class="note-body">{opensText(l)}{l.maxOpens ? "" : " · no limit"}</span>
-            {#if !l.mine}<span class="note-body">Made by {l.by}</span>{/if}
+            <span class="note-body">Anyone with the link · {endsText(l)} · {opensText(l)}{l.maxOpens ? "" : " · no limit"}{l.mine ? "" : ` · by ${l.by}`}</span>
           </span>
         </button>
       {/each}
     </div>
-  {:else}<p class="readout note-foot">To send something to anyone, even without Tailscale: Share on a file or folder in Files, then Link.</p>{/if}
+  {:else}
+    <div class="notes">
+      <button class="note-item share-item" onclick={() => navigate("#/files/")}>
+        <span class="share-badge"><Icon name="external" /></span>
+        <span class="note-text"><span class="note-title">Make a link</span><span class="note-body">From Share on any file</span></span>
+        <span class="chev"><Icon name="next" /></span>
+      </button>
+    </div>
+  {/if}
 
   {#if d.others.length}
     <h2 class="lib-row-title">Between others</h2>

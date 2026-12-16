@@ -62,10 +62,10 @@
   onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
   <div class="nav-track" class:dragging={drag !== null} style:transform="translateX({offset}px)">
     <div class="nav-tabs" bind:clientWidth={tabsW} inert={page === 1}>
-      <div class="nav-knob" class:still style:transform="translateX({knobX}px)" style:width="{knobW}px"></div>
+      <div class="nav-knob" class:still class:gone={!buttons[active]} style:transform="translateX({knobX}px)" style:width="{knobW}px"></div>
       {#each tabs as [id, label, glyph] (id)}
         <button bind:this={buttons[id]} aria-current={id === active ? "page" : undefined} onclick={tap(() => openTab(id))}>
-          <span class="nav-icon"><Icon name={glyph} /></span>{label}
+          <span class="nav-icon"><Icon name={glyph} /></span><span class="nav-label">{label}</span>
           {#if id === "home" && ui.alertLevel && id !== active}<span class="dot {ui.alertLevel}" aria-label="NAS needs attention"></span>
           {:else if id === "home" && ui.unread && id !== active}<span class="dot unread" aria-label="{ui.unread} new notifications"></span>{/if}
         </button>

@@ -182,14 +182,17 @@
         <span class="readout">{bytes(ui.me.used)} used{ui.me.quota ? ` of ${bytes(ui.me.quota)}` : ""}</span>
       {:else}
       <button class="readout" aria-label="Open NAS status" onclick={() => navigate("#/nas")}>
-        {stats ? `${bytes(stats.free)} free` : ""}{health?.drive?.tempC != null ? ` · ${health.drive.tempC}°C` : ""}{health ? ` · ${health.alerts?.length ? `${health.alerts.length} alert${health.alerts.length === 1 ? "" : "s"}` : "OK"}` : ""}
+        {stats ? `${bytes(stats.free)} free` : ""}{health ? ` · ${health.alerts?.length ? `${health.alerts.length} alert${health.alerts.length === 1 ? "" : "s"}` : "NAS all good"}` : ""}
       </button>
       {/if}
     {/if}
   </div>
-  {#if path}<button class="square" aria-label="Search" onclick={() => navigate("#/search/")}><Icon name="search" /></button>{/if}
-  {#if !path}<button class="square" aria-label="Trash" onclick={() => navigate("#/trash")}><Icon name="trash" /></button>{/if}
-  <button class="square" aria-label="View and sort" onclick={viewMenu}><Icon name={view === "grid" ? "grid" : "list"} /></button>
+  {#if path}
+    <div class="glass-group">
+      <button aria-label="Search" onclick={() => navigate("#/search/")}><Icon name="search" /></button>
+      <button aria-label="View and sort" onclick={viewMenu}><Icon name={view === "grid" ? "grid" : "list"} /></button>
+    </div>
+  {/if}
   <button class="square primary" aria-label="Add" onclick={() => addMenu(path)}><Icon name="plus" /></button>
   {#if !path}<SettingsButton />{/if}
 </header>
@@ -197,7 +200,14 @@
   <div class="hairmeter" role="img" aria-label="{usedPct.toFixed(1)}% of storage used"><i style:width="{Math.max(usedPct, 0.6)}%"></i></div>
 {/if}
 {#if !path}
-  <button class="searchbar as-link" onclick={() => navigate("#/search/")}><Icon name="search" /><span>Search</span></button>
+  <!-- Search, with the view and the trash beside it: the header keeps only + and you. -->
+  <div class="search-row">
+    <button class="searchbar as-link" onclick={() => navigate("#/search/")}><Icon name="search" /><span>Search everything</span></button>
+    <div class="glass-group">
+      <button aria-label="View and sort" onclick={viewMenu}><Icon name={view === "grid" ? "grid" : "list"} /></button>
+      <button aria-label="Trash" onclick={() => navigate("#/trash")}><Icon name="trash" /></button>
+    </div>
+  </div>
 {/if}
 
 {#if stale}

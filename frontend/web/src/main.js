@@ -22,6 +22,13 @@ if (onTV) {
 }
 // Pictures fade in as they arrive rather than popping in: every image that loads is marked, and the styles fade the
 // ones that ask for it (posters, album covers). Listening from the start, before any image exists, none is missed.
+// Scrolled down: headers turn into a slim dark bar with a smaller title (app.css, html.scrolled).
+let scrollQueued = false;
+addEventListener("scroll", () => {
+  if (scrollQueued) return;
+  scrollQueued = true;
+  requestAnimationFrame(() => { scrollQueued = false; document.documentElement.classList.toggle("scrolled", scrollY > 24); });
+}, { passive: true });
 document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("loaded"); }, true);
 mount(App, { target: document.getElementById("app") });
 

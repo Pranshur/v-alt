@@ -7,7 +7,7 @@
   import { itemMenu, openEntry } from "../../helpers/state.svelte.js";
   import { isSelecting, pressHandlers, selection } from "../../helpers/state.svelte.js";
 
-  let { entry, special = null } = $props();
+  let { entry, special = null, tall = false } = $props();
   const on = $derived(selection.has(entry.path));
   const selecting = $derived(isSelecting());
   const covers = $derived(entry.covers || []);
@@ -17,7 +17,7 @@
   const press = special ? { onclick: special } : pressHandlers(entry, () => openEntry(entry));
 </script>
 
-<div class="fcard" class:on data-path={entry.path}>
+<div class="fcard" class:on class:tall data-path={entry.path}>
   <button class="fcard-open" aria-label={entry.name} aria-pressed={selecting ? on : undefined} {...press} onpointerenter={() => !special && prefetch(listURL(entry.path))}>
     <!-- One key photo, with the album's other photos as edges stacked behind it; a photo that fails gives way to the next. -->
     <span class="cover" class:stack={covers.length > 1}>

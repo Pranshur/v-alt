@@ -10,6 +10,7 @@
   import { navigate, savedScroll } from "../../helpers/state.svelte.js";
   import { setOrder } from "../../helpers/state.svelte.js";
   import { prefs, setPref } from "../../helpers/state.svelte.js";
+  import { setGlow, thumbURL } from "../../helpers/state.svelte.js";
 
   // Albums first: the NAS holds folders people sorted themselves; by month is the second way in.
   const timeline = $derived(prefs.photosBy === "timeline");
@@ -55,11 +56,14 @@
     }).sort((a, b) => b.newest - a.newest);
   });
 
+  // The newest album's cover lights the top of the page.
+  $effect(() => { const c = albums[0]?.covers?.[0]; if (c) setGlow("photos", { img: thumbURL(c, 0) }); });
+
   const albumRows = $derived.by(() => {
     // This grid sits inside the page's own margin, so it adds none of its own.
     const w = width || 360, pad = 0, inner = w;
     const cols = w < 720 ? 2 : Math.max(3, Math.floor(inner / 240)), gap = 10;
-    const cw = Math.floor((inner - gap * (cols - 1)) / cols), ch = Math.round(cw * 0.75) + 10 + 50 + gap; // 4:3 cover, its stacked edges, name and count
+    const cw = Math.floor((inner - gap * (cols - 1)) / cols), ch = Math.round(cw * 1.25) + 10 + gap; // a tall 4:5 cover with its name on it, and its stacked edges
     const out = [];
     for (let i = 0; i < albums.length; i += cols) out.push({ key: "a" + albums[i].path, h: ch, items: albums.slice(i, i + cols), cols, cw, gap, pad });
     return out;
@@ -104,18 +108,14 @@
     <h1>Gallery</h1>
     <span class="readout">{#if entries}{timeline ? `${entries.length} ${videos ? (entries.length === 1 ? "video" : "videos") : entries.length === 1 ? "photo" : "photos"}` : `${albums.length} ${albums.length === 1 ? "album" : "albums"}`}{/if}</span>
   </div>
-  <div class="seg" role="tablist" aria-label="Photos or videos">
-    <button role="tab" aria-selected={!videos} onclick={() => setPref("galleryKind", "image")}>Photos</button>
-    <button role="tab" aria-selected={videos} onclick={() => setPref("galleryKind", "video")}>Videos</button>
-  </div>
+  <button class="square" aria-label="Search" onclick={() => navigate("#/search/")}><Icon name="search" /></button>
   <SettingsButton />
 </header>
-<div class="gallery-bar">
-  <button class="searchbar as-link" onclick={() => navigate("#/search/")}><Icon name="search" /><span>Search</span></button>
-  <div class="seg small" role="tablist" aria-label="Arrange">
-    <button role="tab" aria-selected={!timeline} onclick={() => setPref("photosBy", "albums")}>Albums</button>
-    <button role="tab" aria-selected={timeline} onclick={() => setPref("photosBy", "timeline")}>Timeline</button>
-  </div>
+<!-- One switch: albums, every photo by date, or videos. -->
+<div class="seg wide" role="tablist" aria-label="Arrange">
+  <button role="tab" aria-selected={!videos && !timeline} onclick={() => { setPref("galleryKind", "image"); setPref("photosBy", "albums"); }}>Albums</button>
+  <button role="tab" aria-selected={!videos && timeline} onclick={() => { setPref("galleryKind", "image"); setPref("photosBy", "timeline"); }}>Timeline</button>
+  <button role="tab" aria-selected={videos} onclick={() => setPref("galleryKind", "video")}>Videos</button>
 </div>
 <div class:bleed={timeline} bind:clientWidth={width}>
   {#if error?.offline}
@@ -129,7 +129,7 @@
       <VirtualRows rows={albumRows} entrance={true}>
         {#snippet row(item)}
           <div class="fcards" style:gap="{item.gap}px" style:grid-template-columns="repeat({item.cols}, {item.cw}px)">
-            {#each item.items as a (a.path)}<FolderCard entry={a} special={() => openAlbum(a)} />{/each}
+            {#each item.items as a (a.path)}<FolderCard entry={a} tall special={() => openAlbum(a)} />{/each}
           </div>
         {/snippet}
       </VirtualRows>

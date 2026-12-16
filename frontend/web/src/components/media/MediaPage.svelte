@@ -264,6 +264,9 @@
       ],
     });
   }
+  // Its poster lights the page behind and below it.
+  import { route as glowRoute, setGlow } from "../../helpers/state.svelte.js";
+  $effect(() => { const p = poster; if (p) setGlow(glowRoute.view, { img: p }); });
 </script>
 
 <!-- Download, in the app: an arrow; a ring filling as it comes; a tick once it's on the phone. -->

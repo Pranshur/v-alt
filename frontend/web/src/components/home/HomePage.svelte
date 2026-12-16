@@ -9,6 +9,16 @@
   import ACSheet from "./ACSheet.svelte";
   let acOpen = $state(null); // { ac, setup }
   const acLine = (a) => (a.state.power ? `${{ cool: "Cool", dry: "Dry", fan: "Fan", auto: "Auto", heat: "Heat" }[a.state.mode]} · ${a.state.temp}°` : "Off");
+  // The AC tile's − and +: one degree, sent as the code for the whole new state.
+  async function acStep(a, d) {
+    const temp = Math.max(a.min, Math.min(a.max, a.state.temp + d));
+    if (temp === a.state.temp) return;
+    tick();
+    try {
+      const next = await post("api/home/ac/set", { ac: a.id, ...a.state, temp });
+      data.acs = data.acs.map((x) => (x.id === a.id ? next : x));
+    } catch (err) { toast(err.message); }
+  }
   async function acPower(a) {
     tick();
     busy = a.id;
@@ -237,7 +247,6 @@
 <header class="top">
   <div class="top-title"><h1>Home</h1></div>
   {#if owner}
-    <button class="square" aria-label="Find devices" disabled={busy === "scan"} onclick={scan}><Icon name="search" /></button>
     <button class="square" aria-label="Add" onclick={addMenu}><Icon name="plus" /></button>
   {/if}
   <SettingsButton />
@@ -254,22 +263,19 @@
 
 <!-- Every device a tile, two to a row: the icon turns it on or off, the rest opens it. One that's on lights up. -->
 <div class="hm-tiles">
-  {#if owner}
-    <button class="hm-tile hm-nas" class:warn={ui.alertLevel === "warning" || (nas && !nas.storage)} class:crit={ui.alertLevel === "critical"} onclick={() => navigate("#/nas")}>
-      <span class="hm-bulb hm-nas-icon"><Icon name="drive" />{#if ui.alertLevel || ui.unread}<i class="dot {ui.alertLevel || 'unread'}"></i>{/if}</span>
-      <span class="hm-text"><b>NAS</b><span class="hm-sub">{nasLine || "Checking…"}</span></span>
-      <!-- how full the drive is, as a light's tile shows its brightness -->
-      {#if nas?.storage && nas.health?.drive?.total}<i class="hm-look hm-fill" style:--used="{Math.round(100 - (100 * nas.health.drive.free) / nas.health.drive.total)}%"></i>{/if}
-    </button>
-  {/if}
   {#if data}
     {#each data.lights as l, i (l.id)}
       {@const st = stateOf(i)}
-      <div class="hm-tile" class:on={st.on} style:--glow={st.on ? st.rgb : "transparent"} style:--look={st.on ? stripCSS(st.look || { colours: [st.rgb] }) : "transparent"}>
+      <div class="hm-tile hm-light" class:on={st.on} style:--glow={st.on ? st.rgb : "transparent"} style:--look={st.on ? stripCSS(st.look || { colours: [st.rgb] }) : "transparent"}>
         <button class="hm-hit" aria-label="{l.name}: brightness and colour" disabled={!st.reachable} onclick={() => (open = l.id)}></button>
         <button class="hm-bulb" aria-label="Turn {l.name} {st.on ? 'off' : 'on'}" disabled={!st.reachable || busy === l.id} onclick={() => setLight(l.id, { power: !st.on })}><Icon name="bulb" /></button>
         <span class="hm-text"><b>{l.name}</b><span class="hm-sub">{!st.reachable ? "Not answering" : st.on ? `${lookName(st)}${st.brightness}%` : "Off"}</span></span>
-        {#if st.on}<i class="hm-look m-{st.look?.effect ? 'flow' : st.look?.motion || 'still'}" style:--t={period(st.look?.speed)}></i>{/if}
+        {#if st.on}<i class="hm-look m-{st.look?.effect ? 'flow' : st.look?.motion || 'still'}" style:--t={period(st.look?.speed)}></i>
+          <!-- Brightness, right on the tile: drag, and it's sent when you let go. -->
+          <input class="hm-dim" type="range" min="5" max="100" value={st.brightness} aria-label="{l.name} brightness" style:--v="{st.brightness}%"
+            oninput={(ev) => ev.currentTarget.style.setProperty("--v", ev.currentTarget.value + "%")}
+            onchange={(ev) => setLight(l.id, { brightness: +ev.currentTarget.value })} />
+        {/if}
       </div>
     {/each}
     {#each data.acs || [] as a (a.id)}
@@ -277,9 +283,23 @@
         <button class="hm-hit" aria-label="{a.name}: temperature, mode and fan" onclick={() => (acOpen = { ac: a, setup: owner && !a.learned.length })}></button>
         <button class="hm-bulb" aria-label="Turn {a.name} {a.state.power ? 'off' : 'on'}" disabled={busy === a.id || !a.learned.length} onclick={() => acPower(a)}><Icon name="snow" /></button>
         <span class="hm-text"><b>{a.name}</b><span class="hm-sub">{a.learned.length ? acLine(a) : "Not set up yet"}</span></span>
-        {#if a.state.power && a.state.mode !== "fan" && a.state.mode !== "turbo"}<span class="hm-big">{a.state.temp}°</span>{/if}
+        {#if a.state.power && a.state.mode !== "fan" && a.state.mode !== "turbo"}
+          <span class="hm-step">
+            <button aria-label="Cooler" disabled={a.state.temp <= a.min} onclick={() => acStep(a, -1)}><Icon name="minus" /></button>
+            <b>{a.state.temp}°</b>
+            <button aria-label="Warmer" disabled={a.state.temp >= a.max} onclick={() => acStep(a, 1)}><Icon name="plus" /></button>
+          </span>
+        {/if}
       </div>
     {/each}
+  {/if}
+  {#if owner}
+    <button class="hm-tile hm-nas" class:warn={ui.alertLevel === "warning" || (nas && !nas.storage)} class:crit={ui.alertLevel === "critical"} onclick={() => navigate("#/nas")}>
+      <span class="hm-bulb hm-nas-icon"><Icon name="drive" />{#if ui.alertLevel || ui.unread}<i class="dot {ui.alertLevel || 'unread'}"></i>{/if}</span>
+      <span class="hm-text"><b>NAS</b><span class="hm-sub">{nasLine || "Checking…"}</span></span>
+      <!-- how full the drive is, as a light's tile shows its brightness -->
+      {#if nas?.storage && nas.health?.drive?.total}<i class="hm-look hm-fill" style:--used="{Math.round(100 - (100 * nas.health.drive.free) / nas.health.drive.total)}%"></i>{/if}
+    </button>
   {/if}
 </div>
 

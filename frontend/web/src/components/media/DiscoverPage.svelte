@@ -49,6 +49,9 @@
   const meta = $derived([anime ? "Anime" : item.kind === "tv" ? "Series" : "Film", item.year,
     arcs ? `${arcs.length > 1 ? `${arcs.length} ${unit}s · ` : ""}${arcs.at(-1).end.toLocaleString()} episodes` : more?.runtime ? hours(more.runtime) : more?.seasons ? `${more.seasons} ${more.seasons === 1 ? "season" : "seasons"}` : "",
     item.rating ? `★ ${item.rating.toFixed(1)}` : ""].filter(Boolean).join(" · "));
+  // Its poster lights the page behind and below it.
+  import { route as glowRoute, setGlow } from "../../helpers/state.svelte.js";
+  $effect(() => { const p = item?.poster; if (p) setGlow(glowRoute.view, { img: p }); });
 </script>
 
 <div class="title-page dp" role="dialog" aria-modal="true" aria-label={item.title}>

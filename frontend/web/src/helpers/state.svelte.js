@@ -254,6 +254,11 @@ export const tick = () => { try { navigator.vibrate?.(8); } catch { /* no vibrat
 //   open viewer/menu -> Back closes it -> Back goes to the previous folder, at the same scroll position.
 
 
+// The page's glow: the light behind the top of each page comes from what's on it. A page sets it (a poster or cover,
+// shown blurred, or two colours, such as a lamp's); others get their tab's own colours (App.svelte).
+export const glow = $state({ view: "", img: "", a: "", b: "" });
+export function setGlow(view, g = {}) { Object.assign(glow, { view, img: "", a: "", b: "" }, g); }
+
 export const route = $state({ view: "files", path: "", query: "", key: 0, arrived: 0, pop: false });
 export const layers = $state([]);
 
