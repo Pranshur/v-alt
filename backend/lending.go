@@ -258,13 +258,27 @@ func (s *server) helperFor(r *http.Request) string {
 		}
 	}
 	h := keyHash(got)
-	id := ""
-	for _, l := range s.lentDevices() {
+	var me *lent
+	all := s.lentDevices()
+	for i, l := range all {
 		if subtle.ConstantTimeCompare([]byte(h), []byte(l.Key)) == 1 {
-			id = l.ID
+			me = &all[i]
 		}
 	}
-	return id
+	if me == nil {
+		return ""
+	}
+	// The same person's device under the same name, lent again (joins that crossed, or the app put on afresh): the
+	// one whose key this is stays, the others go. Only now is it known which key the device kept.
+	if slices.ContainsFunc(all, func(l lent) bool { return l.ID != me.ID && l.Who == me.Who && l.Device == me.Device }) {
+		id, who, device := me.ID, me.Who, me.Device
+		_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+			*l = slices.DeleteFunc(*l, func(x lent) bool { return x.ID != id && x.Who == who && x.Device == device })
+			return nil
+		})
+		log.Printf("[helper] %s was lent more than once: the extra ones removed", device)
+	}
+	return me.ID
 }
 
 // deviceName is what a helper is called on a film's page.
