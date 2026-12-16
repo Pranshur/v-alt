@@ -52,8 +52,6 @@
     return [...out, ...months.values()];
   });
   // An album's cover: its first photo, with edges stacked behind when it holds more (as on the phone).
-  // A photo fades in once it's there (at once if it already was).
-  const fadeIn = (img) => { const on = () => img.classList.add("in"); if (img.complete && img.naturalWidth) on(); else img.addEventListener("load", on, { once: true }); };
   const cover = (items) => (items.length < 3 ? [items[0]] : [items[0], items[Math.floor(items.length / 2)], items.at(-1)]);
 
   // The grid: albums four across; an album's photos six across.
@@ -175,7 +173,7 @@
               {@const pics = cover(x.items)}
               <div class="tp-album" class:tv-focus={at === i} style:grid-row={r + 1} style:grid-column={(i % COLS) + 1}>
                 <div class="tp-stack" class:one={x.items.length === 1}>
-                  <div class="tp-cover tv-sheen"><img src={thumbURL(pics[0].path, pics[0].mtime)} alt="" loading="lazy" {@attach fadeIn} /></div>
+                  <div class="tp-cover tv-sheen"><img src={thumbURL(pics[0].path, pics[0].mtime)} alt="" loading="lazy" /></div>
                 </div>
                 <p class="tp-name">{x.name}</p>
                 <p class="tp-count">{x.items.length} {x.items.length === 1 ? "photo" : "photos"}</p>
@@ -231,7 +229,7 @@
   .tp-cover { position: relative; z-index: 1; aspect-ratio: 4 / 3; border-radius: 1vw; overflow: hidden; background: linear-gradient(160deg, #26262a, #161618);
     transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick); }
   .tp-cover img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .6s var(--tv-ease); }
-  .tp-cover img:global(.in) { opacity: 1; } /* set by fadeIn, so Svelte can't see it in the markup */
+  .tp-cover img:global(.loaded) { opacity: 1; } /* marked by main.js as it arrives */
   .active .tp-album.tv-focus .tp-cover { transform: scale(1.07); box-shadow: var(--tv-ring), var(--tv-lift); }
   .tp-name { margin: 2.2vh .2vw 0; font-size: var(--tv-body); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, .8); transition: transform var(--tv-quick) var(--tv-ease), color .2s; }
   .tp-count { margin: .4vh .2vw 0; font-size: var(--tv-small); color: rgba(255, 255, 255, .5); transition: transform var(--tv-quick) var(--tv-ease); }

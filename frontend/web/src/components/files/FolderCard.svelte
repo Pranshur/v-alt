@@ -11,7 +11,6 @@
   const selecting = $derived(isSelecting());
   const covers = $derived(entry.covers || []);
   let pick = $state(0);
-  let loaded = $state(false);
   // svelte-ignore state_referenced_locally
   const press = special ? { onclick: special } : pressHandlers(entry, () => openEntry(entry));
 </script>
@@ -22,7 +21,7 @@
     <span class="cover" class:stack={covers.length > 1}>
       <span class="mosaic">
         {#if covers[pick]}
-          {#key covers[pick]}<img src={thumbURL(covers[pick], entry.mtime)} alt="" loading="lazy" decoding="async" class:in={loaded} onload={() => (loaded = true)} onerror={() => { loaded = false; pick++; }} />{/key}
+          {#key covers[pick]}<img src={thumbURL(covers[pick], entry.mtime)} alt="" loading="lazy" decoding="async" onerror={() => pick++} />{/key}
         {:else}<span class="fglyph"><Icon name={entry.starredCard ? "star" : "folder"} /></span>{/if}
       </span>
     </span>

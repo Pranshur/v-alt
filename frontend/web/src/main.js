@@ -20,6 +20,9 @@ if (onTV) {
   // (never while something plays), so an update is there without restarting the app.
   setInterval(() => { checkedAt = 0; newerVersion(); }, 2 * 60 * 1000);
 }
+// Pictures fade in as they arrive rather than popping in: every image that loads is marked, and the styles fade the
+// ones that ask for it (posters, album covers). Listening from the start, before any image exists, none is missed.
+document.addEventListener("load", (e) => { if (e.target.tagName === "IMG") e.target.classList.add("loaded"); }, true);
 mount(App, { target: document.getElementById("app") });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
