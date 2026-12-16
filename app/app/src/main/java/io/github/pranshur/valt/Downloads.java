@@ -1,22 +1,70 @@
 package io.github.pranshur.valt;
 
+import android.app.Activity;
+import android.app.Dialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.util.Log;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
-
+import android.os.PowerManager;
+import android.os.StatFs;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import io.github.pranshur.valt.MainActivity.IO;
+import io.github.pranshur.valt.MainActivity.VaultApi;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+
 
 /**
  * Films and episodes kept on the phone, to watch with no connection. Each is a record:
@@ -26,7 +74,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * Places reached while watching offline are kept here too, and given to V-alt when it's reachable again.
  */
-final class Downloads {
+public final class Downloads {
+    static final String TAG = "valt-downloads";
     interface Listener { void changed(); }
 
     private static final Object lock = new Object();
@@ -108,8 +157,10 @@ final class Downloads {
         synchronized (lock) {
             JSONObject o = get(c, path);
             if (o != null) {
+                Log.i(TAG, "[add] " + path + " is already here (" + o.optString("state") + ")");
                 if ("failed".equals(o.optString("state")) || "paused".equals(o.optString("state"))) put(o, "state", "queued");
             } else {
+                Log.i(TAG, "[add] queued " + path);
                 o = new JSONObject();
                 put(o, "id", path);
                 put(o, "path", path);
@@ -155,17 +206,20 @@ final class Downloads {
     }
 
     static void pause(Context c, String id) {
+        Log.i(TAG, "[pause] " + id);
         set(c, id, "state", "paused");
         DownloadService.cancel(id);
     }
 
     static void resume(Context c, String id) {
+        Log.i(TAG, "[resume] " + id);
         set(c, id, "state", "queued");
         c.startForegroundService(new Intent(c, DownloadService.class));
     }
 
     /** Takes a download off the phone, files and all. */
     static void remove(Context c, String id) {
+        Log.i(TAG, "[remove] " + id);
         DownloadService.cancel(id);
         synchronized (lock) {
             JSONArray a = all(c), b = new JSONArray();
@@ -269,6 +323,7 @@ final class Downloads {
                 if (!VaultApi.postTaken(base, "api/progress", "{\"path\":" + JSONObject.quote(o.optString("path")) + ",\"position\":" + o.optDouble("position")
                         + ",\"duration\":" + o.optDouble("duration") + ",\"device\":\"phone\"}")) left.put(o);
             }
+            if (p.length() > 0) Log.i(TAG, "[sync] sent " + (p.length() - left.length()) + " of " + p.length() + " places watched offline");
             // Places noted while this ran stay too.
             synchronized (lock) {
                 JSONArray now = pending(app);
@@ -278,5 +333,662 @@ final class Downloads {
                 app.getSharedPreferences("valt", Context.MODE_PRIVATE).edit().putString("pendingProgress", left.toString()).apply();
             }
         });
+    }
+
+    /**
+     * Downloads: what's on the phone, ready to watch with no connection at all, and what's still coming,
+     * with its progress. Films first, then each series with its episodes in order. Tap to play; ⋮ to pause or delete.
+     */
+    public static class DownloadsActivity extends Activity implements Downloads.Listener {
+        private static final int BG = Color.BLACK, TEXT = Color.WHITE, DIM = 0x99EBEBF5, FILL = 0xFF1C1C1E, ACCENT = 0xFF0A84FF, RED = 0xFFFF453A;
+
+        private LinearLayout list;
+        private TextView storage;
+        private final Map<String, View> rows = new LinkedHashMap<>();
+        private final Map<String, String> drawn = new LinkedHashMap<>();
+
+        @Override
+        protected void onCreate(Bundle saved) {
+            super.onCreate(saved);
+            getWindow().setStatusBarColor(BG);
+            getWindow().setNavigationBarColor(BG);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setBackgroundColor(BG);
+            scroll.setFillViewport(true);
+            LinearLayout page = new LinearLayout(this);
+            page.setOrientation(LinearLayout.VERTICAL);
+            page.setPadding(dp(20), dp(8), dp(20), dp(32));
+            scroll.addView(page);
+            scroll.setOnApplyWindowInsetsListener((v, in) -> {
+                page.setPadding(dp(20), dp(8) + in.getSystemWindowInsetTop(), dp(20), dp(32) + in.getSystemWindowInsetBottom());
+                return in;
+            });
+
+            LinearLayout top = new LinearLayout(this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            ImageButton back = round(R.drawable.ic_back, "Back");
+            back.setOnClickListener(v -> finish());
+            top.addView(back);
+            page.addView(top);
+
+            TextView h = text("Downloads", 34, TEXT, true);
+            h.setPadding(0, dp(10), 0, dp(2));
+            page.addView(h);
+            storage = text("", 14, DIM, false);
+            page.addView(storage);
+
+            list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+            list.setPadding(0, dp(14), 0, 0);
+            page.addView(list);
+            setContentView(scroll);
+        }
+
+        @Override
+        protected void onResume() {
+            super.onResume();
+            Downloads.listen(this);
+            rebuild();
+            Downloads.sync(this);
+        }
+
+        @Override
+        protected void onPause() {
+            Downloads.unlisten(this);
+            super.onPause();
+        }
+
+        @Override
+        public void changed() {
+            // Only what changed is redrawn, so progress moves smoothly without the list jumping.
+            JSONArray all = Downloads.list(this);
+            if (all.length() != rows.size()) { rebuild(); return; }
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject o = all.optJSONObject(i);
+                View row = rows.get(o.optString("id"));
+                if (row == null) { rebuild(); return; }
+                String key = o.optString("state") + o.optLong("done") + o.optDouble("position", 0) + o.optString("posterFile");
+                if (!key.equals(drawn.get(o.optString("id")))) {
+                    drawn.put(o.optString("id"), key);
+                    fill(row, o);
+                }
+            }
+            showStorage();
+        }
+
+        private void rebuild() {
+            list.removeAllViews();
+            rows.clear();
+            drawn.clear();
+            JSONArray all = Downloads.list(this);
+            showStorage();
+            if (all.length() == 0) {
+                empty();
+                return;
+            }
+            // Films, newest first; then each series, its episodes in order.
+            List<JSONObject> films = new ArrayList<>();
+            Map<String, List<JSONObject>> shows = new LinkedHashMap<>();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject o = all.optJSONObject(i);
+                if (o.optString("show").isEmpty()) films.add(o);
+                else shows.computeIfAbsent(o.optString("show"), k -> new ArrayList<>()).add(o);
+            }
+            if (!films.isEmpty()) {
+                if (!shows.isEmpty()) list.addView(section("Films"));
+                for (JSONObject o : films) list.addView(row(o));
+            }
+            for (Map.Entry<String, List<JSONObject>> e : shows.entrySet()) {
+                list.addView(section(e.getKey()));
+                List<JSONObject> eps = e.getValue();
+                eps.sort((a, b) -> a.optInt("season") != b.optInt("season") ? a.optInt("season") - b.optInt("season") : a.optInt("episode") - b.optInt("episode"));
+                for (JSONObject o : eps) list.addView(row(o));
+            }
+        }
+
+        private void showStorage() {
+            long used = Downloads.bytesUsed(this);
+            long free = new StatFs(Downloads.dir(this).getPath()).getAvailableBytes();
+            storage.setText(size(used) + " on this phone · " + size(free) + " free");
+        }
+
+        private void empty() {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setGravity(Gravity.CENTER_HORIZONTAL);
+            box.setPadding(dp(12), dp(90), dp(12), 0);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(R.drawable.ic_download);
+            icon.setAlpha(0.5f);
+            box.addView(icon, new LinearLayout.LayoutParams(dp(56), dp(56)));
+            TextView t = text("No downloads yet", 20, TEXT, true);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(16), 0, dp(8));
+            box.addView(t);
+            TextView s = text("Tap Download on a film or episode in V-alt, and watch it here anywhere, with no connection.", 15, DIM, false);
+            s.setGravity(Gravity.CENTER);
+            box.addView(s);
+            list.addView(box);
+        }
+
+        private TextView section(String name) {
+            TextView t = text(name, 20, TEXT, true);
+            t.setPadding(0, dp(22), 0, dp(10));
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            return t;
+        }
+
+        // A row: poster (with how much has been watched along its foot), title, what's happening, and its menu.
+        private View row(JSONObject o) {
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, dp(7), 0, dp(7));
+            r.setBackground(getDrawable(android.R.drawable.list_selector_background));
+
+            FrameLayout poster = new FrameLayout(this);
+            poster.setBackground(roundRect(FILL, 10));
+            poster.setClipToOutline(true);
+            poster.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline out) { out.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(10)); }
+            });
+            ImageView img = new ImageView(this);
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            img.setTag("img");
+            poster.addView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ImageView play = new ImageView(this);
+            play.setImageResource(R.drawable.ic_play);
+            play.setTag("play");
+            play.setPadding(dp(8), dp(8), dp(8), dp(8));
+            play.setBackground(roundRect(0x99000000, 18));
+            poster.addView(play, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+            ProgressBar watched = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            watched.setTag("watched");
+            watched.setMax(1000);
+            watched.setProgressTintList(android.content.res.ColorStateList.valueOf(RED));
+            watched.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x66FFFFFF));
+            poster.addView(watched, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4), Gravity.BOTTOM));
+            r.addView(poster, new LinearLayout.LayoutParams(dp(o.optString("show").isEmpty() ? 72 : 112), dp(o.optString("show").isEmpty() ? 108 : 63)));
+
+            LinearLayout words = new LinearLayout(this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.setPadding(dp(14), 0, dp(6), 0);
+            TextView title = text("", 16, TEXT, true);
+            title.setTag("title");
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            words.addView(title);
+            TextView line = text("", 13, DIM, false);
+            line.setTag("line");
+            line.setPadding(0, dp(3), 0, 0);
+            words.addView(line);
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setTag("bar");
+            bar.setMax(1000);
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+            bp.topMargin = dp(8);
+            words.addView(bar, bp);
+            r.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            ImageButton more = round(R.drawable.ic_more_vert, "More");
+            more.setBackground(null);
+            more.setOnClickListener(v -> menu(o.optString("id")));
+            r.addView(more);
+
+            String id = o.optString("id");
+            r.setOnClickListener(v -> tap(id));
+            r.setOnLongClickListener(v -> { menu(id); return true; });
+            rows.put(id, r);
+            fill(r, o);
+            return r;
+        }
+
+        private void fill(View r, JSONObject o) {
+            String state = o.optString("state");
+            boolean done = "done".equals(state);
+            ((TextView) r.findViewWithTag("title")).setText(label(o));
+            TextView line = r.findViewWithTag("line");
+            ProgressBar bar = r.findViewWithTag("bar");
+            long total = o.optLong("total"), got = o.optLong("done");
+            int pct = total > 0 ? (int) (got * 100 / total) : 0;
+            line.setTextColor(DIM);
+            switch (state) {
+                case "done":
+                    line.setText(watchedLine(o) + size(total));
+                    break;
+                case "downloading":
+                    line.setText(total > 0 ? "Downloading · " + pct + "% · " + size(got) + " of " + size(total) : "Downloading…");
+                    break;
+                case "waiting":
+                    line.setText("Waiting for a connection · " + pct + "%");
+                    break;
+                case "paused":
+                    line.setText("Paused · " + pct + "%");
+                    break;
+                case "failed":
+                    line.setText(o.optString("error", "Couldn't download it."));
+                    line.setTextColor(RED);
+                    break;
+                default:
+                    line.setText("Waiting to download");
+            }
+            bar.setVisibility(done ? View.GONE : View.VISIBLE);
+            bar.setProgress(total > 0 ? (int) (got * 1000 / total) : 0);
+            r.findViewWithTag("play").setVisibility(done ? View.VISIBLE : View.GONE);
+            ProgressBar watched = r.findViewWithTag("watched");
+            double dur = o.optDouble("duration", 0), pos = o.optDouble("position", 0);
+            watched.setVisibility(done && dur > 0 && pos > 5 ? View.VISIBLE : View.GONE);
+            watched.setProgress(dur > 0 ? (int) (pos * 1000 / dur) : 0);
+            ImageView img = r.findViewWithTag("img");
+            String pf = o.optString("posterFile", "");
+            if (!pf.isEmpty() && img.getDrawable() == null) {
+                BitmapFactory.Options opt = new BitmapFactory.Options();
+                opt.inSampleSize = 2;
+                Bitmap b = BitmapFactory.decodeFile(pf, opt);
+                if (b != null) img.setImageBitmap(b);
+            }
+            r.setAlpha("failed".equals(state) ? 0.8f : 1f);
+        }
+
+        private static String label(JSONObject o) {
+            String t = o.optString("title");
+            if (!o.optString("show").isEmpty() && o.optInt("episode") > 0) {
+                String se = o.optInt("season") > 0 ? "S" + o.optInt("season") + " E" + o.optInt("episode") : "Episode " + o.optInt("episode");
+                return t.isEmpty() ? se : se + " · " + t;
+            }
+            return t;
+        }
+
+        private static String watchedLine(JSONObject o) {
+            double dur = o.optDouble("duration", 0), pos = o.optDouble("position", 0);
+            if (dur <= 0 || pos < 5) return "";
+            if (dur - pos < 180) return "Watched · ";
+            long left = Math.round((dur - pos) / 60);
+            return (left >= 60 ? left / 60 + "h " + left % 60 + "m" : left + "m") + " left · ";
+        }
+
+        private void tap(String id) {
+            JSONObject o = Downloads.get(this, id);
+            if (o == null) return;
+            switch (o.optString("state")) {
+                case "done": play(o); break;
+                case "downloading": case "queued": Downloads.pause(this, id); break;
+                default: Downloads.resume(this, id);
+            }
+        }
+
+        // ⋮: what can be done with it, as a sheet from the bottom.
+        private void menu(String id) {
+            JSONObject o = Downloads.get(this, id);
+            if (o == null) return;
+            Dialog d = new Dialog(this);
+            d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            LinearLayout s = new LinearLayout(this);
+            s.setOrientation(LinearLayout.VERTICAL);
+            s.setPadding(dp(8), dp(18), dp(8), dp(18));
+            s.setBackground(getDrawable(R.drawable.sheet));
+            TextView t = text(label(o), 17, TEXT, true);
+            t.setPadding(dp(16), 0, dp(16), dp(10));
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            s.addView(t);
+            String state = o.optString("state");
+            if ("done".equals(state)) s.addView(item(R.drawable.ic_play, "Play", TEXT, () -> { d.dismiss(); play(o); }));
+            else if ("downloading".equals(state) || "queued".equals(state)) s.addView(item(R.drawable.ic_pause, "Pause download", TEXT, () -> { d.dismiss(); Downloads.pause(this, id); }));
+            else s.addView(item(R.drawable.ic_download, "Resume download", TEXT, () -> { d.dismiss(); Downloads.resume(this, id); }));
+            s.addView(item(R.drawable.ic_delete, "done".equals(state) ? "Delete download" : "Cancel download", RED, () -> { d.dismiss(); Downloads.remove(this, id); }));
+            d.setContentView(s);
+            Window w = d.getWindow();
+            if (w != null) {
+                w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                w.setGravity(Gravity.BOTTOM);
+                w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                w.getAttributes().windowAnimations = android.R.style.Animation_InputMethod;
+                w.getDecorView().setPadding(dp(10), 0, dp(10), dp(14));
+            }
+            d.show();
+        }
+
+        private View item(int icon, String name, int color, Runnable run) {
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(dp(16), dp(14), dp(16), dp(14));
+            r.setBackground(getDrawable(android.R.drawable.list_selector_background));
+            ImageView i = new ImageView(this);
+            i.setImageResource(icon);
+            i.setColorFilter(color);
+            r.addView(i, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            TextView t = text(name, 16, color, false);
+            t.setPadding(dp(16), 0, 0, 0);
+            r.addView(t);
+            r.setOnClickListener(v -> run.run());
+            return r;
+        }
+
+        // Plays it from the phone, from where it was left; a series goes on to the next episode that's downloaded.
+        private void play(JSONObject o) {
+            try {
+                JSONObject item = asItem(o);
+                JSONArray queue = new JSONArray();
+                if (!o.optString("show").isEmpty()) {
+                    JSONArray all = Downloads.list(this);
+                    List<JSONObject> eps = new ArrayList<>();
+                    for (int i = 0; i < all.length(); i++) {
+                        JSONObject x = all.optJSONObject(i);
+                        if (o.optString("show").equals(x.optString("show")) && "done".equals(x.optString("state"))) eps.add(x);
+                    }
+                    eps.sort((a, b) -> a.optInt("season") != b.optInt("season") ? a.optInt("season") - b.optInt("season") : a.optInt("episode") - b.optInt("episode"));
+                    boolean after = false;
+                    for (JSONObject x : eps) {
+                        if (after) queue.put(asItem(x));
+                        if (x.optString("id").equals(o.optString("id"))) after = true;
+                    }
+                }
+                double dur = o.optDouble("duration", 0), pos = o.optDouble("position", 0);
+                double start = dur > 0 && dur - pos < 180 ? 0 : pos;
+                String base = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+                startActivity(new Intent(this, PlayerActivity.class)
+                        .putExtra("item", item.toString())
+                        .putExtra("queue", queue.toString())
+                        .putExtra("base", base)
+                        .putExtra("start", start)
+                        .putExtra("offline", true));
+            } catch (Exception ignored) {
+            }
+        }
+
+        private static JSONObject asItem(JSONObject o) throws Exception {
+            JSONObject i = new JSONObject();
+            i.put("url", Uri.fromFile(new File(o.optString("file"))).toString());
+            String sub = o.optString("subtitleFile", "");
+            i.put("subtitle", sub.isEmpty() ? "" : Uri.fromFile(new File(sub)).toString());
+            i.put("title", label(o));
+            i.put("detail", o.optString("show").isEmpty() ? o.optString("detail") : o.optString("show"));
+            i.put("path", o.optString("path"));
+            i.put("trick", o.optString("trickDir", ""));
+            return i;
+        }
+
+        // ---- Small pieces ----
+
+        private ImageButton round(int icon, String name) {
+            ImageButton b = new ImageButton(this);
+            b.setImageResource(icon);
+            b.setContentDescription(name);
+            b.setBackground(roundRect(FILL, 22));
+            b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+            return b;
+        }
+
+        private TextView text(String s, int sp, int color, boolean bold) {
+            TextView t = new TextView(this);
+            t.setText(s);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+            t.setTextColor(color);
+            if (bold) t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            return t;
+        }
+
+        private GradientDrawable roundRect(int color, int radius) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(color);
+            g.setCornerRadius(dp(radius));
+            return g;
+        }
+
+        private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+        static String size(long b) {
+            if (b < 1 << 20) return Math.max(0, b / 1024) + " KB";
+            if (b < 1L << 30) return String.format(Locale.US, "%.0f MB", b / 1048576.0);
+            return String.format(Locale.US, "%.1f GB", b / 1073741824.0);
+        }
+    }
+
+    /**
+     * Downloads films and episodes one at a time, carrying on with the app closed and picking up where it stopped when
+     * the connection comes back. Its progress shows in the app's Downloads; Android asks for a notification while it
+     * works in the background, kept to one quiet line.
+     */
+    public static class DownloadService extends Service {
+        private static final String CHANNEL = "downloads";
+        private static final int ID = 7;
+        private static volatile String cancelled = null;
+        private static volatile String working = null;
+
+        private Thread worker;
+        private PowerManager.WakeLock wake;
+        private WifiManager.WifiLock wifi;
+        private ConnectivityManager.NetworkCallback onNetwork;
+
+        /** Stops the download with this id if it's the one going. */
+        static void cancel(String id) {
+            if (id != null && id.equals(working)) cancelled = id;
+        }
+
+        @Override
+        public IBinder onBind(Intent i) { return null; }
+
+        @Override
+        public void onCreate() {
+            super.onCreate();
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            ch.setSound(null, null);
+            nm.createNotificationChannel(ch);
+            wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "valt:download");
+            wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "valt:download");
+            // A download waiting for a connection starts again the moment there's one.
+            onNetwork = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { kick(); }
+            };
+            ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerDefaultNetworkCallback(onNetwork);
+        }
+
+        @Override
+        public int onStartCommand(Intent intent, int flags, int startId) {
+            Notification n = note("Getting ready…", 0, true);
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            else startForeground(ID, n);
+            kick();
+            return START_STICKY;
+        }
+
+        private synchronized void kick() {
+            if (worker != null && worker.isAlive()) return;
+            worker = new Thread(this::work, "valt-downloads");
+            worker.start();
+        }
+
+        private void work() {
+            wake.acquire(6 * 60 * 60 * 1000L);
+            wifi.acquire();
+            boolean waiting = false;
+            try {
+                JSONObject o;
+                int failures = 0;
+                while ((o = Downloads.next(this)) != null) {
+                    String id = o.optString("id");
+                    try {
+                        fetch(o);
+                        failures = 0;
+                    } catch (Cancelled c) {
+                        // Paused or removed: the record says which already.
+                        Log.i(TAG, "[fetch] " + id + " stopped (paused or removed)");
+                    } catch (IOException e) {
+                        // No connection (Tailscale off, out of range): waits for one, then carries on.
+                        Log.w(TAG, "[fetch] " + id + " failed (" + (failures + 1) + " in a row): " + e);
+                        if (!online()) {
+                            Log.i(TAG, "[fetch] no connection: waiting for one");
+                            Downloads.set(this, id, "state", "waiting");
+                            waiting = true;
+                            break;
+                        }
+                        if (++failures >= 3) {
+                            JSONObject ch = new JSONObject();
+                            try { ch.put("state", "failed"); ch.put("error", "Couldn't download it. Try again in a while."); } catch (Exception ignored) { }
+                            Downloads.update(this, id, ch);
+                            Log.e(TAG, "[fetch] " + id + " gave up after 3 tries");
+                            failures = 0;
+                        } else {
+                            try { Thread.sleep(3000L * failures); } catch (InterruptedException ie) { break; }
+                        }
+                    }
+                }
+            } finally {
+                working = null;
+                if (wifi.isHeld()) wifi.release();
+                if (wake.isHeld()) wake.release();
+                if (waiting) {
+                    // Kept going, quietly, so it carries on by itself once there's a connection.
+                    getSystemService(NotificationManager.class).notify(ID, note("Waiting for a connection to your V-alt", 0, false));
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf();
+                }
+            }
+        }
+
+        private static final class Cancelled extends Exception { }
+
+        private boolean online() {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            return cm.getActiveNetwork() != null;
+        }
+
+        // The film itself, picking up after the bytes already here; then its subtitles and poster, which are small.
+        private void fetch(JSONObject o) throws IOException, Cancelled {
+            String id = o.optString("id");
+            working = id;
+            cancelled = null;
+            File file = new File(o.optString("file"));
+            long have = file.exists() ? file.length() : 0;
+            // The poster first (it's small), so Downloads shows what's coming while the film itself is on its way.
+            if (o.optString("posterFile", "").isEmpty()) {
+                String poster = small(o.optString("posterUrl"), new File(file.getPath() + ".jpg"));
+                if (poster != null) Downloads.set(this, id, "posterFile", poster);
+            }
+            Downloads.set(this, id, "state", "downloading");
+            long started = System.currentTimeMillis(), from = have;
+            Log.i(TAG, "[fetch] " + id + (have > 0 ? " picking up at " + DownloadsActivity.size(have) : " starting"));
+            HttpURLConnection h = VaultApi.open(o.optString("url"), 15000, 30000);
+            if (have > 0) h.setRequestProperty("Range", "bytes=" + have + "-");
+            int code = h.getResponseCode();
+            if (code == 416) { // all here already
+                h.disconnect();
+            } else {
+                if (code != 200 && code != 206) { h.disconnect(); throw new IOException("HTTP " + code); }
+                if (code == 200) have = 0; // the NAS sent it whole: start again
+                long total = have + Math.max(0, h.getContentLengthLong());
+                Downloads.set(this, id, "total", total);
+                String title = o.optString("title");
+                try (InputStream in = h.getInputStream(); OutputStream out = new FileOutputStream(file, have > 0)) {
+                    byte[] buf = new byte[256 * 1024];
+                    long done = have, told = 0;
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (id.equals(cancelled)) throw new Cancelled();
+                        out.write(buf, 0, n);
+                        done += n;
+                        long now = System.currentTimeMillis();
+                        if (now - told > 700) {
+                            told = now;
+                            Downloads.set(this, id, "done", done);
+                            int pct = total > 0 ? (int) (done * 100 / total) : 0;
+                            getSystemService(NotificationManager.class).notify(ID, note(title + " · " + pct + "%", pct, total <= 0));
+                        }
+                    }
+                    Downloads.set(this, id, "done", done);
+                } finally {
+                    h.disconnect();
+                }
+            }
+            // Its scrubbing frames, if V-alt has made them (asked for now if not, and picked up when it's done).
+            if (Downloads.get(this, id) != null && Downloads.get(this, id).optString("trickDir", "").isEmpty()) {
+                String tp = trick(o.optString("path"), new File(file.getPath() + ".tp"));
+                if (tp != null) Downloads.set(this, id, "trickDir", tp);
+            }
+            JSONObject ch = new JSONObject();
+            try {
+                String sub = small(o.optString("subtitleUrl"), new File(file.getPath() + subExt(o.optString("subtitleUrl"))));
+                if (sub != null) ch.put("subtitleFile", sub);
+                // Had at the start; tried once more if it couldn't be then.
+                if (Downloads.get(this, id) != null && Downloads.get(this, id).optString("posterFile", "").isEmpty()) {
+                    String poster = small(o.optString("posterUrl"), new File(file.getPath() + ".jpg"));
+                    if (poster != null) ch.put("posterFile", poster);
+                }
+                ch.put("state", "done");
+                ch.put("done", file.length());
+                ch.put("total", file.length());
+            } catch (Exception e) {
+                Log.w(TAG, "[fetch] " + id + ": subtitles or poster not fetched: " + e);
+            }
+            Downloads.update(this, id, ch);
+            double secs = Math.max(1, (System.currentTimeMillis() - started) / 1000.0);
+            Log.i(TAG, String.format(java.util.Locale.ROOT, "[fetch] %s done: %s in %.0f s (%.1f MB/s)", id, DownloadsActivity.size(file.length()), secs, (file.length() - from) / secs / 1e6));
+        }
+
+        // A film's scrubbing frames from V-alt, beside it: its sheets and how they're laid out.
+        private String trick(String path, File dir) {
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+                String home = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+                String q = java.net.URLEncoder.encode(path, "UTF-8");
+                File meta = new File(dir, "meta.json");
+                if (small(home + "api/media/trickplay?path=" + q, meta) == null) return null;
+                org.json.JSONObject o = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(meta.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+                if (!o.optBoolean("ready")) { //noinspection ResultOfMethodCallIgnored
+                    meta.delete(); return null; }
+                org.json.JSONObject m = o.getJSONObject("meta");
+                try (java.io.OutputStream out = new FileOutputStream(meta)) { out.write(m.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+                for (int k = 1; k <= m.getInt("sheets"); k++) {
+                    if (small(home + "api/media/trickplay/sheet?n=" + k + "&path=" + q, new File(dir, "s" + k + ".jpg")) == null) return null;
+                }
+                return dir.getPath();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        // The subtitle file's own kind (.srt, .ass, .vtt), from its name in the link.
+        private static String subExt(String url) {
+            String u = android.net.Uri.decode(url == null ? "" : url).toLowerCase();
+            for (String e : new String[]{".ass", ".ssa", ".vtt", ".sub"}) if (u.contains(e)) return e;
+            return ".srt";
+        }
+
+        // A small file beside the film (subtitles, the poster): fine to go without if it can't be had.
+        private String small(String url, File to) {
+            if (url == null || url.isEmpty()) return null;
+            try (OutputStream out = new FileOutputStream(to)) {
+                out.write(VaultApi.getBytes(url, 10000, 20000));
+                return to.getPath();
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        private Notification note(String text, int pct, boolean unknown) {
+            PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, DownloadsActivity.class), PendingIntent.FLAG_IMMUTABLE);
+            return new Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_download)
+                    .setContentTitle("Downloading")
+                    .setContentText(text)
+                    .setProgress(100, pct, unknown)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(open)
+                    .build();
+        }
+
+        @Override
+        public void onDestroy() {
+            try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(onNetwork); } catch (Exception ignored) { }
+            super.onDestroy();
+        }
     }
 }

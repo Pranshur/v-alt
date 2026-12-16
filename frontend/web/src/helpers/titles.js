@@ -59,7 +59,7 @@ export function describe(name, site = "") {
   // Cam and friends are checked first: "HDCAM 1080p WEB" is still a cam.
   const src = SOURCES.slice(-4).find(([re]) => re.test(flat)) || SOURCES.find(([re]) => re.test(flat));
   // An episode: "S01E02", "S01 - 05", or "2x05". (The NAS reads names the same way: backend/media/titles.go, tested on
-  // the same examples, backend/media/testdata/release-names.json.)
+  // the same examples, backend/testdata/release-names.json.)
   const ep = flat.match(/\bS(\d{1,2})\s?E(\d{1,4})\b/i) || flat.match(/\bS(\d{1,2})\s+(?:-\s+)?(\d{1,3})(?=\s*$|\s*[[(]|\s+\d{3,4}p\b)/i) || flat.match(/\b(\d{1,2})x(\d{2,3})\b/);
   const season = flat.match(/\b(?:season (\d+)|S(\d{1,2}))\b/i);
   // The release year: one that has happened (or nearly), and the last such, as a year in a title comes first

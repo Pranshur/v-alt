@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 OUT="${1:-dist}"
 VERSION="${2:-$(git describe --tags --always 2>/dev/null || echo dev)}"
 REPO="${3:-Pranshur/v-alt}"
-STAMP="-s -w -X vault/install.Version=$VERSION -X vault/install.Repo=$REPO"
+STAMP="-s -w -X main.Version=$VERSION -X main.Repo=$REPO"
 rm -rf "$OUT" && mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"
 (cd frontend/web && npm ci --silent && npx vite build --logLevel warn)
 (cd backend && go vet ./... && go test -count=1 ./...)
@@ -20,7 +20,7 @@ for target in armv6:arm:6 armv7:arm:7 arm64:arm64: amd64:amd64:; do
   (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags "$STAMP" -o "$dir/vault" .)
   (cd vault-downloads && CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOARM="$goarm" go build -trimpath -ldflags "-s -w" -o "$dir/vault-downloads" .)
   cp backend/systemd/* vault-downloads/systemd/vault-downloads.service "$dir/systemd/"
-  cp install.sh LICENSE NOTICE.md README.md THIRD-PARTY.md backend/install/profile.env "$dir/"
+  cp install.sh LICENSE NOTICE.md README.md THIRD-PARTY.md backend/profile.env "$dir/"
   # The licences of what's compiled in: Go's standard library, and the web app's typeface and libraries.
   mkdir -p "$dir/licenses" && cp licenses/* frontend/web/public/licenses/* "$dir/licenses/"
   # Files owned by root in the archive, not by whoever built it.

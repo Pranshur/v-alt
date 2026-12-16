@@ -1,29 +1,29 @@
 package io.github.pranshur.valt;
 
 import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.MediaMetadata;
-import android.media.session.MediaSession;
-import android.media.session.PlaybackState;
-import android.app.Activity;
-import android.app.PictureInPictureParams;
-import android.widget.ScrollView;
 import android.content.pm.ActivityInfo;
-import android.app.PendingIntent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.util.LruCache;
 import android.util.Rational;
 import android.util.TypedValue;
@@ -42,18 +42,10 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
-import org.videolan.libvlc.LibVLC;
-import org.videolan.libvlc.Media;
-import org.videolan.libvlc.MediaPlayer;
-import org.videolan.libvlc.RendererDiscoverer;
-
 import androidx.mediarouter.media.MediaRouter;
-
 import com.google.android.gms.cast.CastDevice;
 import com.google.android.gms.cast.MediaInfo;
 import com.google.android.gms.cast.MediaLoadRequestData;
@@ -64,15 +56,25 @@ import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManagerListener;
 import com.google.android.gms.cast.framework.media.RemoteMediaClient;
-import org.videolan.libvlc.RendererItem;
-import org.videolan.libvlc.interfaces.IMedia;
-
+import io.github.pranshur.valt.MainActivity.VaultApi;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.RendererDiscoverer;
+import org.videolan.libvlc.RendererItem;
+import org.videolan.libvlc.interfaces.IMedia;
+
+
+
+
 
 /**
  * Films and episodes, played by VLC on the phone: any file, straight from the NAS, as it is.
@@ -84,6 +86,7 @@ import java.util.concurrent.Executors;
  * How far it got goes back to Vault as it plays, for Continue watching; a series goes on to its next episode.
  */
 public class PlayerActivity extends Activity {
+    private static final String TAG = "valt-player";
     // A film or episode: where it is, its subtitles, and what to call it.
     static final class Item {
         final String url, subtitle, title, detail, path, trick, still;
@@ -276,6 +279,7 @@ public class PlayerActivity extends Activity {
     // ---- Playing ----
 
     private void load(Item it, double from) {
+        Log.i(TAG, "[play] " + it.path + (from > 0 ? " from " + clock((long) (from * 1000)) : ""));
         current = it;
         started = false;
         ended = false;
@@ -339,6 +343,7 @@ public class PlayerActivity extends Activity {
                 report(false);
                 break;
             case MediaPlayer.Event.EndReached:
+                Log.i(TAG, "[play] ended: " + current.path + (queue.isEmpty() ? "" : ", next of " + queue.size()));
                 ended = true;
                 report(true);
                 if (SLEEP[sleepIndex] == -1) { sleepIndex = 0; finish(); return; }
@@ -347,6 +352,7 @@ public class PlayerActivity extends Activity {
                 break;
             case MediaPlayer.Event.EncounteredError:
                 // The Wi-Fi blinked, or the NAS was busy: tried again from where it was, a few times, before giving up.
+                Log.w(TAG, "[play] error at " + clock(lastTime) + " in " + current.path + ", try " + (retries + 1));
                 if (started && retries < 3) {
                     retries++;
                     long at = lastTime;
@@ -1445,6 +1451,7 @@ public class PlayerActivity extends Activity {
     private void castToRoute(MediaRouter.RouteInfo r) {
         if (current.path.isEmpty() || base == null || base.isEmpty()) { flash(null, "Casting needs your V-alt"); return; }
         castName = r.getName();
+        Log.i(TAG, "[cast] " + current.path + " to " + castName);
         flash(null, "Connecting to " + castName + "…");
         CastSession cs = castCtx.getSessionManager().getCurrentCastSession();
         if (cs != null && cs.isConnected() && r.isSelected()) castLoad(cs);

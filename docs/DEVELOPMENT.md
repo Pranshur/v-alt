@@ -2,25 +2,35 @@
 
 ## How it works
 
-- `backend/`: the Go server. Every file access goes through `os.Root`, so nothing outside the drive can be reached;
-  on 32-bit Linux, `helpers/largefile*.go` adds the flag `os.Root` leaves out, so files over 2 GB open. Uploads are
-  resumable; previews come from libjpeg-turbo and ffmpeg.
-- `backend/nas/`: `vault health` and the other jobs that run as root from systemd timers and path units: drive
-  health and mounting, spin-down, power off and eject, network drives, nightly backup, updates, and encrypted Web
-  Push. V-alt's own service has no internet access, so it hands these jobs requests through files in
-  `/var/lib/vault`, which the `.path` units watch.
-- `backend/home/`: lights and infrared remotes. `backend/media/`: film and series names. `backend/thumbs/`:
-  previews and scrubbing frames.
+- `backend/`: the Go server, one package in eight files. Every file access goes through `os.Root`, so nothing
+  outside the drive can be reached.
+  - `main.go`: start-up, routes, sign-in, settings, the app download, and the basics every part shares (state
+    files, background jobs, JSON, safe paths, serving files).
+  - `files.go`: browsing, changing, uploading, the Private folder, photos, and previews (libjpeg-turbo, ffmpeg).
+  - `media.go`: films and series, release names, subtitles, making a film play everywhere, casting, add-ons.
+  - `lending.go`: helpers (the Mac, and members' phones) that convert films for older Chromecasts.
+  - `people.go`: members, shares, notifications and Web Push, insights.
+  - `nas.go`: `vault health` and the other jobs that run as root from systemd timers and path units: drive health
+    and mounting, spin-down, network drives, nightly backup and restore, updates. V-alt's own service has no
+    internet access, so it hands these jobs requests through files in `/var/lib/vault`, which the `.path` units
+    watch.
+  - `home.go`: `vault home`, lights and infrared remotes. `links.go`: `vault links`, the share-link server.
+  - `server_test.go`: every test.
 - `frontend/web/`: the Svelte interface, built into `backend/web/` and compiled into the program.
-- `app/`: the Android app (a WebView shell with its own libVLC player, Cast and offline downloads).
-- `vault-downloads/`: the optional Downloads add-on. `mac-helper/`: an optional helper that lets a Mac convert films
+- `app/`: the Android app, in four files under `app/app/src/main/java/io/github/pranshur/valt/`:
+  `MainActivity.java` (the shell around V-alt's pages, its bridge, updates, notifications, About, Cast options),
+  `PlayerActivity.java` (the libVLC player and casting), `Downloads.java` (films kept on the phone, their screen and
+  the service that fetches them) and `Lending.java` (a device lent to the NAS to convert films). Logs go to logcat
+  under `valt`, `valt-player`, `valt-downloads` and `valt-lend`.
+- `vault-downloads/`: the optional Downloads add-on (`main.go`: start-up, routes, sites, search; `torrents.go`: the
+  download client and finished downloads). `mac-helper/`: an optional helper that lets a Mac convert films
   for older Chromecast devices on the home network.
 
 State lives in `/var/lib/vault` on the SD card, so the NAS page still works when the drive is missing.
 
 ## Development
 
-- `backend/`: the Go server (`go test ./...`); `frontend/web/`: the Svelte app (`npx vite build` writes into
+- `backend/`: the Go server (`go test .`); `frontend/web/`: the Svelte app (`npx vite build` writes into
   `backend/web`, which the server embeds, so build it first); `app/`: the Android app (`app/build.sh`).
 - Web app tests: `cd frontend/web && npm test` (the NAS client, no browser needed); end-to-end tests:
   `node e2e/run.mjs` (needs Chrome and Go; set `CHROME` if it isn't in the usual place). Every call to V-alt's API from the web app goes through
@@ -30,7 +40,7 @@ State lives in `/var/lib/vault` on the SD card, so the NAS page still works when
   when one is out.
 - The Android app is signed with your own key: copy `app/signing.properties.example` to `app/signing.properties`
   and follow it. A build signed with another key won't update an app installed from someone else's build.
-- The Mac helper's port (`MAC_ADDR` in `backend/install/profile.env`, `:8099` by default) is for your home network
+- The Mac helper's port (`MAC_ADDR` in `backend/profile.env`, `:8099` by default) is for your home network
   only: don't forward it from your router. Every request needs the helper's key.
 - Releases: push a tag `vX.Y.Z`. CI (`.github/workflows/release.yml`) builds V-alt for every processor with the
   version stamped in, and the Android app signed with the repository's secrets, and publishes them with

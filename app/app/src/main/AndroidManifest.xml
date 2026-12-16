@@ -36,7 +36,7 @@
         android:hardwareAccelerated="true">
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
-            android:value="io.github.pranshur.valt.CastOptions" />
+            android:value="io.github.pranshur.valt.MainActivity$CastOptions" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -69,32 +69,32 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <!-- Downloads, on the phone: watched with no connection at all. -->
         <activity
-            android:name=".DownloadsActivity"
+            android:name=".Downloads$DownloadsActivity"
             android:exported="false"
             android:theme="@style/Vault"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity
-            android:name=".AboutActivity"
+            android:name=".MainActivity$AboutActivity"
             android:exported="false"
             android:label="About V-alt"
             android:theme="@style/Vault" />
         <service
-            android:name=".DownloadService"
+            android:name=".Downloads$DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
-            android:name=".HelperService"
+            android:name=".Lending$HelperService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
-            android:name=".HelperJob"
+            android:name=".Lending$HelperJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
-            android:name=".Updater$Done"
+            android:name=".MainActivity$Updater$Done"
             android:exported="false" />
         <service
-            android:name=".NoticeJob"
+            android:name=".MainActivity$NoticeJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>

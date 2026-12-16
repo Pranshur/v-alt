@@ -11,7 +11,7 @@ includes or uses the following.
 | Inter typeface, by Rasmus Andersson | `frontend/web/public/inter.ttf` | SIL Open Font License 1.1 (`frontend/web/public/licenses/inter-OFL.txt`) |
 | PDF.js (`pdfjs-dist`), by Mozilla | built into the web app, for viewing PDFs | Apache License 2.0 (`frontend/web/public/licenses/pdfjs-Apache-2.0.txt`) |
 | Svelte | compiled into the web app | MIT (`frontend/web/public/licenses/svelte-MIT.txt`) |
-| English word list: the lowercase words of `web2` (Webster's Second International, 1934) as distributed with BSD and macOS in `/usr/share/dict` | `backend/media/words.txt.gz`, used to try spellings like "moon-man" for "moonman" | Public domain (copyright lapsed) |
+| English word list: the lowercase words of `web2` (Webster's Second International, 1934) as distributed with BSD and macOS in `/usr/share/dict` | `backend/words.txt.gz`, used to try spellings like "moon-man" for "moonman" | Public domain (copyright lapsed) |
 
 | TMDB logo | `frontend/web/public/tmdb.svg`, in the credits | A trademark of The Movie Database, used as its [attribution guidelines](https://www.themoviedb.org/about/logos-attribution) ask; not covered by V-alt's licence |
 

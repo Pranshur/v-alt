@@ -21,12 +21,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"vault/macjob"
-
-	"vault/helpers"
-	"vault/install"
-	"vault/media"
-	"vault/playable"
 )
 
 // Helpers: devices converting pictures for older Chromecast devices. The Pi can repackage a film in minutes, but it
@@ -56,7 +50,7 @@ const (
 	macID          = "mac"              // the Mac helper, among the helpers
 )
 
-var macAddr = install.MacAddr // the helpers' port, on the home network
+var macAddr = MacAddr // the helpers' port, on the home network
 
 // lent is a device lent to the NAS: a phone.
 type lent struct {
@@ -69,8 +63,8 @@ type lent struct {
 	Seen   int64  `json:"seen"`
 }
 
-func lentDoc(state string) helpers.Doc[[]lent] {
-	return helpers.Doc[[]lent]{Path: filepath.Join(state, helpersFile), Perm: 0o600}
+func lentDoc(state string) Doc[[]lent] {
+	return Doc[[]lent]{Path: filepath.Join(state, helpersFile), Perm: 0o600}
 }
 
 func (s *server) lentDevices() []lent {
@@ -98,7 +92,7 @@ type claim struct {
 // macNow is what a helper is doing with a film: downloading, converting or uploading (the NAS then finishing it),
 // how far, and whether it has stopped for a while.
 type macNow struct {
-	macjob.Progress
+	Progress
 	At int64 `json:"at"`
 }
 
@@ -108,11 +102,11 @@ func (s *server) macQueue() []string {
 	skip := s.macSkipped()
 	var films, episodes []string
 	for _, it := range s.library() {
-		kind := media.Kind(it.Path)
+		kind := Kind(it.Path)
 		if it.Kind != "video" || kind == "" || skip[it.Path] != "" {
 			continue
 		}
-		if media.IsSample(it.Name, it.Size) {
+		if IsSample(it.Name, it.Size) {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)
@@ -123,7 +117,7 @@ func (s *server) macQueue() []string {
 		if !known || f.Video == "" {
 			continue
 		}
-		if ok, fixable, _ := playable.ForCast(f.plays()); ok || fixable {
+		if ok, fixable, _ := ForCast(f.plays()); ok || fixable {
 			continue
 		}
 		if kind == "movie" {
@@ -149,24 +143,15 @@ func (s *server) macSkipped() map[string]string {
 // lent.
 var helperPortOnce sync.Once
 
-// serveMacHelper listens for helpers on the home network, while there's one.
-func (s *server) serveMacHelper(ctx context.Context) {
-	_, err := os.Stat(filepath.Join(s.cfg.state, macTokenFile))
-	if err != nil && len(s.lentDevices()) == 0 {
-		return
-	}
-	helperPortOnce.Do(func() { go s.listenHelpers(ctx) })
-}
-
 func (s *server) listenHelpers(ctx context.Context) {
 	srv := &http.Server{Addr: macAddr, Handler: s.macHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10}
 	go func() {
 		<-ctx.Done()
 		_ = srv.Close()
 	}()
-	log.Printf("helpers' port on %s", macAddr)
+	log.Printf("[helper] helpers' port on %s", macAddr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Printf("helpers' port: %v", err)
+		log.Printf("[helper] helpers' port: %v", err)
 	}
 }
 
@@ -177,21 +162,30 @@ func (s *server) macHandler() http.Handler {
 	d := s.desk()
 	handle := func(pattern string, fn helperFn) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
 			id := s.helperFor(r)
 			if id == "" {
+				log.Printf("[helper] %s from %s: wrong key", pattern, r.RemoteAddr)
 				wrongKey()
 				http.Error(w, "Not allowed", http.StatusForbidden)
 				return
 			}
 			r = withNear(r, true) // on the home network
-			if err := fn(w, r, d, id); err != nil {
-				var he httpError
-				if errors.As(err, &he) {
-					http.Error(w, he.Msg, he.Code)
-					return
-				}
-				log.Printf("helper %s %s: %v", id, pattern, err)
-				http.Error(w, "Something went wrong", http.StatusInternalServerError)
+			sw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
+			err := fn(sw, r, d, id)
+			var he httpError
+			switch {
+			case err == nil:
+			case errors.As(err, &he):
+				http.Error(sw, he.Msg, he.Code)
+			default:
+				log.Printf("[helper] %s %s failed: %v", id, pattern, err)
+				http.Error(sw, "Something went wrong", http.StatusInternalServerError)
+			}
+			// Progress comes every few seconds and "nothing to do" every few minutes: those only when they fail.
+			routine := strings.HasSuffix(pattern, "progress") || strings.HasSuffix(pattern, "here") || sw.code == http.StatusNoContent
+			if !routine || sw.code >= 400 {
+				log.Printf("[helper] %s %s %d in %v", id, pattern, sw.code, time.Since(start).Round(time.Millisecond))
 			}
 		})
 	}
@@ -205,7 +199,7 @@ func (s *server) macHandler() http.Handler {
 	handle("PUT /mac/result", s.handleMacResult)
 	handle("PUT /helper/picture", s.handlePicture)
 	handle("GET /helper/here", func(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
-		helpers.WriteJSON(w, map[string]any{"ok": true}) // a phone checking it's at home
+		WriteJSON(w, map[string]any{"ok": true}) // a phone checking it's at home
 		return nil
 	})
 	return mux
@@ -248,37 +242,6 @@ func withNear(r *http.Request, near bool) *http.Request {
 func isNear(r *http.Request) bool {
 	n, _ := r.Context().Value(nearKey{}).(bool)
 	return n
-}
-
-// helperRoutes are a phone's requests over the tailnet, as the person it belongs to: the same as on the helpers'
-// port, under /api/helper/.
-func (s *server) helperRoutes() map[string]helperFn {
-	return map[string]helperFn{
-		"GET /api/helper/next":      s.handleMacNext,
-		"GET /api/helper/file":      s.handleMacFile,
-		"POST /api/helper/progress": s.handleMacProgress,
-		"POST /api/helper/failed":   s.handleMacFailed,
-		"POST /api/helper/release":  s.handleRelease,
-		"PUT /api/helper/picture":   s.handlePicture,
-	}
-}
-
-// overTailnet answers a phone's request over the tailnet: its key must be one its own person lent. The phone says
-// near=1 when it's at home but the helpers' port couldn't be reached.
-func (s *server) overTailnet(fn helperFn) func(http.ResponseWriter, *http.Request) error {
-	return func(w http.ResponseWriter, r *http.Request) error {
-		id, me, mine := s.helperFor(r), who(r), false
-		for _, l := range s.lentDevices() {
-			if l.ID == id && l.Who == me {
-				mine = true
-			}
-		}
-		if !mine {
-			wrongKey()
-			return httpError{Code: http.StatusForbidden, Msg: "This device isn't lent to the NAS."}
-		}
-		return fn(w, withNear(r, r.URL.Query().Get("near") == "1"), s.desk(), id)
-	}
 }
 
 // helperFor is which helper a request's key is (macID, or a phone's id), or "" for none. Keys are read each time, so
@@ -334,9 +297,25 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 			}
 		}
 		room, _ := strconv.ParseInt(r.URL.Query().Get("room"), 10, 64) // a device's free space; not said: any
-		pace := paceOf(r)
+		// How fast a phone fetches, converts and sends, and how long it has: a film it can't finish isn't given.
+		num := func(k string) float64 { v, _ := strconv.ParseFloat(r.URL.Query().Get(k), 64); return v }
+		pace := pace{down: num("down"), up: num("up"), conv: num("conv"), budget: num("budget")}
+		tenBit := r.URL.Query().Get("ten") != "0" // older phones say they can't decode 10-bit pictures
 		for _, p := range s.forHelper(q, id == macID || isNear(r)) {
-			if !taken[p] && !d.finishing[p] && fits(s, p, room) && s.decodes(p, r) && s.inTime(r.Context(), p, pace) {
+			if taken[p] || d.finishing[p] {
+				continue
+			}
+			st, err := s.root.Stat(p)
+			if err != nil {
+				continue
+			}
+			if room > 0 && 3*st.Size() > room { // the film, the picture and the copy, side by side
+				continue
+			}
+			if f, _ := s.knownFormat(p, st); !tenBit && strings.Contains(f.Profile, "10") {
+				continue
+			}
+			if s.inTime(r.Context(), p, pace) {
 				c = &claim{path: p}
 				d.claims[id] = c
 				break
@@ -354,17 +333,24 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 		delete(d.claims, id)
 		return httpError{Code: http.StatusConflict, Msg: "That film isn't there any more."}
 	}
-	job := macjob.Job{Path: c.path, Size: st.Size(), MTime: st.ModTime().Unix(), Left: len(q) - 1, Lang: preferredLang()}
+	job := HelperJob{Path: c.path, Size: st.Size(), MTime: st.ModTime().Unix(), Left: len(q) - 1, Lang: preferredLang()}
 	if id != macID {
 		// A phone has no ffprobe: the NAS says how long the film is and how dense to make its picture.
 		p, err := probe(r.Context(), src)
 		if err != nil {
 			return errRewriteUnreadable
 		}
-		job.Seconds, job.Rate, job.Height = p.Seconds(), playable.PictureRate(p), height(p)
+		job.Seconds, job.Rate, job.Height = p.Seconds(), PictureRate(p), height(p)
 	}
-	s.touchLent(id)
-	helpers.WriteJSON(w, job)
+	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+		for i := range *l {
+			if (*l)[i].ID == id && time.Since(time.Unix((*l)[i].Seen, 0)) > 5*time.Minute {
+				(*l)[i].Seen = time.Now().Unix()
+			}
+		}
+		return nil
+	})
+	WriteJSON(w, job)
 	return nil
 }
 
@@ -395,12 +381,6 @@ type pace struct {
 	budget   float64
 }
 
-func paceOf(r *http.Request) pace {
-	q := r.URL.Query()
-	f := func(k string) float64 { v, _ := strconv.ParseFloat(q.Get(k), 64); return v }
-	return pace{down: f("down"), up: f("up"), conv: f("conv"), budget: f("budget")}
-}
-
 // estimate is how long a device takes for a film, start to end, in seconds: fetching it, converting its picture (in
 // proportion to its pixels), and sending the picture back.
 func (pc pace) estimate(size int64, seconds float64, height, rate int) float64 {
@@ -412,7 +392,7 @@ func (pc pace) estimate(size int64, seconds float64, height, rate int) float64 {
 	return float64(size)/pc.down + seconds*pixels/pc.conv + picture/pc.up
 }
 
-func height(p playable.Probe) int {
+func height(p Probe) int {
 	for _, st := range p.Streams {
 		if st.CodecType == "video" {
 			return st.Height
@@ -424,7 +404,7 @@ func height(p playable.Probe) int {
 // probed keeps what ffprobe read of the films a device's budget is weighed against, so each is read once.
 var (
 	probedMu sync.Mutex
-	probed   = map[string]playable.Probe{}
+	probed   = map[string]Probe{}
 )
 
 // inTime says whether a device can finish a film within its budget (always, without one).
@@ -448,42 +428,7 @@ func (s *server) inTime(ctx context.Context, p string, pc pace) bool {
 		probed[key] = pr
 		probedMu.Unlock()
 	}
-	return pc.estimate(st.Size(), pr.Seconds(), height(pr), playable.PictureRate(pr)) <= pc.budget
-}
-
-// decodes says whether the asking device can read p's picture: a phone without a 10-bit decoder says ten=0, and is
-// handed no 10-bit film (it would fail it, and the film would be skipped for every device).
-func (s *server) decodes(p string, r *http.Request) bool {
-	if r.URL.Query().Get("ten") != "0" {
-		return true
-	}
-	st, err := s.root.Stat(p)
-	if err != nil {
-		return false
-	}
-	f, _ := s.knownFormat(p, st)
-	return !strings.Contains(f.Profile, "10")
-}
-
-// fits says whether a film can be converted in room bytes: the film and its new picture, at most twice its size.
-func fits(s *server, p string, room int64) bool {
-	if room <= 0 {
-		return true
-	}
-	st, err := s.root.Stat(p)
-	return err == nil && 3*st.Size() <= room
-}
-
-// touchLent notes when a phone was last heard from, at most every few minutes.
-func (s *server) touchLent(id string) {
-	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
-		for i := range *l {
-			if (*l)[i].ID == id && time.Since(time.Unix((*l)[i].Seen, 0)) > 5*time.Minute {
-				(*l)[i].Seen = time.Now().Unix()
-			}
-		}
-		return nil
-	})
+	return pc.estimate(st.Size(), pr.Seconds(), height(pr), PictureRate(pr)) <= pc.budget
 }
 
 // given says whether p is the film handed to this helper, keeping its claim alive.
@@ -510,7 +455,7 @@ func (s *server) handleMacFile(w http.ResponseWriter, r *http.Request, d *helper
 	if !d.given(id, p) {
 		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
 	}
-	if err := serveFile(w, r, s.root, p, helpers.ForCopy); err != nil {
+	if err := serveFile(w, r, s.root, p, ForCopy); err != nil {
 		return httpError{Code: http.StatusNotFound, Msg: "That film isn't there any more."}
 	}
 	return nil
@@ -518,7 +463,7 @@ func (s *server) handleMacFile(w http.ResponseWriter, r *http.Request, d *helper
 
 func (s *server) handleMacProgress(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
 	var req macNow
-	if err := helpers.ReadJSONUpTo(r, &req, 4<<10); err != nil {
+	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
 	if !d.given(id, req.Path) {
@@ -533,13 +478,13 @@ func (s *server) handleMacProgress(w http.ResponseWriter, r *http.Request, d *he
 	}
 	req.Device = s.deviceName(id)
 	s.setHelperNow(id, &req)
-	helpers.WriteJSON(w, map[string]any{"ok": true})
+	WriteJSON(w, map[string]any{"ok": true})
 	return nil
 }
 
 // setHelperNow keeps what a helper is doing (nil: nothing) for the films' pages.
 func (s *server) setHelperNow(id string, now *macNow) {
-	_ = helpers.Doc[map[string]macNow]{Path: filepath.Join(s.cfg.state, helpersNowFile), Perm: 0o644}.Update(func(m *map[string]macNow) error {
+	_ = Doc[map[string]macNow]{Path: filepath.Join(s.cfg.state, helpersNowFile), Perm: 0o644}.Update(func(m *map[string]macNow) error {
 		if *m == nil {
 			*m = map[string]macNow{}
 		}
@@ -571,11 +516,20 @@ func (s *server) handleMacResult(w http.ResponseWriter, r *http.Request, d *help
 		return err
 	}
 	defer rw.Close()
-	if err := rw.receive(r.Body, r.ContentLength); err != nil {
+	out, err := os.OpenFile(rw.tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
 		return err
 	}
-	if why := rw.check(r.Context(), func(before, after playable.Probe) string { return macCheck(r.Context(), rw.tmp, before, after) }); why != "" {
-		log.Printf("helper %s: copy of %s refused: %s", id, p, why)
+	n, err := io.Copy(out, r.Body)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || r.ContentLength > 0 && n != r.ContentLength {
+		log.Printf("[helper] %s: copy of %s arrived short: %s of %s (%v)", id, p, HumanBytes(n), HumanBytes(r.ContentLength), err)
+		return httpError{Code: http.StatusBadRequest, Msg: "The copy didn't arrive whole."}
+	}
+	if why := rw.check(r.Context(), func(before, after Probe) string { return macCheck(r.Context(), rw.tmp, before, after) }); why != "" {
+		log.Printf("[helper] helper %s: copy of %s refused: %s", id, p, why)
 		return httpError{Code: http.StatusUnprocessableEntity, Msg: why}
 	}
 	np, err := rw.replaceAsMP4(0)
@@ -584,38 +538,20 @@ func (s *server) handleMacResult(w http.ResponseWriter, r *http.Request, d *help
 	}
 	d.release(id)
 	s.setHelperNow(id, nil)
-	log.Printf("plays on older Chromecast devices now (converted on the %s): %s", s.deviceName(id), np)
-	helpers.WriteJSON(w, map[string]any{"ok": true, "path": np})
+	log.Printf("[helper] plays on older Chromecast devices now (converted on the %s): %s", s.deviceName(id), np)
+	WriteJSON(w, map[string]any{"ok": true, "path": np})
 	return nil
 }
 
 // macCheck says what's wrong with a converted copy, or "": it must be the same film, no bigger than 1080p, and one an
 // older Chromecast plays.
-func macCheck(ctx context.Context, tmp string, before, after playable.Probe) string {
-	if why := playable.SameFilm(before, after, -1); why != "" {
+func macCheck(ctx context.Context, tmp string, before, after Probe) string {
+	if why := SameFilm(before, after, -1); why != "" {
 		return why
 	}
 	f := readFormat(ctx, tmp)
-	if ok, _, why := playable.ForCast(f.plays()); !ok {
+	if ok, _, why := ForCast(f.plays()); !ok {
 		return "An older Chromecast couldn't play the copy: " + why
-	}
-	return ""
-}
-
-// pictureCheck says what's wrong with a phone's picture, or "": one H.264 picture an older Chromecast shows, as
-// long as the film.
-func pictureCheck(ctx context.Context, file string, before playable.Probe) string {
-	after, err := probe(ctx, file)
-	if err != nil {
-		return "The picture couldn't be read."
-	}
-	if after.Count("video") != 1 || !playable.CloseTo(after.Format.Duration, before.Seconds()) {
-		return "The picture isn't as long as the film."
-	}
-	f := readFormat(ctx, file)
-	f.Audio, f.Container = "aac", "mp4" // the sound is added next: only the picture counts here
-	if ok, _, why := playable.ForCast(f.plays()); !ok {
-		return "An older Chromecast couldn't play the picture: " + why
 	}
 	return ""
 }
@@ -646,7 +582,7 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 		have = st.Size()
 	}
 	if at != have {
-		helpers.WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "Carry on from where the NAS has got to.", "have": have})
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "Carry on from where the NAS has got to.", "have": have})
 		return nil
 	}
 	// Room for the picture, and then the finished film beside it.
@@ -668,20 +604,33 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 	have = at + n
 	if err != nil {
 		// Kept as far as it got: the phone carries on from there.
-		helpers.WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The piece didn't arrive whole.", "have": have})
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The piece didn't arrive whole.", "have": have})
 		return nil
 	}
 	if have < size {
-		helpers.WriteJSON(w, map[string]any{"have": have})
+		WriteJSON(w, map[string]any{"have": have})
 		return nil
 	}
 	before, err := probe(r.Context(), src)
 	if err != nil {
 		return errRewriteUnreadable
 	}
-	if why := pictureCheck(r.Context(), pic, before); why != "" {
+	// The picture must be one video as long as the film, that an older Chromecast plays once the sound is added.
+	why := ""
+	if after, err := probe(r.Context(), pic); err != nil {
+		why = "The picture couldn't be read."
+	} else if after.Count("video") != 1 || !CloseTo(after.Format.Duration, before.Seconds()) {
+		why = "The picture isn't as long as the film."
+	} else {
+		f := readFormat(r.Context(), pic)
+		f.Audio, f.Container = "aac", "mp4"
+		if ok, _, castWhy := ForCast(f.plays()); !ok {
+			why = "An older Chromecast couldn't play the picture: " + castWhy
+		}
+	}
+	if why != "" {
 		_ = os.Remove(pic)
-		log.Printf("helper %s: picture of %s refused: %s", id, p, why)
+		log.Printf("[helper] helper %s: picture of %s refused: %s", id, p, why)
 		return httpError{Code: http.StatusUnprocessableEntity, Msg: why}
 	}
 	d.mu.Lock()
@@ -689,7 +638,7 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 	delete(d.claims, id)
 	d.mu.Unlock()
 	device := s.deviceName(id)
-	s.setHelperNow(id, &macNow{Progress: macjob.Progress{Path: p, Stage: "finishing", Done: 0, Device: device}})
+	s.setHelperNow(id, &macNow{Progress: Progress{Path: p, Stage: "finishing", Done: 0, Device: device}})
 	go func() {
 		defer func() {
 			_ = os.Remove(pic)
@@ -703,19 +652,26 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 			ctx = context.Background()
 		}
 		np, err := s.finishPicture(ctx, p, pic, func(f float64) {
-			s.setHelperNow(id, &macNow{Progress: macjob.Progress{Path: p, Stage: "finishing", Done: f, Device: device}})
+			s.setHelperNow(id, &macNow{Progress: Progress{Path: p, Stage: "finishing", Done: f, Device: device}})
 		})
 		if err != nil {
 			if ctx.Err() == nil {
 				s.skipFilm(p, err.Error())
 			}
-			log.Printf("helper %s: finishing %s: %v", id, p, err)
+			log.Printf("[helper] helper %s: finishing %s: %v", id, p, err)
 			return
 		}
-		s.creditLent(id)
-		log.Printf("plays on older Chromecast devices now (converted on %s): %s", device, np)
+		_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+			for i := range *l {
+				if (*l)[i].ID == id {
+					(*l)[i].Done++
+				}
+			}
+			return nil
+		})
+		log.Printf("[helper] plays on older Chromecast devices now (converted on %s): %s", device, np)
 	}()
-	helpers.WriteJSON(w, map[string]any{"have": have, "done": true})
+	WriteJSON(w, map[string]any{"have": have, "done": true})
 	return nil
 }
 
@@ -728,7 +684,7 @@ func (s *server) finishPicture(ctx context.Context, p, pic string, progress func
 	}
 	defer rw.Close()
 	args := []string{"-nostdin", "-v", "error", "-progress", "pipe:1", "-i", pic, "-i", rw.src, "-map", "0:v:0", "-c:v", "copy"}
-	tracks, sounds := playable.SoundAndSubtitlesOf(1, rw.before.Streams, preferredSound, true)
+	tracks, sounds := SoundAndSubtitlesOf(1, rw.before.Streams, preferredSound, true)
 	args = append(append(args, tracks...), "-map_metadata", "1", "-movflags", "+faststart", "-f", "mp4", "-y", rw.tmp)
 	total := rw.before.Seconds()
 	err = rw.ffmpeg(ctx, args, ffmpegRun{line: func(l string) {
@@ -742,8 +698,8 @@ func (s *server) finishPicture(ctx context.Context, p, pic string, progress func
 	if err != nil {
 		return "", fmt.Errorf("adding the sound: %w", err)
 	}
-	if why := rw.check(ctx, func(before, after playable.Probe) string {
-		if why := playable.SameFilm(before, after, sounds); why != "" {
+	if why := rw.check(ctx, func(before, after Probe) string {
+		if why := SameFilm(before, after, sounds); why != "" {
 			return why
 		}
 		return macCheck(ctx, rw.tmp, before, after)
@@ -753,18 +709,6 @@ func (s *server) finishPicture(ctx context.Context, p, pic string, progress func
 	return rw.replaceAsMP4(0)
 }
 
-// creditLent counts a film a phone converted.
-func (s *server) creditLent(id string) {
-	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
-		for i := range *l {
-			if (*l)[i].ID == id {
-				(*l)[i].Done++
-			}
-		}
-		return nil
-	})
-}
-
 // skipFilm keeps a film from being handed out again, with why.
 func (s *server) skipFilm(p, why string) {
 	if len(why) > 200 {
@@ -772,27 +716,27 @@ func (s *server) skipFilm(p, why string) {
 	}
 	skip := s.macSkipped()
 	skip[p] = why + " (" + time.Now().Format("2 Jan") + ")"
-	_ = helpers.WriteJSONFile(filepath.Join(s.cfg.state, macSkipFile), skip, 0o644)
+	_ = WriteJSONFile(filepath.Join(s.cfg.state, macSkipFile), skip, 0o644)
 }
 
 // A helper lets a film go, unconverted but not for good (it had to stop): it can be handed out again.
 func (s *server) handleRelease(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
-	var req macjob.Failed
-	if err := helpers.ReadJSONUpTo(r, &req, 4<<10); err != nil {
+	var req Failed
+	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
 	if d.given(id, req.Path) {
 		d.release(id)
 		s.setHelperNow(id, nil)
 	}
-	helpers.WriteJSON(w, map[string]any{"ok": true})
+	WriteJSON(w, map[string]any{"ok": true})
 	return nil
 }
 
 // A helper couldn't convert a film: it isn't handed out again (it's in mac-skip.json with why).
 func (s *server) handleMacFailed(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
-	var req macjob.Failed
-	if err := helpers.ReadJSONUpTo(r, &req, 4<<10); err != nil {
+	var req Failed
+	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
 	if !d.given(id, req.Path) {
@@ -801,22 +745,9 @@ func (s *server) handleMacFailed(w http.ResponseWriter, r *http.Request, d *help
 	s.skipFilm(req.Path, req.Why)
 	d.release(id)
 	s.setHelperNow(id, nil)
-	log.Printf("%s couldn't convert %s: %s", s.deviceName(id), req.Path, req.Why)
-	helpers.WriteJSON(w, map[string]any{"ok": true})
+	log.Printf("[helper] %s couldn't convert %s: %s", s.deviceName(id), req.Path, req.Why)
+	WriteJSON(w, map[string]any{"ok": true})
 	return nil
-}
-
-// helpersStatus is what the helpers are doing now, while their reports are fresh (dir: the owner's state folder).
-func helpersStatus(dir string) []macNow {
-	m, _ := helpers.Doc[map[string]macNow]{Path: filepath.Join(dir, helpersNowFile)}.Load()
-	out := []macNow{}
-	for _, v := range m {
-		if time.Since(time.Unix(v.At, 0)) <= macStatusLife {
-			out = append(out, v)
-		}
-	}
-	slices.SortFunc(out, func(a, b macNow) int { return strings.Compare(a.Path, b.Path) })
-	return out
 }
 
 // lanURL is where the helpers' port is on the home network: the NAS's own home address (never the tailnet's).
@@ -862,14 +793,14 @@ func (s *server) handleHelpers(w http.ResponseWriter, r *http.Request) error {
 	if me == ownerID {
 		out["all"] = all
 	}
-	helpers.WriteJSON(w, out)
+	WriteJSON(w, out)
 	return nil
 }
 
 // handleHelperJoin lends a device to the NAS: it gets its key, once, and where to find the NAS at home.
 func (s *server) handleHelperJoin(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ Device string }
-	if err := helpers.ReadJSONUpTo(r, &req, 4<<10); err != nil {
+	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
 	req.Device = strings.TrimSpace(req.Device)
@@ -904,8 +835,8 @@ func (s *server) handleHelperJoin(w http.ResponseWriter, r *http.Request) error 
 	if s.life != nil {
 		helperPortOnce.Do(func() { go s.listenHelpers(s.life) })
 	}
-	log.Printf("a device was lent to the NAS: %s", l.Device)
-	helpers.WriteJSON(w, map[string]any{"id": l.ID, "key": key, "lan": lan})
+	log.Printf("[helper] a device was lent to the NAS: %s", l.Device)
+	WriteJSON(w, map[string]any{"id": l.ID, "key": key, "lan": lan})
 	return nil
 }
 
@@ -913,7 +844,7 @@ func (s *server) handleHelperJoin(w http.ResponseWriter, r *http.Request) error 
 // the library.
 func (s *server) handleHelperLeave(w http.ResponseWriter, r *http.Request) error {
 	var req struct{ ID string }
-	if err := helpers.ReadJSONUpTo(r, &req, 4<<10); err != nil {
+	if err := ReadJSONUpTo(r, &req, 4<<10); err != nil {
 		return err
 	}
 	if who(r) != ownerID {
@@ -926,6 +857,40 @@ func (s *server) handleHelperLeave(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	helpers.WriteJSON(w, map[string]any{"ok": true})
+	WriteJSON(w, map[string]any{"ok": true})
 	return nil
+}
+
+// This part (macjob) is what V-alt and a helper (the Mac, or a phone lent to it) say to each other, over the helper's keyed port on the home
+// network: the Mac asks for a film (GET /mac/next), fetches it (GET /mac/file), reports how it's going
+// (POST /mac/progress), and sends the result back (PUT /mac/result) or says it gave up (POST /mac/failed).
+// Both sides use these types, so they can't drift apart.
+// HelperJob is the answer to GET /mac/next: the film to convert.
+type HelperJob struct {
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+	MTime int64  `json:"mtime"`
+	Left  int    `json:"left"` // how many more are waiting after this one
+	Lang  string `json:"lang"` // the language wanted first: its sound track goes first (older NASes don't say: English)
+	// For a phone, which converts only the picture (the NAS adds the sound and subtitles): how long the film is, and
+	// the picture's bitrate in bits a second.
+	Seconds float64 `json:"seconds,omitempty"`
+	Rate    int     `json:"rate,omitempty"`
+	Height  int     `json:"height,omitempty"` // the picture's height: converting takes longer the bigger it is
+}
+
+// Progress is POST /mac/progress: how far the Mac has got with a film.
+type Progress struct {
+	Path   string  `json:"path"`
+	Stage  string  `json:"stage"`
+	Done   float64 `json:"done"` // 0 to 1
+	Paused bool    `json:"paused,omitempty"`
+	Why    string  `json:"why,omitempty"`    // why it's paused: "on battery", "Mac in use"
+	Device string  `json:"device,omitempty"` // which device: set by the NAS, from its key
+}
+
+// Failed is POST /mac/failed: the Mac gave up on a film.
+type Failed struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
 }
