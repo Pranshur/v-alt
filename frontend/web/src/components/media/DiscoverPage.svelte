@@ -1,7 +1,7 @@
 <script>
   // A title not on the NAS yet, from Discover or from search: what it is, at a glance and then in depth (cast, trailer,
   // more like it). Get, which opens its downloads in a panel over the page, is only on a title someone searched for
-  // themselves: a suggestion from Discover or More like this never offers to download.
+  // themselves, unless the owner turned on Get on every title in Media settings.
   import Icon from "../common/Icon.svelte";
   import Extras from "./Extras.svelte";
   import EpisodeGuide from "./EpisodeGuide.svelte";
@@ -15,7 +15,7 @@
   let { item, group = null, order = undefined } = $props();
   // svelte-ignore state_referenced_locally
   const searched = !!group;
-  const canGet = $derived(searched && !!ui.me?.downloads);
+  const canGet = $derived((searched || !!ui.me?.getEverywhere) && !!ui.me?.downloads);
   let more = $state(null);
   // svelte-ignore state_referenced_locally
   if (item.id) tmdbDetails(item).then((d) => (more = d));

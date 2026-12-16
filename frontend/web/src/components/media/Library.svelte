@@ -130,20 +130,12 @@
     });
     input.click();
   }
-  // The Library's own choices, behind one button: adding a download by hand, and the titles being followed.
-  // Convert nightly: a setting, so everything in the library comes to play on every device, for everyone.
-  async function libraryMenu() {
-    let ev = null;
-    try { ev = await get("api/everywhere"); } catch { /* the switch is left out */ }
+  // The Library's own choices, behind one button: its settings (the owner's), and adding a download by hand.
+  function libraryMenu() {
     openLayer("sheet", {
       title: "Library",
       items: [
-        ...(ev ? [{
-          icon: "video", label: "Convert nightly", on: ev.nightly,
-          note: ev.nightly ? (ev.waiting ? `${ev.waiting} left to convert. Each night while the NAS is quiet, until everything plays on every device.` : "Everything plays on every device. New arrivals are converted the night they come.")
-            : "Converts what plays only in VLC, so everyone can watch it on any phone, iPad, browser or TV. Originals stay in the Trash for 3 days.",
-          toggle: (on) => post("api/everywhere/nightly", { on }).then(() => toast(on ? "Converting nightly" : "Nightly conversions off")).catch(failed),
-        }] : []),
+        ...(ui.me?.role === "owner" ? [{ icon: "gear", label: "Media settings", run: () => navigate("#/mediasettings") }] : []),
         ...(ui.me?.downloads ? [
           { icon: "download", label: "Magnet link", next: () => askName({ title: "Magnet link", initial: "", action: "Download", submit: (v) => addTorrent({ magnet: v.trim() }) }) },
           { icon: "file", label: "Torrent file", run: pickTorrentFile },

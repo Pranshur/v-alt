@@ -19,6 +19,7 @@
     album: () => import("./components/photos/Album.svelte"),
     browse: () => import("./components/media/Browse.svelte"),
     sites: () => import("./components/media/Sites.svelte"),
+    mediasettings: () => import("./components/media/MediaSettings.svelte"),
   };
   const loaded = $state({});
   const pageFor = (view) => {
@@ -148,12 +149,13 @@
     {:else if route.view === "backup"}{#if Page}<Page />{/if}
     {:else if route.view === "home"}{#if Page}<Page />{/if}
     {:else if route.view === "album"}{#if Page}<Page />{/if}
-    {:else if ["browse", "sites"].includes(route.view) && ui.me && !ui.me.downloads}<Empty glyph="download" title="Downloads is off" text="It's an add-on. The NAS's owner can turn it on in NAS → Services." />
+    {:else if ["browse", "sites"].includes(route.view) && ui.me && !ui.me.downloads}<Empty glyph="download" title="Downloads is off" text="It's an add-on. The NAS's owner can turn it on in Media settings." />
     {:else if route.view === "browse"}{#if Page}<Page />{/if}
     {:else if route.view === "sites"}{#if Page}<Page />{/if}
     {:else if route.view === "notifications"}{#if Page}<Page />{/if}
     {:else if route.view === "people"}{#if Page}<Page />{/if}
     {:else if route.view === "services"}{#if Page}<Page />{/if}
+    {:else if route.view === "mediasettings"}{#if Page}<Page />{/if}
     {:else if route.view === "shared"}{#key route.path}{#if Page}<Page />{/if}{/key}
     {:else if route.view === "library"}{#key route.path}{#if Page}<Page />{/if}{/key}
     {:else}<Files />{/if}

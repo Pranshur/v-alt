@@ -205,11 +205,11 @@ func notTheirs(q string) bool {
 func (s *server) handleMe(w http.ResponseWriter, r *http.Request) error {
 	if s.cfg.member {
 		used := s.usageOf(".", time.Minute, notTheirs)
-		WriteJSON(w, map[string]any{"role": "member", "name": s.cfg.name, "quota": s.cfg.quota, "used": used, "shares": s.myShares(), "media": s.access().Media, "home": s.access().Home, "downloads": s.access().Downloads,
+		WriteJSON(w, map[string]any{"role": "member", "name": s.cfg.name, "quota": s.cfg.quota, "used": used, "shares": s.myShares(), "media": s.access().Media, "home": s.access().Home, "downloads": s.access().Downloads, "getEverywhere": addonsOf(s.ownerState()).GetEverywhere,
 			"pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": Words(preferredLang())})
 		return nil
 	}
-	WriteJSON(w, map[string]any{"role": "owner", "media": true, "home": true, "downloads": addonsOf(s.cfg.state).Downloads, "pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": Words(preferredLang())})
+	WriteJSON(w, map[string]any{"role": "owner", "media": true, "home": true, "downloads": addonsOf(s.cfg.state).Downloads, "getEverywhere": addonsOf(s.cfg.state).GetEverywhere, "pdfPreviews": s.thumbs.Can("a.pdf"), "lang": preferredLang(), "langWords": Words(preferredLang())})
 	return nil
 }
 
