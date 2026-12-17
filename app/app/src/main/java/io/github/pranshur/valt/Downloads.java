@@ -991,4 +991,173 @@ public final class Downloads {
             super.onDestroy();
         }
     }
+
+    /**
+     * One notification while the NAS is working for this person: uploads from this phone (the page tells it how far,
+     * through the bridge) and films downloading to the NAS (asked of the NAS every few seconds). As a foreground
+     * service it also keeps the app alive, so uploads carry on with the screen off or another app open. It ends by
+     * itself when nothing is going.
+     */
+    public static class NasWork extends Service {
+        private static final String CHANNEL = "nas-work";
+        private static final int ID = 9;
+        private static final String TAG = "valt-work";
+        static volatile boolean running;
+        // Uploads, as the page last said: active, title line, detail line, 0..1, and when it said so.
+        private static volatile boolean upActive;
+        private static volatile String upTitle = "", upText = "";
+        private static volatile double upDone;
+        private static volatile long upAt;
+        private static volatile boolean watchNas;
+        private volatile String nasTitle = "", nasText = "";
+        private volatile double nasDone = -1;
+
+        /** The page's word on its uploads: {active, index, count, name, meta, progress, paused, waiting}. */
+        static void uploads(Context c, String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                upActive = o.optBoolean("active");
+                int index = o.optInt("index"), count = o.optInt("count");
+                double p = Math.min(1, Math.max(0, o.optDouble("progress", 0)));
+                upTitle = count > 1 ? "Uploading " + index + " of " + count : "Uploading";
+                String name = o.optString("name", "");
+                name = name.substring(name.lastIndexOf('/') + 1);
+                String meta = o.optBoolean("paused") ? "Paused" : o.optBoolean("waiting") ? o.optString("meta", "Waiting") : (int) (p * 100) + "%";
+                upText = name.isEmpty() ? meta : name + " · " + meta;
+                upDone = count > 0 ? Math.min(1, (Math.max(index, 1) - 1 + p) / count) : p;
+                upAt = System.currentTimeMillis();
+                if (upActive) start(c);
+            } catch (Exception e) {
+                Log.w(TAG, "[uploads] " + e);
+            }
+        }
+
+        /** Films are downloading to the NAS: watch them until they're in. */
+        static void nasDownloading(Context c) {
+            watchNas = true;
+            start(c);
+        }
+
+        /** The page is gone (the app closed): its uploads stopped with it. */
+        static void pageGone() { upActive = false; }
+
+        private static void start(Context c) {
+            if (running) return;
+            try {
+                c.startForegroundService(new Intent(c, NasWork.class));
+            } catch (Exception notAllowed) {
+                Log.i(TAG, "[start] Android held it back: " + notAllowed);
+            }
+        }
+
+        @Override
+        public IBinder onBind(Intent i) { return null; }
+
+        @Override
+        public int onStartCommand(Intent intent, int flags, int startId) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "NAS working", NotificationManager.IMPORTANCE_LOW);
+            ch.setShowBadge(false);
+            ch.setSound(null, null);
+            nm.createNotificationChannel(ch);
+            Notification n = note("V-alt", "Working", -1);
+            if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            else startForeground(ID, n);
+            if (!running) {
+                running = true;
+                new Thread(this::loop, "valt-work").start();
+                Log.i(TAG, "[start] uploads " + upActive + ", NAS downloads " + watchNas);
+            }
+            return START_NOT_STICKY;
+        }
+
+        private void loop() {
+            long lastAsked = 0;
+            try {
+                while (true) {
+                    // A page that went quiet for a minute mid-upload is gone (closed, or the app was stopped).
+                    if (upActive && System.currentTimeMillis() - upAt > 60_000) upActive = false;
+                    if (watchNas && System.currentTimeMillis() - lastAsked > 5000) {
+                        lastAsked = System.currentTimeMillis();
+                        askNas();
+                    }
+                    if (!upActive && !watchNas) break;
+                    show();
+                    Thread.sleep(1000);
+                }
+            } catch (InterruptedException ignored) {
+            } finally {
+                running = false;
+                Log.i(TAG, "[stop] nothing going");
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelf();
+            }
+        }
+
+        // What's downloading to the NAS: every film still on its way, weighted by size.
+        private void askNas() {
+            String base = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+            try {
+                JSONArray list = new JSONObject(VaultApi.get(base + "api/torrents", 8000, 15000)).optJSONArray("torrents");
+                long size = 0, eta = 0;
+                double got = 0;
+                List<String> names = new ArrayList<>();
+                boolean paused = true;
+                for (int i = 0; list != null && i < list.length(); i++) {
+                    JSONObject t = list.getJSONObject(i);
+                    double p = t.optDouble("progress", 0);
+                    if (p >= 1 || !t.optString("error", "").isEmpty()) continue;
+                    long sz = Math.max(t.optLong("size", 0), 1);
+                    size += sz;
+                    got += p * sz;
+                    eta = Math.max(eta, t.optLong("eta", -1));
+                    if (t.optInt("status") != 0) paused = false;
+                    names.add(t.optString("name", "A film"));
+                }
+                if (names.isEmpty()) {
+                    watchNas = false;
+                    nasDone = -1;
+                    return;
+                }
+                nasDone = got / size;
+                nasTitle = names.size() == 1 ? "Downloading to your NAS" : "Downloading " + names.size() + " to your NAS";
+                String left = paused ? "Paused" : eta < 0 ? "" : eta < 60 ? "under a minute left" : eta < 3600 ? (eta / 60) + " min left" : (eta / 3600) + " h " + (eta % 3600 / 60) + " min left";
+                String pct = (int) (nasDone * 100) + "%";
+                nasText = (names.size() == 1 ? names.get(0) + " · " : "") + pct + (left.isEmpty() ? "" : " · " + left);
+            } catch (Exception away) {
+                // The NAS is away: keep what it last said, and ask again.
+                Log.i(TAG, "[nas] " + away);
+            }
+        }
+
+        private long lastNote;
+        private void show() {
+            long now = System.currentTimeMillis();
+            if (now - lastNote < 2000) return;
+            lastNote = now;
+            Notification n;
+            if (upActive) {
+                String also = watchNas && nasDone >= 0 ? " · NAS downloading " + (int) (nasDone * 100) + "%" : "";
+                n = note(upTitle, upText + also, upDone);
+            } else if (nasDone >= 0) {
+                n = note(nasTitle, nasText, nasDone);
+            } else {
+                n = note("V-alt", "Checking your NAS", -1);
+            }
+            getSystemService(NotificationManager.class).notify(ID, n);
+        }
+
+        private Notification note(String title, String text, double done) {
+            PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b = new Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(upActive ? R.drawable.ic_upload : R.drawable.ic_download)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(open);
+            b.setProgress(100, done < 0 ? 0 : (int) (done * 100), done < 0);
+            return b.build();
+        }
+    }
 }
