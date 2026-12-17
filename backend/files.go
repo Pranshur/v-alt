@@ -1167,6 +1167,7 @@ func (s *server) moved(ms []move) {
 	if followMoves(s.queued(), ms) {
 		s.changeQueue(func(m map[string]asked) { followMoves(m, ms) })
 	}
+	s.desk().moved(ms)
 	if skip := s.macSkipped(); followMoves(skip, ms) {
 		_ = WriteJSONFile(filepath.Join(s.cfg.state, macSkipFile), skip, 0o644)
 	}

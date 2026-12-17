@@ -826,6 +826,8 @@ func main() {
 					go s.listenHelpers(ctx)
 				})
 			}()
+			s.collapseLent()
+			s.resumeFinishing()
 		}
 	}
 	if !cfg.member {

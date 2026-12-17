@@ -1158,6 +1158,8 @@ type careState struct {
 		Valt      string   `json:"valt,omitempty"`    // the V-alt that's installed
 		ValtNew   string   `json:"valtNew,omitempty"` // a newer V-alt that's out, waiting
 		AutoRan   int64    `json:"autoRan,omitempty"` // when the scheduled run last ran
+		// When V-alt's own releases were last looked for: every few hours, apart from the system's schedule.
+		ValtChecked int64 `json:"valtChecked,omitempty"`
 	} `json:"updates"`
 }
 
@@ -1220,6 +1222,7 @@ func RunCare(args []string) {
 		// The scheduled run, looked at every few minutes: when it's due, installs if the owner left automatic updates
 		// on, otherwise only looks.
 		if !updatesDue(*state, time.Now()) {
+			valtReleases(*state, time.Now())
 			return
 		}
 		updateCare(*state, func(c *careState) { c.Updates.AutoRan = time.Now().Unix() })
@@ -3488,7 +3491,7 @@ func updateApp(state string, r valtRelease) error {
 // upgradeValt installs the release: its program and units, through the installer that came with it, which restarts
 // V-alt. Not while a film is being converted.
 func upgradeValt(state string, r valtRelease) error {
-	if b, err := os.ReadFile(filepath.Join(state, "everywhere-now.json")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+	if nasConverting(state) {
 		return errConverting
 	}
 	arch, err := valtArch()
@@ -3531,16 +3534,70 @@ func checkValt(c *careState, r valtRelease, err error) {
 	}
 }
 
+// valtEvery is how often V-alt's own releases are looked for: fixes reach the NAS within hours, not at the next
+// weekly run. valtNight is when one installs by itself (with automatic updates on): V-alt restarts for a few
+// seconds, so not while anyone is likely to be watching.
+const valtEvery = 6 * time.Hour
+
+func valtNight(t time.Time) bool { return t.Hour() >= 1 && t.Hour() < 7 }
+
+// valtReleases looks for a newer V-alt every few hours. With automatic updates on, one found installs at night
+// (found during the day, it waits for the night: the check runs every few minutes then); otherwise it's shown
+// waiting, for the owner's tap. Quiet when GitHub can't be reached: looked for again later.
+func valtReleases(state string, now time.Time) {
+	c := LoadCare(state)
+	if c.Updates.State == "running" || c.Updates.Checking {
+		return
+	}
+	auto := AutoUpdates(state)
+	waiting := c.Updates.ValtNew != "" && newerValt(c.Updates.ValtNew, Version)
+	if now.Sub(time.Unix(c.Updates.ValtChecked, 0)) < valtEvery && !(waiting && auto && valtNight(now)) {
+		return
+	}
+	updateCare(state, func(c *careState) { c.Updates.ValtChecked = now.Unix() })
+	r, err := latestValt()
+	if err != nil {
+		log.Printf("[care] V-alt releases: %v", err)
+		return
+	}
+	if !newerValt(r.Version, Version) {
+		updateCare(state, func(c *careState) { c.Updates.Valt, c.Updates.ValtNew = Version, "" })
+		return
+	}
+	if !auto || !valtNight(now) {
+		log.Printf("[care] V-alt %s is out: waiting (%s)", r.Version, map[bool]string{true: "installs tonight", false: "for the owner"}[auto])
+		updateCare(state, func(c *careState) {
+			c.Updates.Available = slices.DeleteFunc(c.Updates.Available, func(a string) bool { return strings.HasPrefix(a, "V-alt ") })
+			checkValt(c, r, nil)
+		})
+		return
+	}
+	log.Printf("[care] V-alt %s is out: installing", r.Version)
+	_, err = installValt(state)
+	updateCare(state, func(c *careState) {
+		c.Updates.Available = slices.DeleteFunc(c.Updates.Available, func(a string) bool { return strings.HasPrefix(a, "V-alt ") })
+		switch {
+		case errors.Is(err, errConverting):
+			checkValt(c, r, nil) // tried again in a few minutes, once the film is done
+		case err != nil:
+			checkValt(c, r, nil)
+			c.Updates.Error = err.Error()
+		default:
+			c.Updates.Valt, c.Updates.ValtNew = r.Version, ""
+		}
+	})
+}
+
 // installValt brings V-alt and its app up to the newest release, if they aren't. The error is for the owner.
 func installValt(state string) (valtRelease, error) {
 	r, err := latestValt()
 	if err != nil {
 		log.Printf("[care] updates: V-alt: %v", err)
-		return r, errors.New("The NAS couldn't reach GitHub for V-alt's updates. It tries again next week.")
+		return r, errors.New("The NAS couldn't reach GitHub for V-alt's updates. It tries again in a few hours.")
 	}
 	if err := updateApp(state, r); err != nil {
 		log.Printf("[care] updates: the app: %v", err)
-		return r, errors.New("V-alt's app didn't update. The NAS tries again next week.")
+		return r, errors.New("V-alt's app didn't update. The NAS tries again in a few hours.")
 	}
 	if !newerValt(r.Version, Version) {
 		return r, nil
@@ -3550,7 +3607,7 @@ func installValt(state string) (valtRelease, error) {
 			return r, err
 		}
 		log.Printf("[care] updates: V-alt %s: %v", r.Version, err)
-		return r, errors.New("V-alt's update didn't install. The NAS tries again next week.")
+		return r, errors.New("V-alt's update didn't install. The NAS tries again in a few hours.")
 	}
 	return r, nil
 }

@@ -15,8 +15,8 @@ android {
         applicationId 'io.github.pranshur.valt'
         minSdk 26
         targetSdk 34
-        versionCode 33
-        versionName '1.32'
+        versionCode 34
+        versionName '1.33'
         // A V-alt address to start with, for one's own builds (build.sh passes it from deploy.env); empty in a
         // public build, which asks, or is given it by the web app.
         buildConfigField 'String', 'VAULT_URL', "\"${project.findProperty('valtServer') ?: ''}\""
@@ -77,4 +77,6 @@ dependencies {
     // Google Cast: the TV plays the film from V-alt itself, the phone being only its remote.
     implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
     implementation 'androidx.mediarouter:mediarouter:1.7.0'
+    // The lending rule's tests (src/test), run on the computer.
+    testImplementation 'junit:junit:4.13.2'
 }

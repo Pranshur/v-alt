@@ -297,7 +297,7 @@ async function load() {
   clearTimeout(timer);
   last = Date.now();
   try {
-    Object.assign(conv, { now: null, helpers: [], queue: [], wait: "soon", temp: null, night: false, startAt: 48, pauseAt: 54 }, await get("api/everywhere/status"));
+    Object.assign(conv, { now: null, helpers: [], helperQueue: [], queue: [], wait: "soon", temp: null, night: false, startAt: 48, pauseAt: 54 }, await get("api/everywhere/status"));
     note();
   } catch {
     /* tried again shortly */
@@ -329,7 +329,10 @@ export function convOf(path) {
   if (h) return { kind: "now", on: "helper", ...h };
   if (conv.now && same(conv.now.path, path)) return { kind: "now", ...conv.now };
   const i = conv.queue.findIndex((q) => same(q.path, path));
-  return i < 0 ? null : { kind: "queued", pos: i, how: conv.queue[i].how };
+  if (i >= 0) return { kind: "queued", pos: i, how: conv.queue[i].how };
+  // Waiting for a phone (or the Mac) to make its picture again, for older Chromecast devices.
+  const k = (conv.helperQueue || []).findIndex((q) => same(q, path));
+  return k < 0 ? null : { kind: "queued", pos: k, how: "helper" };
 }
 
 // deviceName keeps a device's name short enough for a line.
@@ -353,6 +356,7 @@ export function convLine(st) {
     const left = minutesLeft(st);
     return `Converting · ${pct}%${left ? ` · ${left} min left` : ""}`;
   }
+  if (st.how === "helper") return st.pos > 0 ? `Queued · for a phone, ${st.pos} ahead` : "Queued · for a phone";
   if (st.how === "auto" && !conv.night) return "Queued · tonight";
   if (conv.wait === "hot") return `Queued · drive ${conv.temp}°, starts at ${conv.startAt}°`;
   if (st.pos > 0 || conv.now) return `Queued · ${st.pos + (conv.now ? 1 : 0)} ahead`;

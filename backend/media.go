@@ -518,7 +518,7 @@ func (s *server) handleLibrary(w http.ResponseWriter, r *http.Request) error {
 		if f, ok := s.knownFormat(out[i].Path, st); ok {
 			e := Everywhere(f.plays())
 			out[i].Everywhere = &e
-			c := f.Video == "h264" && !strings.Contains(f.Profile, "10")
+			c := needsOf(f.plays()) != needReencoding // as it is, or repackaged on the spot
 			out[i].OldCast = &c
 			out[i].Res = resOf(f.Height)
 		} else {
@@ -1146,6 +1146,34 @@ func ForCast(f Format) (ok, fixable bool, why string) {
 	}
 }
 
+// What a video still needs, decided once here from its format (read for that very file: its path, size and time),
+// so the Pi's queue, the helpers' queue and the library's badges can't disagree:
+//   - needNothing: it plays everywhere, and on an older Chromecast;
+//   - needRepackaging: the Pi can fix it in minutes (packaging, sound, how its HEVC is tagged);
+//   - needReencoding: its picture is one an older Chromecast can't show, so a helper makes it again as H.264 (the
+//     copy plays everywhere too). It may be repackaged first, for phones now; never by both at once.
+type need string
+
+const (
+	needUnknown     need = ""            // its format isn't read yet
+	needNothing     need = "nothing"     // plays everywhere and on an older Chromecast
+	needRepackaging need = "repackaging" // the Pi
+	needReencoding  need = "re-encoding" // a helper
+)
+
+func needsOf(f Format) need {
+	if f.Video == "" {
+		return needUnknown
+	}
+	if ok, fixable, _ := ForCast(f); !ok && !fixable {
+		return needReencoding
+	}
+	if Repackageable(f) || !Everywhere(f) {
+		return needRepackaging
+	}
+	return needNothing
+}
+
 // Stream is one track of a video, as ffprobe gives it.
 type Stream struct {
 	Index     int               `json:"index"`
@@ -1469,6 +1497,10 @@ func (s *server) everywhereNext(ctx context.Context) bool {
 		if q[p] == askedNightly {
 			keep = autoKeepDays
 		}
+		// A helper has it (making its picture again): left until it's back, never both at once.
+		if helper, _ := s.desk().on(p); helper != "" {
+			continue
+		}
 		// Gone meanwhile (deleted, or made ready on the spot for a TV): nothing to do.
 		if _, err := s.root.Stat(p); errors.Is(err, fs.ErrNotExist) {
 			s.changeQueue(func(m map[string]asked) { delete(m, p) })
@@ -1663,6 +1695,10 @@ func (s *server) everywhereStatus() map[string]any {
 	}
 	slices.SortFunc(helpers, func(a, b macNow) int { return strings.Compare(a.Path, b.Path) })
 	out["helpers"] = helpers
+	// What waits for a helper, so its badge says Queued: only while there's a helper to do it.
+	if !s.cfg.member && len(s.lentDevices()) > 0 {
+		out["helperQueue"] = s.macQueue()
+	}
 	return out
 }
 
@@ -1787,7 +1823,9 @@ func (s *server) queueNightly(ctx context.Context) {
 	q := s.queued()
 	var add []string
 	for _, it := range s.library() {
-		if it.Dir || Kind(it.Path) == "" || !IsVideo(it.Name) || IsSample(it.Name, it.Size) || q[it.Path] != "" {
+		// A video already in the queue stays as it stands; one marked done that needs repackaging again is another
+		// file put in its place (a better copy), so it's queued again.
+		if it.Dir || Kind(it.Path) == "" || !IsVideo(it.Name) || IsSample(it.Name, it.Size) || (q[it.Path] != "" && q[it.Path] != askedDone) {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)
@@ -1800,7 +1838,7 @@ func (s *server) queueNightly(ctx context.Context) {
 	}
 	s.changeQueue(func(m map[string]asked) {
 		for _, p := range add {
-			if m[p] == "" {
+			if m[p] == "" || m[p] == askedDone {
 				m[p] = askedNightly
 			}
 		}
