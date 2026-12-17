@@ -28,3 +28,16 @@ _Avoid_: converting (when only repackaging is meant), transcoding.
 names a file by its path (stars, where it was left, shares, share links) follows each move. A move is told with
 where the thing really went, never where it was meant to go.
 _Avoid_: rename event, path change.
+
+**Helper**: a device that makes films' pictures again for the NAS, because the Pi can't: the Mac, or a phone or
+Android TV lent to the NAS by someone with the library. A lent device converts on Wi-Fi at 75% battery or more,
+whether in use or charging or not, or while plugged in above its person's battery floor; never on mobile data.
+_Avoid_: worker, lender (for the device).
+
+**Hand-out**: one film given to one helper to make its picture again. A film is handed to one helper at a time, and a
+hand-out holds while the helper keeps in touch, through anything the NAS goes through (a restart, an update). Once
+the picture is back, the NAS finishes the film by adding its sound.
+_Avoid_: claim, job (a job is the NAS's own work).
+
+**What a video needs**: one answer per video, from its format: nothing; repackaging (the Pi); or re-encoding (a
+helper), when an older Chromecast can't show its picture. Re-encoding makes it play everywhere too.

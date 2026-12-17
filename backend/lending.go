@@ -278,28 +278,32 @@ type macNow struct {
 	At int64 `json:"at"`
 }
 
-// macQueue is the library's videos an older Chromecast can't show and repackaging can't fix, films before episodes;
-// only those whose format is known (the rest are read in the background as the library is listed).
+// macQueue is the library's videos that need re-encoding (needsOf: an older Chromecast can't show their picture),
+// films before episodes; only those whose format is known (the rest are read in the background as the library is
+// listed). One waiting for the Pi's repackaging, or being repackaged, waits for that first: never both at once.
 func (s *server) macQueue() []string {
 	skip := s.macSkipped()
+	pi := s.queued()
+	nightly := s.nightlyOn()
+	now := ""
+	var n convNow
+	if ReadJSONFile(filepath.Join(s.cfg.state, everywhereNowFile), &n) {
+		now = n.Path
+	}
 	var films, episodes []string
 	for _, it := range s.library() {
 		kind := Kind(it.Path)
-		if it.Kind != "video" || kind == "" || skip[it.Path] != "" {
+		if it.Kind != "video" || kind == "" || skip[it.Path] != "" || IsSample(it.Name, it.Size) {
 			continue
 		}
-		if IsSample(it.Name, it.Size) {
+		if it.Path == now || pi[it.Path].runs(nightly) {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)
 		if err != nil {
 			continue
 		}
-		f, known := s.knownFormat(it.Path, st)
-		if !known || f.Video == "" {
-			continue
-		}
-		if ok, fixable, _ := ForCast(f.plays()); ok || fixable {
+		if f, known := s.knownFormat(it.Path, st); !known || needsOf(f.plays()) != needReencoding {
 			continue
 		}
 		if kind == "movie" {

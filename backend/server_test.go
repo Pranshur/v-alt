@@ -5890,3 +5890,62 @@ func TestHandoutDesk(t *testing.T) {
 		t.Errorf("once finished and released, nothing holds")
 	}
 }
+
+// What a video still needs, decided in one place for the Pi's queue, the helpers' queue and the badges.
+func TestNeedsOf(t *testing.T) {
+	for _, c := range []struct {
+		f    Format
+		want need
+	}{
+		{Format{}, needUnknown},
+		{Format{Container: "mp4", Video: "h264", Audio: "aac", Height: 1080}, needNothing},
+		{Format{Container: "matroska", Video: "h264", Audio: "ac3", Height: 1080}, needRepackaging},
+		{Format{Container: "mp4", Video: "hevc", Tag: "hvc1", Audio: "aac", Height: 1080}, needReencoding},
+		{Format{Container: "mp4", Video: "hevc", Profile: "Main 10", Audio: "aac", Height: 1080}, needReencoding},
+		{Format{Container: "mp4", Video: "h264", Profile: "High 10", Audio: "aac", Height: 1080}, needReencoding},
+		{Format{Container: "mp4", Video: "h264", Audio: "aac", Height: 2160}, needReencoding},
+		{Format{Container: "mp4", Video: "h264", Profile: "High 4:2:2", Audio: "aac", Height: 1080}, needReencoding},
+		{Format{Container: "avi", Video: "mpeg4", Audio: "mp3", Height: 480}, needReencoding},
+	} {
+		if got := needsOf(c.f); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.f, got, c.want)
+		}
+	}
+}
+
+// V-alt's own releases are looked for every few hours, apart from the system's schedule: shown waiting for the
+// owner, or (automatic updates on) left for the night.
+func TestValtReleases(t *testing.T) {
+	state := t.TempDir()
+	was := Version
+	Version = "v1.4.0"
+	t.Cleanup(func() { Version = was })
+	fakeReleases(t, "v1.5.0", map[string]string{"release.json": `{"version":"v1.5.0","app":{"version":40,"name":"1.40"}}`}, "")
+	_ = WriteJSONFile(filepath.Join(state, UpdateSettingsFile), UpdateSettings{Auto: false, Every: "weekly", At: 5}, 0o644)
+	day := time.Date(2026, 12, 18, 14, 0, 0, 0, time.Local)
+	valtReleases(state, day)
+	u := LoadCare(state).Updates
+	if u.ValtNew != "v1.5.0" || !slices.Contains(u.Available, "V-alt v1.5.0") {
+		t.Fatalf("a newer V-alt is shown waiting: %+v", u)
+	}
+	fakeReleases(t, "v1.6.0", map[string]string{"release.json": `{"version":"v1.6.0","app":{"version":41,"name":"1.41"}}`}, "")
+	valtReleases(state, day.Add(time.Hour))
+	if u := LoadCare(state).Updates; u.ValtNew != "v1.5.0" {
+		t.Errorf("not looked for again within a few hours: %+v", u)
+	}
+	valtReleases(state, day.Add(7*time.Hour))
+	if u := LoadCare(state).Updates; u.ValtNew != "v1.6.0" || len(u.Available) != 1 {
+		t.Errorf("looked for again after a few hours, one entry: %+v", u)
+	}
+	// Automatic updates on, in the day: waits for the night rather than restarting V-alt now.
+	_ = WriteJSONFile(filepath.Join(state, UpdateSettingsFile), UpdateSettings{Auto: true, Every: "weekly", At: 5}, 0o644)
+	valtReleases(state, day.Add(24*time.Hour))
+	if u := LoadCare(state).Updates; u.ValtNew != "v1.6.0" || u.Valt != "v1.4.0" || u.Error != "" {
+		t.Errorf("in the day it waits, nothing tried: %+v", u)
+	}
+	// At night it installs: here the release has no app to fetch, so it fails, says so, and is tried again later.
+	valtReleases(state, day.Add(38*time.Hour))
+	if u := LoadCare(state).Updates; u.ValtNew != "v1.6.0" || !strings.Contains(u.Error, "few hours") {
+		t.Errorf("at night it tries to install: %+v", u)
+	}
+}
