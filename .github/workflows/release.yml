@@ -28,7 +28,7 @@ jobs:
       - run: scripts/release.sh dist "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"
 
       - if: env.HAS_KEY == 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 17 }
       - name: Build the Android app
         if: env.HAS_KEY == 'true'
