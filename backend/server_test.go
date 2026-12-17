@@ -729,10 +729,10 @@ func TestMacHelper(t *testing.T) {
 	}
 }
 
-// A phone whose joins crossed (three at once as the app opened) is listed three times until it first checks in: then
-// the one whose key it kept stays and the others go. Another device of the same person is left alone.
+// A device joining again (joins that crossed, a lost key, the app put on afresh) keeps its one record, with a new key;
+// devices of the same name are told apart by their install ids; records lent twice before that are merged at start.
 func TestLentTwiceCollapses(t *testing.T) {
-	_, h, _ := setup(t)
+	s, h, _ := setup(t)
 	join := func(device string) string {
 		t.Helper()
 		w := post(h, "/api/helpers/join", `{"device":"`+device+`"}`)
@@ -753,21 +753,45 @@ func TestLentTwiceCollapses(t *testing.T) {
 		return len(d.All)
 	}
 	if n := count(); n != 2 {
-		t.Fatalf("before checking in, a device lent three times still shows once: %d listed", n)
+		t.Fatalf("a device that joins three times is one record: %d listed", n)
 	}
-	r := httptest.NewRequest("GET", "/api/helper/next", nil)
-	r.Host = host
-	r.Header.Set("Tailscale-User-Login", owner)
-	r.Header.Set("Origin", "https://"+host)
-	r.Header.Set("X-Vault", "1")
-	r.Header.Set("Authorization", "Bearer "+kept)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code == http.StatusForbidden {
-		t.Fatalf("the key the phone kept should work: %d", w.Code)
+	last := join("Phone")
+	next := func(key string) int {
+		r := httptest.NewRequest("GET", "/api/helper/next", nil)
+		r.Host = host
+		r.Header.Set("Tailscale-User-Login", owner)
+		r.Header.Set("Origin", "https://"+host)
+		r.Header.Set("X-Vault", "1")
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
 	}
-	if n := count(); n != 2 {
-		t.Errorf("after checking in, the phone once and the tablet: %d listed", n)
+	if next(last) == http.StatusForbidden || next(kept) != http.StatusForbidden {
+		t.Errorf("joining again gives the device a new key, and the old one stops working")
+	}
+	// Two phones of one person with the same name are told apart by their install ids.
+	for _, id := range []string{"aaa", "bbb", "aaa"} {
+		if w := post(h, "/api/helpers/join", `{"device":"Twin","install":"`+id+`"}`); w.Code != http.StatusOK {
+			t.Fatalf("join: %d", w.Code)
+		}
+	}
+	if n := count(); n != 4 {
+		t.Errorf("two twins and the others: %d listed", n)
+	}
+	// Records lent twice before joining knew them again are merged once, at start.
+	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+		*l = append(*l, lent{ID: "old1", Key: "x", Who: ownerID, Device: "Old", Added: 1, Done: 2}, lent{ID: "old2", Key: "y", Who: ownerID, Device: "Old", Added: 2, Done: 3})
+		return nil
+	})
+	s.collapseLent()
+	for _, l := range s.lentDevices() {
+		if l.Device == "Old" && (l.ID != "old2" || l.Done != 5) {
+			t.Errorf("merged into the newest, films counted together: %+v", l)
+		}
+	}
+	if n := count(); n != 5 {
+		t.Errorf("after merging: %d listed", n)
 	}
 }
 
@@ -870,6 +894,13 @@ func TestPhoneHelpers(t *testing.T) {
 	half := size / 2
 	if w := put(0, half); w.Code != http.StatusOK {
 		t.Fatalf("first piece: %d %s", w.Code, w.Body)
+	}
+	// V-alt restarts halfway through the picture (an update): the hand-outs are kept, so the phone carries on.
+	deskMu.Lock()
+	delete(desks, s)
+	deskMu.Unlock()
+	if w := call("GET", "/api/helper/next", k2, nil); !strings.Contains(w.Body.String(), job2.Path) {
+		t.Errorf("after a restart, the second phone still has its film: %d %s", w.Code, w.Body)
 	}
 	if w := put(half+10, size); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), fmt.Sprintf(`"have":%d`, half)) {
 		t.Errorf("a piece out of place is told where to carry on: %d %s", w.Code, w.Body)
@@ -5807,5 +5838,55 @@ func TestHeavyLane(t *testing.T) {
 func TestCommand(t *testing.T) {
 	if got := Command(Idle, "ffprobe"); got[0] != "nice" || got[len(got)-1] != "ffprobe" {
 		t.Errorf("%v", got)
+	}
+}
+
+// The hand-out desk: one film to a helper, never one to two; kept across a restart; a film being finished isn't
+// handed out, and makes the NAS busy for updates; moves are followed.
+func TestHandoutDesk(t *testing.T) {
+	state := t.TempDir()
+	d := newDesk(state)
+	q := []string{"a.mkv", "b.mkv"}
+	any := func(string) bool { return true }
+	if p := d.pick("phone1", q, q, any); p != "a.mkv" {
+		t.Fatalf("first phone: %q", p)
+	}
+	if p := d.pick("phone2", q, q, any); p != "b.mkv" {
+		t.Fatalf("second phone gets the other film: %q", p)
+	}
+	if p := d.pick("phone1", q, q, any); p != "a.mkv" {
+		t.Errorf("a phone asking again keeps its film: %q", p)
+	}
+	d = newDesk(state) // V-alt restarts
+	if !d.holds("phone1", "a.mkv") || d.holds("phone1", "b.mkv") {
+		t.Errorf("after a restart each phone still has its own film, and only it")
+	}
+	if p := d.pick("phone3", q, q, any); p != "" {
+		t.Errorf("both films are out: %q", p)
+	}
+	if nasConverting(state) {
+		t.Errorf("films with phones don't hold back an update")
+	}
+	d.finishing("phone1", "a.mkv", "Pixel")
+	if !nasConverting(state) {
+		t.Errorf("a film being finished holds back an update")
+	}
+	if p := d.pick("phone3", q, q, any); p != "" {
+		t.Errorf("a film being finished isn't handed out: %q", p)
+	}
+	if u := newDesk(state).unfinished(); u["a.mkv"].Device != "Pixel" {
+		t.Errorf("what was being finished is known after a restart: %v", u)
+	}
+	d.moved([]move{{From: "b.mkv", To: "c.mkv"}})
+	if !d.holds("phone2", "c.mkv") {
+		t.Errorf("a film handed out keeps its hand-out when it moves")
+	}
+	if h, fin := d.on("a.mkv"); h != "phone1" || !fin {
+		t.Errorf("who's on a film: %q %v", h, fin)
+	}
+	d.finished("a.mkv")
+	d.release("phone2")
+	if nasConverting(state) || d.pick("phone3", q, q, any) != "a.mkv" {
+		t.Errorf("once finished and released, nothing holds")
 	}
 }

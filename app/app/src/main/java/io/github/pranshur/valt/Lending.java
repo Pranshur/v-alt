@@ -74,9 +74,10 @@ import org.videolan.libvlc.MediaPlayer;
 
 /**
  * This device, lent to the NAS: everyone with the film and series library lends their phones and Android TVs, which
- * convert films an older Chromecast can't play while they're plugged in, idle (a TV in standby), on a network that
- * costs nothing (never mobile data). The NAS gives a device a key when it joins; the conversion itself is
- * HelperService's, started by HelperJob when Android says the device is charging, idle and on an unmetered network.
+ * convert films an older Chromecast can't play. When is the person's rule, written once, in rule(): on a network that
+ * costs nothing (never mobile data), at 75% battery or more whether it's in use or charging or not, or plugged in
+ * above its person's floor; a TV always. The NAS gives a device a key when it joins; the conversion itself is
+ * HelperService's, started when the app opens and every 15 minutes by HelperJob, whenever the rule says so.
  */
 public final class Lending {
     static final String TAG = "valt-lend";
@@ -106,7 +107,7 @@ public final class Lending {
         if (!joined(c) && System.currentTimeMillis() - p.getLong("refused", 0) > DAY) {
             try {
                 VaultApi.Answer a = VaultApi.post(base + "api/helpers/join",
-                        new JSONObject().put("device", deviceName(c)).toString(), 8000, 15000);
+                        new JSONObject().put("device", deviceName(c)).put("install", installId(c)).toString(), 8000, 15000);
                 if (a.ok()) {
                     Log.i(TAG, "[join] this device is lent to the NAS");
                     JSONObject j = new JSONObject(a.body);
@@ -128,15 +129,35 @@ public final class Lending {
         }
     }
 
-    /** Converting may begin now: on a network that costs nothing, and at 75% or more, or plugged in above its person's
-     *  floor. Used or not, charging or not: the person's rule. */
-    static boolean mayStart(Context c) {
-        if (!onFreeNetwork(c)) return false;
-        if (!hasBattery(c)) return true; // a TV: always on mains
-        int level = battery(c);
-        boolean charging = c.getSystemService(BatteryManager.class).isCharging();
-        return charging ? level >= minBattery(c) : level >= HelperService.ON_BATTERY;
+    /** What the rule allows: beginning a film, only finishing the one going, or stopping now. */
+    enum Go { START, FINISH, STOP }
+
+    static final int ON_BATTERY = 75; // %: from here a device converts unplugged, in use or not
+    static final int LOW = 15;        // %: unplugged, a film going stops here whatever
+
+    /**
+     * The person's rule, the one place it's written. Off a network that costs nothing: stop at once. A TV (no
+     * battery): always. Plugged in: begin films at or above its person's floor (30 to 50%), else finish the one going.
+     * Unplugged: begin films at 75% or more, used or not; below, finish the one going, down to 15%, then stop.
+     */
+    static Go rule(boolean freeNetwork, boolean hasBattery, int level, boolean charging, int floor) {
+        if (!freeNetwork) return Go.STOP;
+        if (!hasBattery) return Go.START;
+        if (charging) return level >= floor ? Go.START : Go.FINISH;
+        if (level >= ON_BATTERY) return Go.START;
+        return level > LOW ? Go.FINISH : Go.STOP;
     }
+
+    /** The rule, on this device now. */
+    static Go rule(Context c) {
+        boolean battery = hasBattery(c);
+        return rule(onFreeNetwork(c), battery, battery ? battery(c) : 100, charging(c), minBattery(c));
+    }
+
+    static boolean charging(Context c) { return c.getSystemService(BatteryManager.class).isCharging(); }
+
+    /** Converting may begin now. */
+    static boolean mayStart(Context c) { return rule(c) == Go.START; }
 
     /** Starts the conversion now if it may run: the app is open, so Android lets it start. */
     static void startIfAllowed(Context c) {
@@ -166,12 +187,12 @@ public final class Lending {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js.getPendingJob(OLD_JOB) != null) js.cancel(OLD_JOB);
         if (js.getPendingJob(JOB) != null) return;
-        // Every 15 minutes (Android's shortest) on an unmetered network; HelperService checks the battery rule.
+        // Every 15 minutes (Android's shortest) on an unmetered network; rule() decides the rest.
         JobInfo.Builder b = new JobInfo.Builder(JOB, new ComponentName(c, HelperJob.class))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED)
                 .setPeriodic(15 * 60 * 1000L)
                 .setPersisted(true);
-        // Plugged in or not (on battery it works from 75%, HelperService decides); never at a low battery.
+        // Never at Android's low battery.
         if (hasBattery(c)) b.setRequiresBatteryNotLow(true);
         js.schedule(b.build());
     }
@@ -187,7 +208,7 @@ public final class Lending {
         p.edit().putLong("askedRun", System.currentTimeMillis()).apply();
         new android.app.AlertDialog.Builder(a)
                 .setTitle("Helping V-alt")
-                .setMessage((MainActivity.onTV(a) ? "In standby, this TV" : "While it charges on Wi-Fi and isn't in use, this phone")
+                .setMessage((MainActivity.onTV(a) ? "In standby, this TV" : "On Wi-Fi at 75% battery or more, or while it charges, this phone")
                         + " converts films so they play on every TV. Never on mobile data.\n\nAllow V-alt to run in the background.")
                 .setPositiveButton("OK", (d, w) -> {
                     try {
@@ -254,6 +275,17 @@ public final class Lending {
         return cm.getActiveNetwork() != null && !cm.isActiveNetworkMetered();
     }
 
+    /** The app's own id on this device (Android's, for this app: kept across reinstalls), so the NAS knows the same
+     *  device joining again, whatever it's called. */
+    static String installId(Context c) {
+        try {
+            String id = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ANDROID_ID);
+            return id == null ? "" : id;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     /** What the phone is called on a film's page: the name its owner gave it, else its model. */
     static String deviceName(Context c) {
         String n = null;
@@ -265,8 +297,8 @@ public final class Lending {
         return n.length() > 60 ? n.substring(0, 60) : n;
     }
 
-    /** Android's sign that the phone is charging, idle and on an unmetered network: the conversion starts (as a service
-     *  of its own, since a film takes longer than Android gives a job). */
+    /** Every 15 minutes on an unmetered network: the conversion starts if the rule says so (as a service of its own,
+     *  since a film takes longer than Android gives a job). */
     public static class HelperJob extends JobService {
         @Override
         public boolean onStartJob(JobParameters params) {
@@ -306,10 +338,8 @@ public final class Lending {
         private static final int ID = 8;
         private static final int PIECE = 16 << 20;
         private static final float WARM = 41f, COOL = 38f; // the battery's °C: waits above WARM until it's back to COOL
-        static final int ON_BATTERY = 75;     // %: from here a phone starts a film unplugged
         static final double BUDGET = 30 * 60; // seconds: the most a film may take, by the device's own speeds
         private static final long SLOW_WAIT = 60_000;
-        private static final int LOW = 15;    // %: on battery, it stops here whatever
 
         private volatile boolean stop;
         private volatile HttpURLConnection open; // the transfer going now, cut when the phone must stop
@@ -354,7 +384,7 @@ public final class Lending {
             wifi = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "valt:lend");
             // Unplugged with no film going: nothing more is started (a film going is finished).
             power = new BroadcastReceiver() {
-                @Override public void onReceive(Context c, Intent i) { if (current == null && !mayWork()) halt(); }
+                @Override public void onReceive(Context c, Intent i) { if (current == null && Lending.rule(c) != Go.START) halt(); }
             };
             registerReceiver(power, new IntentFilter(Intent.ACTION_POWER_DISCONNECTED));
             // Off a free network (Wi-Fi gone, mobile data taking over): every transfer stops at once.
@@ -400,7 +430,7 @@ public final class Lending {
             wake.acquire(12 * 3600 * 1000L);
             wifi.acquire();
             try {
-                while (!stop && mayWork()) {
+                while (!stop && Lending.rule(this) == Go.START) {
                     if (!one()) break;
                 }
             } catch (Exception e) {
@@ -414,15 +444,6 @@ public final class Lending {
             }
         }
 
-        /** On a network that costs nothing, and plugged in at or above its person's level, or on battery at 75% or more. */
-        private boolean mayWork() {
-            if (!Lending.onFreeNetwork(this)) return false;
-            if (!Lending.hasBattery(this)) return true; // a TV: always on mains
-            int level = Lending.battery(this);
-            return charging() ? level >= Lending.minBattery(this) : level >= ON_BATTERY;
-        }
-
-        private boolean charging() { return getSystemService(BatteryManager.class).isCharging(); }
 
         /** One film, start to end; false when there's nothing to do or the phone must stop. */
         private boolean one() throws Exception {
@@ -536,9 +557,10 @@ public final class Lending {
             // Its free space, so it's only handed a film that fits.
             long room = new StatFs(workDir().getPath()).getAvailableBytes() - (200L << 20);
             if (room <= 0) return null;
-            // Only a film it can finish in half an hour, by its own measured speeds, here.
+            // Unplugged, only a film it can finish in half an hour, by its own measured speeds, here; plugged in, any.
             boolean near = !r.tailnet;
-            String ask = "next?room=" + room + (r.tailnet ? "&near=0" : "") + "&budget=" + (int) BUDGET
+            boolean unplugged = Lending.hasBattery(this) && !Lending.charging(this);
+            String ask = "next?room=" + room + (r.tailnet ? "&near=0" : "") + "&budget=" + (unplugged ? (int) BUDGET : 0)
                     + "&down=" + (long) Lending.speed(this, "down", near) + "&up=" + (long) Lending.speed(this, "up", near)
                     + "&conv=" + Lending.speed(this, "conv", near) + "&ten=" + (tenBit() ? 1 : 0);
             HttpURLConnection c = connect(r, ask, 8000, 60000);
@@ -566,8 +588,8 @@ public final class Lending {
         }
 
         private void report(Route r, Job j, String stage, double done, String paused) {
-            // On battery: stop at Android's low battery, whatever.
-            if (Lending.hasBattery(this) && !charging() && Lending.battery(this) <= LOW) halt();
+            // The rule says stop (unplugged at 15%, or off a free network): whatever's going stops.
+            if (Lending.rule(this) == Go.STOP) halt();
             long now = System.currentTimeMillis();
             if (now - lastReport < 10000 && done < 1) return;
             lastReport = now;

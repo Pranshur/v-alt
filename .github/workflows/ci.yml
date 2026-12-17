@@ -20,6 +20,10 @@ jobs:
       - run: cd backend && go vet ./... && go test -count=1 ./...
       - run: cd vault-downloads && go vet ./... && go test -count=1 ./...
       - run: cd mac-helper && go vet ./...
+      # The app's own tests (the lending rule), run on the runner's Java.
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: cd app && ./gradlew --no-daemon -q testReleaseUnitTest
       # The browser tests: V-alt and the add-on built from this commit, driven in the runner's Chrome at phone size.
       - run: cd frontend/web && mkdir -p e2e-shots && SHOTS=$PWD/e2e-shots CHROME=$(command -v google-chrome) node e2e/run.mjs
       - if: failure()

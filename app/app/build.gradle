@@ -77,4 +77,6 @@ dependencies {
     // Google Cast: the TV plays the film from V-alt itself, the phone being only its remote.
     implementation 'com.google.android.gms:play-services-cast-framework:21.5.0'
     implementation 'androidx.mediarouter:mediarouter:1.7.0'
+    // The lending rule's tests (src/test), run on the computer.
+    testImplementation 'junit:junit:4.13.2'
 }

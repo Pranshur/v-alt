@@ -3488,7 +3488,7 @@ func updateApp(state string, r valtRelease) error {
 // upgradeValt installs the release: its program and units, through the installer that came with it, which restarts
 // V-alt. Not while a film is being converted.
 func upgradeValt(state string, r valtRelease) error {
-	if b, err := os.ReadFile(filepath.Join(state, "everywhere-now.json")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+	if nasConverting(state) {
 		return errConverting
 	}
 	arch, err := valtArch()
