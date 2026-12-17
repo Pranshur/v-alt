@@ -21,7 +21,7 @@ jobs:
       - run: cd vault-downloads && go vet ./... && go test -count=1 ./...
       - run: cd mac-helper && go vet ./...
       # The app's own tests (the lending rule), run on the runner's Java.
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 17 }
       - run: cd app && ./gradlew --no-daemon -q testReleaseUnitTest
       # The browser tests: V-alt and the add-on built from this commit, driven in the runner's Chrome at phone size.
