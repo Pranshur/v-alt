@@ -772,10 +772,7 @@ func role(editor bool) string {
 // between others.
 func (s *server) handleShares(w http.ResponseWriter, r *http.Request) error {
 	me, isMember := sharer(r)
-	myID := ownerID
-	if isMember {
-		myID = me.ID
-	}
+	myID := who(r)
 	doc := loadUsers(s.cfg.state)
 	names := shareNames(doc)
 	people := []map[string]string{}

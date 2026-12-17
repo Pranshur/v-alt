@@ -622,3 +622,23 @@ func TestReleaseNames(t *testing.T) {
 		t.Errorf("accents: %v", v)
 	}
 }
+
+// The notification's summary: only what's on its way, weighted by size, the longest time left, paused only when all are.
+func TestSummary(t *testing.T) {
+	list := []map[string]any{
+		{"name": "A", "progress": 0.5, "size": int64(300), "eta": int64(600), "status": 4, "error": ""},
+		{"name": "B", "progress": 0.0, "size": int64(100), "eta": int64(-1), "status": 0, "error": ""},
+		{"name": "Done", "progress": 1.0, "size": int64(900), "eta": int64(0), "status": 6, "error": ""},
+		{"name": "Stuck", "progress": 0.2, "size": int64(900), "eta": int64(-1), "status": 0, "error": "No space"},
+	}
+	s := summarize(list)
+	if s.Count != 2 || s.Progress != 150.0/400 || s.ETA != 600 || s.Paused || len(s.Names) != 2 {
+		t.Errorf("summary: %+v", s)
+	}
+	if s := summarize(list[1:2]); !s.Paused || s.ETA != -1 {
+		t.Errorf("all paused: %+v", s)
+	}
+	if s := summarize(nil); s.Count != 0 || s.Paused {
+		t.Errorf("nothing: %+v", s)
+	}
+}

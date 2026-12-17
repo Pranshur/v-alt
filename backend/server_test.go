@@ -5949,3 +5949,99 @@ func TestValtReleases(t *testing.T) {
 		t.Errorf("at night it tries to install: %+v", u)
 	}
 }
+
+// The owner's V-alt moving a film in the library (repackaged to .mp4, renamed): each person's V-alt follows, so their
+// place and stars go with it; a place sent later under the old name lands on the new one.
+func TestMembersFollowLibraryMoves(t *testing.T) {
+	ownerState := t.TempDir()
+	o := &server{cfg: config{state: ownerState}}
+	state := filepath.Join(ownerState, "people", "asha")
+	home := t.TempDir()
+	_ = os.MkdirAll(state, 0o755)
+	_ = os.MkdirAll(filepath.Join(home, ".nas_movies"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".nas_movies/Orbit.2021.mkv"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(state, "access.json"), []byte(`{"media":true}`), 0o600)
+	m, err := newServer(config{root: home, owner: "a@x.com", host: host, state: state, member: true, name: "Asha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.root.Close() })
+	mh := m.routes()
+	as := func(r *http.Request) { r.Header.Set("Tailscale-User-Login", "a@x.com") }
+	m.catchUpMoves() // first time: notes where the log is
+	if w := post(mh, "/api/progress", `{"path":".nas_movies/Orbit.2021.mkv","position":600,"duration":6000}`, as); w.Code != 200 {
+		t.Fatalf("place: %d %s", w.Code, w.Body)
+	}
+	// The owner's V-alt repackages it; Asha's drive shows the new file.
+	o.logLibraryMoves([]move{{From: ".nas_movies/Orbit.2021.mkv", To: ".nas_movies/Orbit.2021.mp4"}, {From: "Documents/x", To: "Documents/y"}})
+	_ = os.Rename(filepath.Join(home, ".nas_movies/Orbit.2021.mkv"), filepath.Join(home, ".nas_movies/Orbit.2021.mp4"))
+	if b := get(mh, "/api/progress", as).Body.String(); !strings.Contains(b, `"path":".nas_movies/Orbit.2021.mp4","position":600`) {
+		t.Errorf("her place follows the film: %s", b)
+	}
+	if l, _ := libraryMovesDoc(ownerState).Load(); len(l) != 1 {
+		t.Errorf("only the library's moves are logged: %+v", l)
+	}
+	// A phone offline through it sends a place under the old name.
+	if w := post(mh, "/api/progress", `{"path":".nas_movies/Orbit.2021.mkv","position":900,"duration":6000}`, as); w.Code != 200 {
+		t.Errorf("a place under the old name lands on the new: %d %s", w.Code, w.Body)
+	}
+	if b := get(mh, "/api/progress", as).Body.String(); !strings.Contains(b, `"position":900`) || strings.Contains(b, "Orbit.2021.mkv") {
+		t.Errorf("under its new name: %s", b)
+	}
+}
+
+// The privacy rule, as the routes say it: what the owner's V-alt answers for someone let in never reads their files
+// or anyone's (those are answered by the person's own V-alt), and who's asking is the person, never the owner.
+func TestMemberRoutesKeepFilesPrivate(t *testing.T) {
+	for _, routes := range []map[string]bool{memberTorrentRoutes, memberHelperRoutes, memberHomeRoutes, memberShareRoutes} {
+		for route := range routes {
+			p := route[strings.Index(route, " ")+1:]
+			for _, files := range []string{"/api/files", "/api/file", "/api/download", "/api/media/library", "/api/progress", "/api/photos", "/api/private", "/api/search"} {
+				if p == files || strings.HasPrefix(p, files+"/") {
+					t.Errorf("%s is answered by the owner's V-alt for others, but it reads files", route)
+				}
+			}
+		}
+	}
+	r := httptest.NewRequest("GET", "/api/my-list", nil)
+	if who(r) != ownerID {
+		t.Errorf("the owner asking: %q", who(r))
+	}
+	if got := who(withMember(r, member{ID: "asha"})); got != "asha" {
+		t.Errorf("someone let in asking: %q", got)
+	}
+}
+
+// The backup's record, written by the copy and the drives side at once: every write lands whole, and a drive being
+// set up doesn't turn a running copy into "waiting".
+func TestBackupRecordWriters(t *testing.T) {
+	dir := t.TempDir()
+	n := &NetRoot{state: dir, uid: os.Getuid(), gid: os.Getgid()}
+	n.write(BackupFile, backupState{State: "running", Drive: "Spare", Done: 0.1})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func(i int) { defer wg.Done(); n.write(BackupFile, backupState{State: "running", Drive: "Spare", Done: float64(i) / 20}) }(i)
+		go func() { defer wg.Done(); n.backup(waitingFor("Spare")) }()
+	}
+	wg.Wait()
+	if st := LoadBackupState(dir); st.State != "running" || st.Drive != "Spare" {
+		t.Errorf("after writing at once: %+v", st)
+	}
+	n.write(BackupFile, backupState{State: "ok", Last: 1})
+	n.backup(waitingFor("Other"))
+	if st := LoadBackupState(dir); st.State != "waiting" || st.Drive != "Other" {
+		t.Errorf("a new drive after a copy: %+v", st)
+	}
+}
+
+// What someone given the house may use is all served by the house's own routes.
+func TestMemberHomeRoutesExist(t *testing.T) {
+	h := (&homeServer{}).routes().(*http.ServeMux)
+	for route := range memberHomeRoutes {
+		method, p, _ := strings.Cut(route, " ")
+		if _, pattern := h.Handler(httptest.NewRequest(method, p, nil)); pattern != route {
+			t.Errorf("%s isn't one of the house's routes (%q)", route, pattern)
+		}
+	}
+}

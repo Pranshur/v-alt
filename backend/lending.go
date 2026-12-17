@@ -962,7 +962,8 @@ func lanURL() string {
 	return ""
 }
 
-// who is who's asking, as lent devices record it.
+// who is who's asking: a person let in (their id), or the owner (ownerID). Everything kept per person (links,
+// lists, lent devices, shares) is kept under it.
 func who(r *http.Request) string {
 	if m, ok := sharer(r); ok {
 		return m.ID

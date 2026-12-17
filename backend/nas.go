@@ -976,7 +976,7 @@ func RunHealth(args []string, hooks HealthHooks) {
 	st.Services = collectServices()
 	collectSystem(&st)
 	st.CPUPct, st.IOWaitPct = cpuSince(filepath.Join(*state, "cpu.json"), readCPU)
-	if b, err := os.ReadFile(filepath.Join(*state, "backup.json")); err == nil && json.Valid(b) {
+	if b, err := os.ReadFile(filepath.Join(*state, BackupFile)); err == nil && json.Valid(b) {
 		st.Backup = b
 	}
 	if b, err := os.ReadFile(filepath.Join(*state, careFile)); err == nil && json.Valid(b) {
@@ -2805,14 +2805,45 @@ type NetRoot struct {
 	uid, gid           int
 }
 
+// write replaces a record in the state folder, under its lock (Doc), handing it to V-alt's user.
 func (n *NetRoot) write(name string, v any) {
 	b, _ := json.Marshal(v)
 	p := filepath.Join(n.state, name)
+	unlock := Doc[json.RawMessage]{Path: p}.Lock()
+	defer unlock()
 	if err := WriteFileAtomic(p, b, 0o644); err != nil {
 		log.Printf("[netdrives] %v", err)
 		return
 	}
 	_ = os.Chown(p, n.uid, n.gid)
+}
+
+// backup changes the backup's record under its lock: the drives side and the copy itself (RunBackup) both write
+// it, and the drives side never puts "waiting" over a copy that's running.
+func (n *NetRoot) backup(change func(*backupState)) {
+	p := filepath.Join(n.state, BackupFile)
+	unlock := Doc[backupState]{Path: p}.Lock()
+	st := LoadBackupState(n.state)
+	change(&st)
+	b, _ := json.Marshal(st)
+	err := WriteFileAtomic(p, b, 0o644)
+	unlock()
+	if err != nil {
+		log.Printf("[backup] %v", err)
+		return
+	}
+	_ = os.Chown(p, n.uid, n.gid)
+}
+
+// waitingFor is the record of a backup drive with no copy yet, unless one is being made right now.
+func waitingFor(drive string) func(*backupState) {
+	return func(st *backupState) {
+		if st.State == "running" {
+			log.Printf("[backup] a copy is running: %s waits for it", drive)
+			return
+		}
+		*st = backupState{State: "waiting", Drive: drive}
+	}
 }
 
 func (n *NetRoot) do(req NetRequest, drives []NetDrive, res NetResult) ([]NetDrive, NetResult) {
@@ -2860,7 +2891,7 @@ func (n *NetRoot) do(req NetRequest, drives []NetDrive, res NetResult) ([]NetDri
 		res.OK, res.Drive = true, d.ID
 		if d.Backup {
 			// The first copy starts now rather than tonight.
-			n.write(BackupFile, backupState{State: "waiting", Drive: d.Name})
+			n.backup(waitingFor(d.Name))
 			_ = startBackupNow(n.state)
 		}
 	case "remove":
@@ -2907,7 +2938,7 @@ func (n *NetRoot) do(req NetRequest, drives []NetDrive, res NetResult) ([]NetDri
 		n.refresh(&d, false)
 		drives[i] = d
 		if d.Backup {
-			n.write(BackupFile, backupState{State: "waiting", Drive: d.Name})
+			n.backup(waitingFor(d.Name))
 			_ = startBackupNow(n.state)
 		}
 		res.OK, res.Drive = true, d.ID
@@ -2930,7 +2961,7 @@ func (n *NetRoot) do(req NetRequest, drives []NetDrive, res NetResult) ([]NetDri
 		}
 		drives[i].Erasing = true
 		if drives[i].Backup {
-			n.write(BackupFile, backupState{State: "waiting", Drive: drives[i].Name})
+			n.backup(waitingFor(drives[i].Name))
 		}
 		res.OK, res.Drive = true, req.Drive
 	case "care":

@@ -314,7 +314,7 @@ public final class Downloads {
         Context app = c.getApplicationContext();
         syncer.execute(() -> {
             JSONArray p = pending(app), left = new JSONArray();
-            String home = app.getSharedPreferences("valt", Context.MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+            String home = VaultApi.base(app);
             for (int i = 0; i < p.length(); i++) {
                 JSONObject o = p.optJSONObject(i);
                 if (o == null) continue;
@@ -688,7 +688,7 @@ public final class Downloads {
                 }
                 double dur = o.optDouble("duration", 0), pos = o.optDouble("position", 0);
                 double start = dur > 0 && dur - pos < 180 ? 0 : pos;
-                String base = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+                String base = VaultApi.base(this);
                 startActivity(new Intent(this, PlayerActivity.class)
                         .putExtra("item", item.toString())
                         .putExtra("queue", queue.toString())
@@ -931,23 +931,12 @@ public final class Downloads {
             Log.i(TAG, String.format(java.util.Locale.ROOT, "[fetch] %s done: %s in %.0f s (%.1f MB/s)", id, DownloadsActivity.size(file.length()), secs, (file.length() - from) / secs / 1e6));
         }
 
-        // A film's scrubbing frames from V-alt, beside it: its sheets and how they're laid out.
+        // A film's scrubbing frames from V-alt, kept beside it (MainActivity.Trickplay knows how).
         private String trick(String path, File dir) {
             try {
-                //noinspection ResultOfMethodCallIgnored
-                dir.mkdirs();
-                String home = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
-                String q = java.net.URLEncoder.encode(path, "UTF-8");
-                File meta = new File(dir, "meta.json");
-                if (small(home + "api/media/trickplay?path=" + q, meta) == null) return null;
-                org.json.JSONObject o = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(meta.toPath()), java.nio.charset.StandardCharsets.UTF_8));
-                if (!o.optBoolean("ready")) { //noinspection ResultOfMethodCallIgnored
-                    meta.delete(); return null; }
-                org.json.JSONObject m = o.getJSONObject("meta");
-                try (java.io.OutputStream out = new FileOutputStream(meta)) { out.write(m.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-                for (int k = 1; k <= m.getInt("sheets"); k++) {
-                    if (small(home + "api/media/trickplay/sheet?n=" + k + "&path=" + q, new File(dir, "s" + k + ".jpg")) == null) return null;
-                }
+                MainActivity.Trickplay t = MainActivity.Trickplay.fetch(VaultApi.base(this), path);
+                if (t.sheets == null) return null;
+                t.save(dir);
                 return dir.getPath();
             } catch (Exception e) {
                 return null;
@@ -1094,39 +1083,36 @@ public final class Downloads {
             }
         }
 
-        // What's downloading to the NAS: every film still on its way, weighted by size.
+        // What's downloading to the NAS, as the add-on sums it up (the same rules as the pages). The NAS away for ten
+        // minutes: the notification ends (the page starts it again when it sees downloads).
+        private long awaySince;
+
         private void askNas() {
-            String base = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
             try {
-                JSONArray list = new JSONObject(VaultApi.get(base + "api/torrents", 8000, 15000)).optJSONArray("torrents");
-                long size = 0, eta = 0;
-                double got = 0;
-                List<String> names = new ArrayList<>();
-                boolean paused = true;
-                for (int i = 0; list != null && i < list.length(); i++) {
-                    JSONObject t = list.getJSONObject(i);
-                    double p = t.optDouble("progress", 0);
-                    if (p >= 1 || !t.optString("error", "").isEmpty()) continue;
-                    long sz = Math.max(t.optLong("size", 0), 1);
-                    size += sz;
-                    got += p * sz;
-                    eta = Math.max(eta, t.optLong("eta", -1));
-                    if (t.optInt("status") != 0) paused = false;
-                    names.add(t.optString("name", "A film"));
-                }
-                if (names.isEmpty()) {
+                JSONObject sum = new JSONObject(VaultApi.get(VaultApi.base(this) + "api/torrents", 8000, 15000)).optJSONObject("summary");
+                awaySince = 0;
+                int count = sum == null ? 0 : sum.optInt("count");
+                if (count == 0) {
                     watchNas = false;
                     nasDone = -1;
                     return;
                 }
-                nasDone = got / size;
-                nasTitle = names.size() == 1 ? "Downloading to your NAS" : "Downloading " + names.size() + " to your NAS";
-                String left = paused ? "Paused" : eta < 0 ? "" : eta < 60 ? "under a minute left" : eta < 3600 ? (eta / 60) + " min left" : (eta / 3600) + " h " + (eta % 3600 / 60) + " min left";
+                nasDone = sum.optDouble("progress", 0);
+                JSONArray names = sum.optJSONArray("names");
+                nasTitle = count == 1 ? "Downloading to your NAS" : "Downloading " + count + " to your NAS";
+                long eta = sum.optLong("eta", -1);
+                String left = sum.optBoolean("paused") ? "Paused" : eta < 0 ? "" : eta < 60 ? "under a minute left" : eta < 3600 ? Math.round(eta / 60.0) + " min left" : eta < 86400 ? (eta / 3600) + " h " + Math.round(eta % 3600 / 60.0) + " min left" : "more than a day left";
                 String pct = (int) (nasDone * 100) + "%";
-                nasText = (names.size() == 1 ? names.get(0) + " · " : "") + pct + (left.isEmpty() ? "" : " · " + left);
+                nasText = (count == 1 && names != null ? names.optString(0) + " · " : "") + pct + (left.isEmpty() ? "" : " · " + left);
             } catch (Exception away) {
-                // The NAS is away: keep what it last said, and ask again.
-                Log.i(TAG, "[nas] " + away);
+                long now = System.currentTimeMillis();
+                if (awaySince == 0) awaySince = now;
+                Log.i(TAG, "[nas] away: " + away);
+                if (now - awaySince > 10 * 60_000L) {
+                    Log.i(TAG, "[nas] away ten minutes: the notification ends");
+                    watchNas = false;
+                    nasDone = -1;
+                }
             }
         }
 

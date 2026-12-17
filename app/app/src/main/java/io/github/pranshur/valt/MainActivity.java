@@ -217,7 +217,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
             }
         });
 
-        String preset = getSharedPreferences("valt", MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+        String preset = VaultApi.base(this);
         String linked = linkedServer(getIntent());
         if (linked != null) useServer(linked);
         else if (preset != null && !preset.isEmpty()) useServer(preset);
@@ -868,7 +868,52 @@ public class MainActivity extends Activity implements Downloads.Listener {
     /** The app's way of asking V-alt something: every request to the NAS goes through here, each with its own time
      *  limits, V-alt's headers on anything that changes something (as its own pages send them), and the connection
      *  always closed afterwards. Call it off the main thread. */
+    /**
+     * A film's scrubbing frames: V-alt's sheets of small frames and how they're laid out. The one place that knows
+     * where V-alt serves them and how a copy is kept beside a downloaded film (meta.json, s1.jpg, s2.jpg...): the
+     * player reads them from either, and downloads keep them.
+     */
+    static final class Trickplay {
+        final JSONObject meta;
+        final byte[][] sheets;
+        final boolean working; // not made yet, being made: ask again in a while
+
+        Trickplay(JSONObject meta, byte[][] sheets, boolean working) { this.meta = meta; this.sheets = sheets; this.working = working; }
+
+        /** From V-alt; sheets null when there are none (yet: working). */
+        static Trickplay fetch(String base, String path) throws Exception {
+            String q = java.net.URLEncoder.encode(path, "UTF-8");
+            JSONObject o = new JSONObject(VaultApi.get(base + "api/media/trickplay?path=" + q, 6000, 20000));
+            if (!o.optBoolean("ready")) return new Trickplay(null, null, o.optBoolean("working"));
+            JSONObject meta = o.getJSONObject("meta");
+            byte[][] data = new byte[meta.getInt("sheets")][];
+            for (int k = 0; k < data.length; k++) data[k] = VaultApi.getBytes(base + "api/media/trickplay/sheet?n=" + (k + 1) + "&path=" + q, 6000, 20000);
+            return new Trickplay(meta, data, false);
+        }
+
+        /** The copy kept in dir. */
+        static Trickplay read(java.io.File dir) throws Exception {
+            JSONObject meta = new JSONObject(new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, "meta.json").toPath()), StandardCharsets.UTF_8));
+            byte[][] data = new byte[meta.getInt("sheets")][];
+            for (int k = 0; k < data.length; k++) data[k] = java.nio.file.Files.readAllBytes(new java.io.File(dir, "s" + (k + 1) + ".jpg").toPath());
+            return new Trickplay(meta, data, false);
+        }
+
+        /** Keeps a copy in dir, to read offline. */
+        void save(java.io.File dir) throws Exception {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            for (int k = 0; k < sheets.length; k++) java.nio.file.Files.write(new java.io.File(dir, "s" + (k + 1) + ".jpg").toPath(), sheets[k]);
+            java.nio.file.Files.write(new java.io.File(dir, "meta.json").toPath(), meta.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
     public static final class VaultApi {
+        /** Where V-alt is (its address over the tailnet), as this device was set up: the one place it's kept. */
+        static String base(Context c) {
+            return c.getSharedPreferences("valt", Context.MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+        }
+
         private VaultApi() { }
 
         /** V-alt's answer to a change: its status and what it said (its error, when it refused). */
@@ -1024,7 +1069,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
         static void check(Context c) {
             if (!enabled(c)) return;
             SharedPreferences p = c.getSharedPreferences("valt", MODE_PRIVATE);
-            String base = p.getString("server", BuildConfig.VAULT_URL);
+            String base = VaultApi.base(c);
             if (base == null || base.isEmpty()) return;
             try {
                 String body = VaultApi.get(base + "api/notifications", 8000, 15000);
