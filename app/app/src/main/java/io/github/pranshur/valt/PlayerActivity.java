@@ -1167,24 +1167,19 @@ public class PlayerActivity extends Activity {
         trickFor = it.path;
         net.execute(() -> {
             try {
-                JSONObject meta;
-                byte[][] data;
+                MainActivity.Trickplay t;
                 if (!it.trick.isEmpty()) {
-                    java.io.File dir = new java.io.File(it.trick);
-                    meta = new JSONObject(new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, "meta.json").toPath()), java.nio.charset.StandardCharsets.UTF_8));
-                    data = new byte[meta.getInt("sheets")][];
-                    for (int k = 0; k < data.length; k++) data[k] = java.nio.file.Files.readAllBytes(new java.io.File(dir, "s" + (k + 1) + ".jpg").toPath());
+                    t = MainActivity.Trickplay.read(new java.io.File(it.trick));
                 } else {
                     if (base == null || base.isEmpty() || it.path.isEmpty()) return;
-                    JSONObject o = new JSONObject(get(base + "api/media/trickplay?path=" + URLEncoder.encode(it.path, "UTF-8")));
-                    if (!o.optBoolean("ready")) {
-                        if (o.optBoolean("working")) ui.postDelayed(() -> { if (trickFor.equals(it.path) && trickSheets == null) loadTrick(it); }, 60000);
+                    t = MainActivity.Trickplay.fetch(base, it.path);
+                    if (t.sheets == null) {
+                        if (t.working) ui.postDelayed(() -> { if (trickFor.equals(it.path) && trickSheets == null) loadTrick(it); }, 60000);
                         return;
                     }
-                    meta = o.getJSONObject("meta");
-                    data = new byte[meta.getInt("sheets")][];
-                    for (int k = 0; k < data.length; k++) data[k] = getBytes(base + "api/media/trickplay/sheet?n=" + (k + 1) + "&path=" + URLEncoder.encode(it.path, "UTF-8"));
                 }
+                JSONObject meta = t.meta;
+                byte[][] data = t.sheets;
                 android.graphics.BitmapRegionDecoder[] dec = new android.graphics.BitmapRegionDecoder[data.length];
                 for (int k = 0; k < data.length; k++) dec[k] = regionDecoder(data[k]);
                 int every = meta.getInt("interval"), cols = meta.getInt("cols"), rows = meta.getInt("rows"), w = meta.getInt("w"), h = meta.getInt("h"), count = meta.getInt("count");

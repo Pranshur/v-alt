@@ -353,9 +353,18 @@ func (s *server) handleProgressSave(w http.ResponseWriter, r *http.Request) erro
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
+	s.catchUpMoves()
 	p, err := s.libraryFile(req.Path)
 	if err != nil {
-		return err
+		// Sent for a film under a name it no longer has (a phone offline while it was converted): its new name.
+		np := s.movedTo(req.Path)
+		if np == "" || np == req.Path {
+			return err
+		}
+		if p, err = s.libraryFile(np); err != nil {
+			return err
+		}
+		log.Printf("[progress] a place for %s, which is now %s", req.Path, np)
 	}
 	if req.Position < 0 || req.Duration < 0 || req.Duration > 24*3600 || req.Position > req.Duration+5 {
 		return httpError{Code: http.StatusBadRequest, Msg: "That position doesn't look right."}
@@ -398,6 +407,7 @@ func newestFirst(all map[string]progress) []progress {
 }
 
 func (s *server) handleProgress(w http.ResponseWriter, r *http.Request) error {
+	s.catchUpMoves()
 	mediaMu.Lock()
 	all := s.loadProgress()
 	mediaMu.Unlock()

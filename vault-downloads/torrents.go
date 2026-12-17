@@ -206,7 +206,7 @@ func (s *server) torrents(w http.ResponseWriter, r *http.Request) error {
 			s.torrentsDone = done
 			go s.tell("/internal/changed", nil)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"torrents": out})
+		writeJSON(w, http.StatusOK, map[string]any{"torrents": out, "summary": summarize(out)})
 		return nil
 
 	case "/internal/forget":
@@ -918,4 +918,47 @@ func queryVariants(q string) []string {
 		add(f[0] + f[1])
 	}
 	return out
+}
+
+// summary is how the downloads still on their way stand together, by the same rules the phone's and the TV's pages
+// use (logic.js downloadState): for the app's notification, which has no page to work it out. Progress is weighted
+// by size; eta is the longest left (-1: unknown); paused when every one is.
+type summary struct {
+	Count    int      `json:"count"`
+	Progress float64  `json:"progress"`
+	ETA      int64    `json:"eta"`
+	Paused   bool     `json:"paused"`
+	Names    []string `json:"names"`
+}
+
+func summarize(list []map[string]any) summary {
+	sum := summary{ETA: -1, Paused: true, Names: []string{}}
+	var size, got, plain float64
+	for _, t := range list {
+		p, _ := t["progress"].(float64)
+		if p >= 1 || t["error"] != "" {
+			continue
+		}
+		sum.Count++
+		sum.Names = append(sum.Names, fmt.Sprint(t["name"]))
+		sz, _ := t["size"].(int64)
+		size += float64(sz)
+		got += p * float64(sz)
+		plain += p
+		if eta, _ := t["eta"].(int64); eta > sum.ETA {
+			sum.ETA = eta
+		}
+		if st, _ := t["status"].(int); st != 0 {
+			sum.Paused = false
+		}
+	}
+	switch {
+	case sum.Count == 0:
+		sum.Paused = false
+	case size > 0:
+		sum.Progress = got / size
+	default:
+		sum.Progress = plain / float64(sum.Count)
+	}
+	return sum
 }

@@ -854,3 +854,73 @@ export const ICONS = {
 // A folder's own colour, picked from its name (the same on every visit and every device), so folders without
 // pictures tell apart at a glance: blue, teal, violet, orange, pink, green.
 export const folderHue = (name) => [212, 190, 255, 28, 330, 150][[...(name || "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 6];
+
+// ---- downloads to the NAS ----
+
+// One reading of what's downloading to the NAS (api/torrents), for the phone's Library, the TV and their title pages.
+// The app's notification reads the add-on's own summary, made by the same rules.
+
+// onItsWay: still downloading (an error isn't on its way: it's stuck).
+export const onItsWay = (t) => t.progress < 1 && !t.error;
+
+// downloadState is how a set of downloads stands together: progress weighted by size (or averaged, sizes unknown),
+// the longest time left (-1: unknown), paused when every one is, starting when none has even its file list yet.
+export function downloadState(list) {
+  const size = list.reduce((n, t) => n + (t.size || 0), 0);
+  const going = list.filter(onItsWay);
+  return {
+    progress: size ? list.reduce((n, t) => n + t.progress * (t.size || 0), 0) / size : list.reduce((n, t) => n + t.progress, 0) / (list.length || 1),
+    eta: going.length ? Math.max(...going.map((t) => (t.eta >= 0 ? t.eta : -1))) : -1,
+    paused: list.length > 0 && list.every((t) => t.status === 0),
+    starting: list.length > 0 && list.every((t) => (t.metadata ?? 1) < 1 && t.progress === 0),
+    error: list.find((t) => t.error)?.error || "",
+    speed: list.reduce((n, t) => n + (t.down || 0), 0),
+    count: list.length,
+  };
+}
+
+// arrived says whether one that was on its way has arrived since (reached 100%, or finished and left the list): the
+// library then has it, to be fetched again.
+export const arrived = (before, next) => before.some((t) => onItsWay(t) && (next.find((n) => n.id === t.id)?.progress ?? 1) >= 1);
+
+// groupDownloads puts the downloads still coming (or stuck) under the titles they'll become, a series' episodes
+// together; kind: "all" (or "anime"), "movie" or "tv".
+export function groupDownloads(torrents, kind = "all") {
+  const groups = new Map();
+  for (const t of torrents) {
+    const k = t.kind || "movie";
+    if ((t.progress >= 1 && !t.error) || (kind !== "all" && kind !== "anime" && k !== kind)) continue;
+    const d = describe(t.name);
+    const key = `dl:${k}:${norm(d.title)}`;
+    if (!groups.has(key)) groups.set(key, { key, kind: k, title: d.title, year: k === "movie" ? d.year || "" : "", list: [] });
+    groups.get(key).list.push(t);
+  }
+  return [...groups.values()].map((g) => ({ ...g, ...downloadState(g.list) }));
+}
+
+// timeLeft says how long is left, in words ("" when unknown).
+export function timeLeft(eta) {
+  if (!(eta >= 0) || eta >= 8640000) return "";
+  if (eta < 60) return "under a minute left";
+  if (eta < 3600) return `${Math.round(eta / 60)} min left`;
+  if (eta < 86400) return `${Math.floor(eta / 3600)} h ${Math.round((eta % 3600) / 60)} min left`;
+  return "more than a day left";
+}
+
+// ---- where someone is in a title ----
+
+// nextUp is the episode of a series (items in order) to go on with: after the last one watched, or the one under way;
+// the first when none is started. placeOf(path) is where they are in one ({ watched, resumeAt }) or nothing.
+export function nextUp(items, placeOf) {
+  let last = -1;
+  items.forEach((it, i) => { const p = placeOf(it.path); if (p && (p.watched || p.resumeAt)) last = i; });
+  if (last < 0) return items[0];
+  return placeOf(items[last].path)?.watched ? items[Math.min(last + 1, items.length - 1)] : items[last];
+}
+
+// placeLine says where someone is in a film or episode: "Watched", "12 min left", or "" when not started.
+export function placeLine(p) {
+  if (!p) return "";
+  if (p.watched) return "Watched";
+  return p.resumeAt ? `${Math.max(1, Math.round((p.duration - p.position) / 60))} min left` : "";
+}

@@ -1174,9 +1174,109 @@ func (s *server) moved(ms []move) {
 	if records := s.loadMux(); followMoves(records, ms) {
 		s.saveMux(records)
 	}
+	subs := map[string]json.RawMessage{}
+	if ReadJSONFile(filepath.Join(s.cfg.state, subsResultsFile), &subs) && followMoves(subs, ms) {
+		_ = WriteJSONFile(filepath.Join(s.cfg.state, subsResultsFile), subs, 0o644)
+	}
+	if !s.cfg.member {
+		s.logLibraryMoves(ms)
+	}
 	if !s.cfg.member {
 		s.followShares(ms)
 	}
+}
+
+// The library is shared: each person with it sees the owner's films and series at the same paths, but keeps their
+// own stars and places in them, in their own V-alt. So the owner's V-alt writes each move in the library (a film
+// repackaged to .mp4, renamed, trashed) to a log in its state folder, and each person's V-alt catches up from it,
+// its records following as the owner's did. A phone sending a place for a film under its old name is followed too.
+const (
+	libraryMovesFile = "library-moves.json" // in the owner's state folder: the library's moves, oldest first
+	movesSeenFile    = "moves-seen"         // in a person's: the last move of the log it has followed
+	movesKept        = 2000
+)
+
+type loggedMove struct {
+	Seq  int64  `json:"seq"`
+	At   int64  `json:"at"`
+	From string `json:"from"`
+	To   string `json:"to"` // "" for gone
+}
+
+func libraryMovesDoc(state string) Doc[[]loggedMove] {
+	return Doc[[]loggedMove]{Path: filepath.Join(state, libraryMovesFile), Perm: 0o644}
+}
+
+// logLibraryMoves adds the owner's moves in the library to the log (the rest are nobody else's business).
+func (s *server) logLibraryMoves(ms []move) {
+	var lib []move
+	for _, m := range ms {
+		if Kind(m.From) != "" {
+			lib = append(lib, m)
+		}
+	}
+	if len(lib) == 0 {
+		return
+	}
+	_ = libraryMovesDoc(s.cfg.state).Update(func(l *[]loggedMove) error {
+		seq := int64(0)
+		if n := len(*l); n > 0 {
+			seq = (*l)[n-1].Seq
+		}
+		for _, m := range lib {
+			seq++
+			*l = append(*l, loggedMove{Seq: seq, At: time.Now().Unix(), From: m.From, To: m.To})
+		}
+		if len(*l) > movesKept {
+			*l = (*l)[len(*l)-movesKept:]
+		}
+		return nil
+	})
+}
+
+// catchUpMoves has a person's V-alt follow the library's moves it hasn't yet: their stars and places go with the
+// films. The first time, it only notes where the log is (what came before is long settled).
+func (s *server) catchUpMoves() {
+	if !s.cfg.member {
+		return
+	}
+	log_, _ := libraryMovesDoc(s.ownerState()).Load()
+	seenFile := filepath.Join(s.cfg.state, movesSeenFile)
+	b, err := os.ReadFile(seenFile)
+	seen, _ := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	last := int64(0)
+	if n := len(log_); n > 0 {
+		last = log_[n-1].Seq
+	}
+	if err == nil && last > seen {
+		var ms []move
+		for _, m := range log_ {
+			if m.Seq > seen {
+				ms = append(ms, move{From: m.From, To: m.To})
+			}
+		}
+		s.mu.Lock()
+		s.moved(ms)
+		s.mu.Unlock()
+		log.Printf("[moves] followed %d of the library's moves", len(ms))
+	}
+	if err != nil || last != seen {
+		_ = os.WriteFile(seenFile, []byte(strconv.FormatInt(last, 10)), 0o600)
+	}
+}
+
+// movedTo is where a library path is now, by the log (itself if it didn't move, "" if it's gone).
+func (s *server) movedTo(p string) string {
+	log_, _ := libraryMovesDoc(s.ownerState()).Load()
+	for _, m := range log_ {
+		if Under(p, m.From) {
+			if m.To == "" {
+				return ""
+			}
+			p = m.To + strings.TrimPrefix(p, m.From)
+		}
+	}
+	return p
 }
 
 // followMoves renames a record's keys (paths) as the moves say, dropping those whose file is gone; it says whether

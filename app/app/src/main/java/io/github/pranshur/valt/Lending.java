@@ -94,7 +94,7 @@ public final class Lending {
 
     /** Where V-alt is over the tailnet: the app's own address. */
     static String server(Context c) {
-        return c.getSharedPreferences("valt", Context.MODE_PRIVATE).getString("server", BuildConfig.VAULT_URL);
+        return VaultApi.base(c);
     }
 
     /** Joins the NAS if it hasn't (at most once a day when the NAS says no: this person hasn't the library), and

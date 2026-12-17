@@ -20,6 +20,8 @@
   import { resName } from "../../helpers/logic.js";
   import { bytes } from "../../helpers/logic.js";
   import { describe, norm } from "../../helpers/logic.js";
+  import { arrived, downloadState, groupDownloads, onItsWay, timeLeft } from "../../helpers/logic.js";
+  import { nextUp, placeLine } from "../../helpers/logic.js";
 
   let { filter = "all", active = true, onEdge = () => {} } = $props();
   // A title not on the NAS is shown with My List; Get (downloading it) is only on a title someone searched for:
@@ -61,41 +63,23 @@
     if (!ui.me?.downloads) return;
     try {
       const next = (await get("api/torrents")).torrents || [];
-      const arrived = torrents.some((t) => t.progress < 1 && (next.find((n) => n.id === t.id)?.progress ?? 1) >= 1);
+      const came = arrived(torrents, next);
       torrents = next;
-      if (arrived) load();
+      if (came) load();
     } catch { /* tried again */ }
   }
   $effect(() => {
     if (!ui.me?.downloads) return;
     checkDownloads();
     let n = 0;
-    const iv = setInterval(() => { n++; if (torrents.some((t) => t.progress < 1) || n % 6 === 0) checkDownloads(); }, 5000);
+    const iv = setInterval(() => { n++; if (torrents.some((t) => onItsWay(t) && t.status !== 0) || n % 6 === 0) checkDownloads(); }, 5000);
     return () => clearInterval(iv);
   });
-  const coming = $derived.by(() => {
-    const m = new Map();
-    for (const t of torrents) {
-      if (t.progress >= 1 && !t.error) continue;
-      const kind = t.kind || "movie", d = describe(t.name);
-      const key = `dl:${kind}:${norm(d.title)}`;
-      if (!m.has(key)) m.set(key, { key, kind, title: d.title, year: kind === "movie" ? d.year || "" : "", items: [], list: [] });
-      m.get(key).list.push(t);
-    }
-    return [...m.values()].map((g) => {
-      const size = g.list.reduce((n, t) => n + (t.size || 0), 0);
-      return { ...g, dl: {
-        progress: size ? g.list.reduce((n, t) => n + t.progress * (t.size || 0), 0) / size : 0,
-        eta: Math.max(0, ...g.list.map((t) => t.eta || 0)), count: g.list.length, error: g.list.some((t) => t.error),
-        paused: g.list.every((t) => t.status === 0),
-      } };
-    });
-  });
+  const coming = $derived(groupDownloads(torrents).map((g) => ({ ...g, items: [], dl: g })));
   const dlLine = (d) => {
     if (d.error) return "Stuck · open V-alt on the phone to see why";
     if (d.paused) return `Paused · ${Math.floor(d.progress * 100)}%`;
-    const m = Math.round(d.eta / 60);
-    return [`${Math.floor(d.progress * 100)}%`, d.count > 1 ? `${d.count} files` : "", d.eta > 0 && d.eta < 8640000 ? (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${Math.max(1, m)} min left`) : "Starting"].filter(Boolean).join("  ·  ");
+    return [`${Math.floor(d.progress * 100)}%`, d.count > 1 ? `${d.count} files` : "", timeLeft(d.eta) || "Starting"].filter(Boolean).join("  ·  ");
   };
 
   // Search: what's on the NAS by name first, then the film database's (those only to add to My List).
@@ -293,18 +277,11 @@
   const next = $derived.by(() => {
     if (!page || page.ext || !page.items.length) return null;
     if (page.kind === "movie") return { it: page.items[0], p: progOf(page.items[0].path) };
-    // The episode after the last one watched, or the one under way.
-    let last = -1;
-    page.items.forEach((it, i) => { const p = progOf(it.path); if (p && (p.watched || p.resumeAt)) last = Math.max(last, i); });
-    const i = last < 0 ? 0 : progOf(page.items[last].path)?.watched ? Math.min(last + 1, page.items.length - 1) : last;
-    return { it: page.items[i], p: progOf(page.items[i].path) };
+    const it = nextUp(page.items, progOf);
+    return { it, p: progOf(it.path) };
   });
-  // A series' episode to go on with: after the last one watched, or the one under way.
-  function nextOf(t) {
-    let last = -1;
-    t.items.forEach((it, i) => { const p = progOf(it.path); if (p && (p.watched || p.resumeAt)) last = Math.max(last, i); });
-    return t.items[last < 0 ? 0 : progOf(t.items[last].path)?.watched ? Math.min(last + 1, t.items.length - 1) : last];
-  }
+  // A series' episode to go on with.
+  const nextOf = (t) => nextUp(t.items, progOf);
   // A title page's more: running time, genres, who's in it, and titles like it.
   let more = $state(null); // null while it's asked for; {} when there's nothing
   $effect(() => {
@@ -355,10 +332,6 @@
   // What's downloading for this title, from the download list.
   const titleNorm = $derived(page ? norm(getInfo?.title || page.title) : "");
   const mine = $derived(page ? torrents.filter((t) => (t.kind || "movie") === page.kind).map((t) => ({ t, d: describe(t.name) })).filter((x) => norm(x.d.title) === titleNorm) : []);
-  const progressOf = (list) => {
-    const size = list.reduce((n, x) => n + (x.t.size || 0), 0);
-    return size ? list.reduce((n, x) => n + x.t.progress * (x.t.size || 0), 0) / size : list.reduce((n, x) => n + x.t.progress, 0) / (list.length || 1);
-  };
   // Pressed, and not on the download list yet: "film", "s2" (a whole season) or "s2e4".
   let taken = $state({});
   let notice = $state("");
@@ -378,7 +351,7 @@
 
   // A film: one button.
   const filmPick = $derived(page?.kind === "movie" && avail?.group ? pickAt(avail.group.versions, quality) : null);
-  const filmDl = $derived(page?.kind === "movie" && mine.length ? { progress: progressOf(mine), eta: Math.max(0, ...mine.map((x) => x.t.eta || 0)), error: mine.some((x) => x.t.error), paused: mine.every((x) => x.t.status === 0), count: mine.length } : null);
+  const filmDl = $derived(page?.kind === "movie" && mine.length ? downloadState(mine.map((x) => x.t)) : null);
   const filmState = $derived(!page || page.kind !== "movie" ? "" : filmDl ? (filmDl.progress >= 1 ? "done" : "downloading") : taken.film ? "starting"
     : looking && !filmPick ? "looking" : filmPick ? "get" : avail ? "none" : "");
 
@@ -396,7 +369,7 @@
   });
   const epDl = (sn, n) => {
     const l = mine.filter((x) => x.d.season === sn && (x.d.episode === n || x.d.episode == null));
-    return l.length ? { progress: progressOf(l), error: l.some((x) => x.t.error) } : null;
+    return l.length ? downloadState(l.map((x) => x.t)) : null;
   };
   // Every season's episodes in one line, season after season: the season tabs say where in it the remote is.
   // A season with none to show yet has one card saying so.
@@ -631,7 +604,7 @@
     const mins = c.tm?.runtime ? `${c.tm.runtime} min` : "";
     if (c.it) {
       const p = progOf(c.it.path);
-      return p?.watched ? ["Watched", "soon"] : p?.resumeAt ? [`${Math.max(1, Math.round((p.duration - p.position) / 60))} min left`, ""] : [mins, ""];
+      return p?.watched ? [placeLine(p), "soon"] : p?.resumeAt ? [placeLine(p), ""] : [mins, ""];
     }
     if (c.dl) return [c.dl.progress >= 1 ? "Downloaded" : `Downloading ${Math.floor(c.dl.progress * 100)}%`, "going"];
     if (c.taken) return ["Starting…", "going"];

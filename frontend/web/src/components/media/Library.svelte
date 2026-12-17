@@ -10,6 +10,7 @@
   import Icon from "../common/Icon.svelte";
   import AppOffer from "./AppOffer.svelte";
   import { APK, app, appCan, inApp, onAndroid } from "../../helpers/state.svelte.js";
+  import { arrived, groupDownloads, onItsWay, timeLeft } from "../../helpers/logic.js";
   import Empty from "../common/Empty.svelte";
   import Discover from "./Discover.svelte";
   import { genres, view } from "../../helpers/media.svelte.js";
@@ -48,12 +49,11 @@
       const next = (await get("api/torrents")).torrents || [];
       // One that was on its way and now isn't (finished, and so taken off the list), or reached 100%: its files are
       // in the library, so the library is fetched again, without anyone having to reopen the app.
-      const was = new Map(torrents.map((t) => [t.id, t]));
-      const arrived = [...was.values()].some((t) => t.progress < 1 && (!next.some((n) => n.id === t.id) || next.find((n) => n.id === t.id).progress >= 1));
+      const came = arrived(torrents, next);
       torrents = next;
-      if (arrived) loadLibrary();
+      if (came) loadLibrary();
       // Films on their way: the app follows them in a notification until they're in.
-      if (next.some((t) => t.progress < 1 && !t.error && t.status !== 0) && appCan("nasDownloading")) app.nasDownloading();
+      if (next.some(onItsWay) && appCan("nasDownloading")) app.nasDownloading();
     } catch { /* the library still shows */ }
   }
   $effect(() => {
@@ -61,38 +61,15 @@
     let ticks = 0;
     return every(3000, () => {
       ticks++;
-      if (torrents.some((t) => t.progress < 1 && t.status === 4) || ticks % 10 === 0) checkDownloads();
+      if (torrents.some((t) => onItsWay(t) && t.status !== 0) || ticks % 10 === 0) checkDownloads();
     });
   });
-  const coming = $derived.by(() => {
-    const groups = new Map();
-    for (const t of torrents) {
-      const kind = t.kind || "movie";
-      if ((t.progress >= 1 && !t.error) || (filter !== "all" && filter !== "anime" && kind !== filter)) continue;
-      const d = describe(t.name);
-      const key = `dl:${kind}:${norm(d.title)}`;
-      if (!groups.has(key)) groups.set(key, { key, kind, title: d.title, year: kind === "movie" ? d.year || "" : "", list: [] });
-      groups.get(key).list.push(t);
-    }
-    return [...groups.values()].map((g) => {
-      const size = g.list.reduce((n, t) => n + (t.size || 0), 0);
-      return {
-        ...g,
-        progress: size ? g.list.reduce((n, t) => n + t.progress * (t.size || 0), 0) / size : 0,
-        eta: Math.max(...g.list.map((t) => t.eta)),
-        paused: g.list.every((t) => t.status === 0),
-        starting: g.list.every((t) => t.metadata < 1 && t.progress === 0),
-        error: g.list.find((t) => t.error)?.error || "",
-        speed: g.list.reduce((n, t) => n + (t.down || 0), 0),
-      };
-    });
-  });
-  const left = (s) => (s < 0 ? "" : s < 60 ? "under a minute left" : s < 3600 ? `${Math.round(s / 60)} min left` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min left` : "more than a day left");
+  const coming = $derived(groupDownloads(torrents, filter));
   function statusOf(g) {
     if (g.error) return g.error;
     if (g.paused) return `Paused · ${Math.floor(g.progress * 100)}%`;
     if (g.starting) return "Starting…";
-    return [g.list.length > 1 ? `${g.list.length} downloading` : "", left(g.eta) || "Downloading"].filter(Boolean).join(" · ");
+    return [g.count > 1 ? `${g.count} downloading` : "", timeLeft(g.eta) || "Downloading"].filter(Boolean).join(" · ");
   }
 
   // Managing a download, from its card: the owner's.

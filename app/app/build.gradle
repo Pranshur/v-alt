@@ -79,4 +79,6 @@ dependencies {
     implementation 'androidx.mediarouter:mediarouter:1.7.0'
     // The lending rule's tests (src/test), run on the computer.
     testImplementation 'junit:junit:4.13.2'
+    // Android's own JSON isn't there in tests on the computer: the same library, for them.
+    testImplementation 'org.json:json:20240303'
 }

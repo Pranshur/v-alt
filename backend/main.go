@@ -842,6 +842,19 @@ func main() {
 			}
 		}()
 	}
+	if cfg.member && s.root != nil {
+		// The library's moves, followed as they happen: stars and places go with the films.
+		go func() {
+			for {
+				s.catchUpMoves()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Minute):
+				}
+			}
+		}()
+	}
 	if cfg.requireMount {
 		// When the drive comes or goes, restart cleanly and let systemd bring Vault back in the right mode.
 		go func() {

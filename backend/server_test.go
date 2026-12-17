@@ -5949,3 +5949,43 @@ func TestValtReleases(t *testing.T) {
 		t.Errorf("at night it tries to install: %+v", u)
 	}
 }
+
+// The owner's V-alt moving a film in the library (repackaged to .mp4, renamed): each person's V-alt follows, so their
+// place and stars go with it; a place sent later under the old name lands on the new one.
+func TestMembersFollowLibraryMoves(t *testing.T) {
+	ownerState := t.TempDir()
+	o := &server{cfg: config{state: ownerState}}
+	state := filepath.Join(ownerState, "people", "asha")
+	home := t.TempDir()
+	_ = os.MkdirAll(state, 0o755)
+	_ = os.MkdirAll(filepath.Join(home, ".nas_movies"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".nas_movies/Orbit.2021.mkv"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(state, "access.json"), []byte(`{"media":true}`), 0o600)
+	m, err := newServer(config{root: home, owner: "a@x.com", host: host, state: state, member: true, name: "Asha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.root.Close() })
+	mh := m.routes()
+	as := func(r *http.Request) { r.Header.Set("Tailscale-User-Login", "a@x.com") }
+	m.catchUpMoves() // first time: notes where the log is
+	if w := post(mh, "/api/progress", `{"path":".nas_movies/Orbit.2021.mkv","position":600,"duration":6000}`, as); w.Code != 200 {
+		t.Fatalf("place: %d %s", w.Code, w.Body)
+	}
+	// The owner's V-alt repackages it; Asha's drive shows the new file.
+	o.logLibraryMoves([]move{{From: ".nas_movies/Orbit.2021.mkv", To: ".nas_movies/Orbit.2021.mp4"}, {From: "Documents/x", To: "Documents/y"}})
+	_ = os.Rename(filepath.Join(home, ".nas_movies/Orbit.2021.mkv"), filepath.Join(home, ".nas_movies/Orbit.2021.mp4"))
+	if b := get(mh, "/api/progress", as).Body.String(); !strings.Contains(b, `"path":".nas_movies/Orbit.2021.mp4","position":600`) {
+		t.Errorf("her place follows the film: %s", b)
+	}
+	if l, _ := libraryMovesDoc(ownerState).Load(); len(l) != 1 {
+		t.Errorf("only the library's moves are logged: %+v", l)
+	}
+	// A phone offline through it sends a place under the old name.
+	if w := post(mh, "/api/progress", `{"path":".nas_movies/Orbit.2021.mkv","position":900,"duration":6000}`, as); w.Code != 200 {
+		t.Errorf("a place under the old name lands on the new: %d %s", w.Code, w.Body)
+	}
+	if b := get(mh, "/api/progress", as).Body.String(); !strings.Contains(b, `"position":900`) || strings.Contains(b, "Orbit.2021.mkv") {
+		t.Errorf("under its new name: %s", b)
+	}
+}
