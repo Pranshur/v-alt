@@ -917,7 +917,7 @@ await until(`!!document.querySelector('.setup')`, "set-up guide");
 check(!(await ev(`/jackett|archive/i.test(document.body.textContent)`)), "the app never names the search service or the Archive");
 check(!(await ev(`!!document.querySelector('[aria-label="Manage search sources"]')`)), "no + button");
 await click(".setup .pill.primary"); await title("Media settings");
-check(await ev(`!!document.querySelector(".sites-title")`), "search's set-up opens Media settings, with the sites right there");
+check(await until(`!!document.querySelector(".sites-title")`, "sites").then(() => true, () => false), "search's set-up opens Media settings, with the sites right there");
 await until(`[...document.querySelectorAll('.hit-title')].some(e=>e.textContent.startsWith('Zeta Example'))`, "catalogue");
 check(true, "Sites lists the catalogue, public sites first");
 for (const name of ["Zeta Example", "Beta Example"]) {

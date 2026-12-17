@@ -5989,3 +5989,59 @@ func TestMembersFollowLibraryMoves(t *testing.T) {
 		t.Errorf("under its new name: %s", b)
 	}
 }
+
+// The privacy rule, as the routes say it: what the owner's V-alt answers for someone let in never reads their files
+// or anyone's (those are answered by the person's own V-alt), and who's asking is the person, never the owner.
+func TestMemberRoutesKeepFilesPrivate(t *testing.T) {
+	for _, routes := range []map[string]bool{memberTorrentRoutes, memberHelperRoutes, memberHomeRoutes, memberShareRoutes} {
+		for route := range routes {
+			p := route[strings.Index(route, " ")+1:]
+			for _, files := range []string{"/api/files", "/api/file", "/api/download", "/api/media/library", "/api/progress", "/api/photos", "/api/private", "/api/search"} {
+				if p == files || strings.HasPrefix(p, files+"/") {
+					t.Errorf("%s is answered by the owner's V-alt for others, but it reads files", route)
+				}
+			}
+		}
+	}
+	r := httptest.NewRequest("GET", "/api/my-list", nil)
+	if who(r) != ownerID {
+		t.Errorf("the owner asking: %q", who(r))
+	}
+	if got := who(withMember(r, member{ID: "asha"})); got != "asha" {
+		t.Errorf("someone let in asking: %q", got)
+	}
+}
+
+// The backup's record, written by the copy and the drives side at once: every write lands whole, and a drive being
+// set up doesn't turn a running copy into "waiting".
+func TestBackupRecordWriters(t *testing.T) {
+	dir := t.TempDir()
+	n := &NetRoot{state: dir, uid: os.Getuid(), gid: os.Getgid()}
+	n.write(BackupFile, backupState{State: "running", Drive: "Spare", Done: 0.1})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func(i int) { defer wg.Done(); n.write(BackupFile, backupState{State: "running", Drive: "Spare", Done: float64(i) / 20}) }(i)
+		go func() { defer wg.Done(); n.backup(waitingFor("Spare")) }()
+	}
+	wg.Wait()
+	if st := LoadBackupState(dir); st.State != "running" || st.Drive != "Spare" {
+		t.Errorf("after writing at once: %+v", st)
+	}
+	n.write(BackupFile, backupState{State: "ok", Last: 1})
+	n.backup(waitingFor("Other"))
+	if st := LoadBackupState(dir); st.State != "waiting" || st.Drive != "Other" {
+		t.Errorf("a new drive after a copy: %+v", st)
+	}
+}
+
+// What someone given the house may use is all served by the house's own routes.
+func TestMemberHomeRoutesExist(t *testing.T) {
+	h := (&homeServer{}).routes().(*http.ServeMux)
+	for route := range memberHomeRoutes {
+		method, p, _ := strings.Cut(route, " ")
+		if _, pattern := h.Handler(httptest.NewRequest(method, p, nil)); pattern != route {
+			t.Errorf("%s isn't one of the house's routes (%q)", route, pattern)
+		}
+	}
+}

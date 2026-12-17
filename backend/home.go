@@ -547,6 +547,13 @@ func homeErr(w http.ResponseWriter, err error) {
 	WriteJSONStatus(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 }
 
+// Someone given the house can use what's set up in it: lights, the AC, remote buttons, and keeping a look they
+// like. Setting things up, learning and schedules stay the owner's.
+var memberHomeRoutes = map[string]bool{
+	"GET /api/home": true, "POST /api/home/light": true, "POST /api/home/press": true, "POST /api/home/ac/set": true, "POST /api/home/saved": true,
+}
+
+// routes are the house's requests; memberHomeRoutes, just above, says which of them someone given the house may use.
 func (h *homeServer) routes() http.Handler {
 	mux := http.NewServeMux()
 	read := func(r *http.Request, v any) error {

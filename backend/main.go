@@ -1335,11 +1335,7 @@ var memberHelperRoutes = map[string]bool{
 	"POST /api/helper/progress": true, "POST /api/helper/failed": true, "POST /api/helper/release": true, "PUT /api/helper/picture": true,
 }
 
-// Someone given the house can use what's set up in it: lights, the AC, remote buttons, and keeping a look they
-// like. Setting things up, learning and schedules stay the owner's.
-var memberHomeRoutes = map[string]bool{
-	"GET /api/home": true, "POST /api/home/light": true, "POST /api/home/press": true, "POST /api/home/ac/set": true, "POST /api/home/saved": true,
-}
+// memberHomeRoutes (home.go): what someone given the house may use.
 
 // memberShareRoutes are answered by the owner's Vault for everyone: it alone knows every share.
 var memberShareRoutes = map[string]bool{"GET /api/shares": true, "GET /api/shared-paths": true, "POST /api/shares/save": true, "POST /api/shares/remove": true,

@@ -125,10 +125,7 @@ func (s *server) handleLinkMake(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || !(st.IsDir() || st.Mode().IsRegular()) {
 		return httpError{Code: http.StatusNotFound, Msg: "That isn't on the drive."}
 	}
-	by := ownerID
-	if me, ok := sharer(r); ok {
-		by = me.ID
-	}
+	by := who(r)
 	now := time.Now()
 	l, err := makeLink(s.cfg.state, shareLink{Path: p, Name: path.Base(p), Dir: st.IsDir(), By: by,
 		Created: now.Unix(), Expires: now.Add(time.Duration(req.Hours) * time.Hour).Unix(), MaxOpens: req.Opens})
