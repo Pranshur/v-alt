@@ -194,6 +194,7 @@ export const failed = (err) => toast(err?.message || "Something went wrong.");
 // methods, so ask appCan("method") first:
 //   version() tv() play(json) installUpdate(url) notices() setNotices(on) download(json) downloads()
 //   openDownloads() about() castNow() castToggle() castOpen() connect(text) lending() setLendBattery(pct) setLendSlow(mbps)
+//   uploads(json) nasDownloading()
 //
 // The app tells the page: window.vault<Name>(...) (MainActivity.callPage), set here with fromApp(name, fn):
 //   Back() -> whether the page closed something (TV remote)   Resumed()            Cast(state|null)
@@ -704,12 +705,19 @@ async function holdScreen(on) {
 }
 document.addEventListener("visibilitychange", () => { if (running && document.visibilityState === "visible") { lock = null; holdScreen(true); } });
 
+// The app shows the uploads in a notification (which also keeps them going with the screen off): told every second.
+function tellApp() {
+  if (appCan("uploads")) bridge.uploads(JSON.stringify({ ...uploads }));
+}
+
 async function run() {
   running = true;
   stopping = false;
   uploads.active = true;
   uploads.index = 0;
   holdScreen(true);
+  tellApp();
+  const telling = setInterval(tellApp, 1000);
   let done = 0, failures = 0;
   while (queue.length) {
     const job = queue.shift();
@@ -726,6 +734,8 @@ async function run() {
   uploads.waiting = false;
   uploads.count = 0;
   running = false;
+  clearInterval(telling);
+  tellApp();
   if (done) toast(`${done} ${done === 1 ? "file" : "files"} uploaded${failures ? `, ${failures} failed` : ""}`);
 }
 

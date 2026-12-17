@@ -302,7 +302,7 @@ public final class Lending {
     public static class HelperService extends Service {
         static volatile boolean running;
 
-        private static final String CHANNEL = "lending";
+        private static final String CHANNEL = "helping", OLD_CHANNEL = "lending"; // "lending" was hidden (minimum)
         private static final int ID = 8;
         private static final int PIECE = 16 << 20;
         private static final float WARM = 41f, COOL = 38f; // the battery's °C: waits above WARM until it's back to COOL
@@ -344,7 +344,9 @@ public final class Lending {
         public void onCreate() {
             super.onCreate();
             NotificationManager nm = getSystemService(NotificationManager.class);
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "Helping V-alt", NotificationManager.IMPORTANCE_MIN);
+            nm.deleteNotificationChannel(OLD_CHANNEL);
+            // Low: shown in the status bar and the shade with its progress bar, without a sound.
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Converting for V-alt", NotificationManager.IMPORTANCE_LOW);
             ch.setShowBadge(false);
             ch.setSound(null, null);
             nm.createNotificationChannel(ch);
@@ -943,14 +945,22 @@ public final class Lending {
 
         private Notification note(String what, double done) {
             long now = System.currentTimeMillis();
+            Job j = current;
+            String film = null;
+            if (j != null && j.path != null) {
+                film = j.path.substring(j.path.lastIndexOf('/') + 1);
+                int dot = film.lastIndexOf('.');
+                if (dot > 0) film = film.substring(0, dot);
+                film = film.replace('.', ' ');
+            }
             Notification.Builder b = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(R.drawable.ic_bell)
-                    .setContentTitle("Helping V-alt")
+                    .setContentTitle(film == null ? "Converting for your NAS" : film)
                     .setContentText(done >= 0 ? what + " · " + (int) (done * 100) + "%" : what)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
-            if (done >= 0) b.setProgress(100, (int) (done * 100), false);
+            b.setProgress(100, done < 0 ? 0 : (int) (done * 100), done < 0);
             Notification n = b.build();
             if (now - lastNote > 3000 || done < 0 || done >= 1) {
                 lastNote = now;

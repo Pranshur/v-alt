@@ -371,6 +371,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
 
     @Override
     protected void onDestroy() {
+        Downloads.NasWork.pageGone();
         web.destroy();
         super.onDestroy();
     }
@@ -592,6 +593,14 @@ public class MainActivity extends Activity implements Downloads.Listener {
         }
 
         /** What's playing on a TV, as JSON, or "null". */
+        /** The page's uploads, as they go: shown in the "NAS working" notification, which keeps them going. */
+        @JavascriptInterface
+        public void uploads(String json) { Downloads.NasWork.uploads(MainActivity.this, json); }
+
+        /** Films are downloading to the NAS: the notification follows them until they're in. */
+        @JavascriptInterface
+        public void nasDownloading() { if (!onTV(MainActivity.this)) Downloads.NasWork.nasDownloading(MainActivity.this); }
+
         @JavascriptInterface
         public String castNow() { return castNow; }
 

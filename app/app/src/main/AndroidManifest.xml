@@ -83,6 +83,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
+            android:name=".Downloads$NasWork"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".Lending$HelperService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

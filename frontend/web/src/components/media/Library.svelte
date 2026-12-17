@@ -9,7 +9,7 @@
   import { untrack } from "svelte";
   import Icon from "../common/Icon.svelte";
   import AppOffer from "./AppOffer.svelte";
-  import { APK, inApp, onAndroid } from "../../helpers/state.svelte.js";
+  import { APK, app, appCan, inApp, onAndroid } from "../../helpers/state.svelte.js";
   import Empty from "../common/Empty.svelte";
   import Discover from "./Discover.svelte";
   import { genres, view } from "../../helpers/media.svelte.js";
@@ -52,6 +52,8 @@
       const arrived = [...was.values()].some((t) => t.progress < 1 && (!next.some((n) => n.id === t.id) || next.find((n) => n.id === t.id).progress >= 1));
       torrents = next;
       if (arrived) loadLibrary();
+      // Films on their way: the app follows them in a notification until they're in.
+      if (next.some((t) => t.progress < 1 && !t.error && t.status !== 0) && appCan("nasDownloading")) app.nasDownloading();
     } catch { /* the library still shows */ }
   }
   $effect(() => {
