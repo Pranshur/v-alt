@@ -1764,3 +1764,35 @@ h1 { font-size: 19px; }
 .seg.wide button { font-size: 13.5px; }
 .empty-card { font-size: 13.5px; }
 .cw-name { font-size: 13px; }
+
+/* Settings lists (Media settings and its pages, this phone's lending): quiet groups of rows, the value on the right,
+   one tap in for anything more. */
+.ms-sec { margin: 20px 22px 7px; font-size: 13px; font-weight: 600; color: var(--dim); }
+.ms-grp { margin: 0 var(--gutter); border-radius: 20px; background: rgba(255, 255, 255, .05); box-shadow: var(--sheen); overflow: hidden; }
+.ms-r { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 11px 14px; text-align: left; color: var(--text); border-bottom: 1px solid var(--line); }
+.ms-r:last-child { border-bottom: 0; }
+button.ms-r:active { background: var(--fill); }
+.ms-ic { flex: none; width: 20px; display: grid; place-items: center; color: var(--dim); }
+.ms-ic svg { width: 18px; height: 18px; }
+.ms-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ms-nm { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-sub { font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ms-v { flex: none; font-size: 14px; color: var(--dim); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+.ms-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+.ms-dot.warn { background: #ffb340; }
+.ms-dot.bad { background: var(--critical); }
+.ms-r .chev { margin-left: -4px; }
+.ms-foot { margin: 8px 24px 0; font-size: 12px; color: var(--faint); }
+.ms-field { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 48px; border-bottom: 1px solid var(--line); }
+.ms-field:last-child { border-bottom: 0; }
+.ms-field > span { flex: none; width: 92px; font-size: 14px; color: var(--dim); }
+.ms-field input { flex: 1; min-width: 0; height: 46px; background: none; border: 0; color: var(--text); font: inherit; font-size: 15px; outline: none; }
+.ms-field input::placeholder { color: var(--faint); }
+.ms-btns { display: flex; gap: 10px; margin: 14px var(--gutter) 0; }
+.ms-btns .pill { flex: 1; justify-content: center; }
+.ms-link { display: block; text-decoration: none; margin: 12px 24px 0; font-size: 13px; color: var(--blue); }
+.ms-del { display: block; margin: 22px auto 0; font-size: 14px; color: var(--critical); }
+.ms-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px; }
+.ms-chips button { padding: 6px 11px; border-radius: 999px; background: var(--fill); font-size: 13px; color: var(--dim); }
+.ms-chips button[aria-selected="true"] { background: #fff; color: #000; font-weight: 600; }
+.ms-chips b { margin-left: 4px; font-size: 11px; opacity: .5; }

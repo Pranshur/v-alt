@@ -226,7 +226,7 @@
   <div class="top-title"><h1>Find</h1></div>
   <div class="glass-group">
     {#if ui.me?.role !== "member"}
-      <button aria-label="Choose sites" onclick={() => navigate("#/mediasettings")}><Icon name="list" /></button>
+      <button aria-label="Choose sites" onclick={() => navigate("#/mediasettings/sites")}><Icon name="list" /></button>
     {/if}
   </div>
 </header>
@@ -235,7 +235,7 @@
   <div class="setup">
     <b>Choose which sites to search</b>
     <p>Pick the sites you want from the catalogue, by name. Every search then covers all of them at once.</p>
-    <div class="dialog-actions"><button class="pill primary" onclick={() => navigate("#/mediasettings")}>Choose sites</button></div>
+    <div class="dialog-actions"><button class="pill primary" onclick={() => navigate("#/mediasettings/sites")}>Choose sites</button></div>
   </div>
 {:else if sources}
   <div class="search-row">

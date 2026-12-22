@@ -277,7 +277,7 @@ function parseHash() {
   const view = ["files", "photos", "nas", "trash", "search", "starred", "insights", "album", "browse", "sites", "mediasettings", "queue", "settings", "notifications", "people", "library", "services", "shared", "backup", "home", "private", "tv"].includes(parts[0]) ? parts[0] : "files";
   let tail = "";
   try { tail = decodeURIComponent(parts.slice(1).join("/")); } catch { /* a damaged link opens the top level */ }
-  return { view, path: view === "files" || view === "album" || view === "library" ? tail : "", query: view === "search" || view === "browse" ? tail : "" };
+  return { view, path: view === "files" || view === "album" || view === "library" || view === "mediasettings" ? tail : "", query: view === "search" || view === "browse" ? tail : "" };
 }
 
 function apply(key) {

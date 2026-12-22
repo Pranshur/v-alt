@@ -1,13 +1,12 @@
 <script>
   // Choose the sites torrent search covers, from the catalogue on the NAS, and what each is for: films and series,
-  // anime, or both. V-alt adds none on its own. Shown as a section of Media settings (embedded), or on its own.
+  // anime, or both. V-alt adds none on its own. A page of Media settings (#/mediasettings/sites), also at #/sites.
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
   import { get, post, toast } from "../../helpers/state.svelte.js";
   import { askConfirm } from "../../helpers/state.svelte.js";
   import { goBack, openLayer } from "../../helpers/state.svelte.js";
 
-  let { embedded = false } = $props();
   let all = $state(null);
   let problem = $state(null);
   let filter = $state("");
@@ -41,61 +40,61 @@
   const LABEL = { public: "Public", "semi-private": "Semi-private", private: "Private" };
 </script>
 
-{#if embedded}
-  <h2 class="lib-row-title sites-title">Sites{#if all}<span>{mine.length} chosen · {all.length} available</span>{/if}</h2>
-{:else}
 <header class="top">
   <button class="square" aria-label="Back" onclick={goBack}><Icon name="back" /></button>
-  <div class="top-title"><h1>Sites</h1><span class="readout">{#if all}{mine.length} chosen · {all.length} available{/if}</span></div>
+  <div class="top-title"><h1 class="sites-title">Sites</h1></div>
 </header>
-{/if}
 
 {#if problem && !all}
   <Empty glyph="info" title="Can't load the sites" text={problem} />
 {:else if all}
-  {#if !mine.length}
-    <div class="section-head page-head" class:sub-head={embedded}><span>Your sites</span><b>0</b><i></i></div>
-    <p class="readout src-intro" class:wrap-intro={embedded}>None yet. Add sites below, and search covers all of them at once.</p>
-  {/if}
-  {#each mine.length ? groups : [] as [k, name, list] (k)}
-    <div class="section-head page-head" class:sub-head={embedded}><span>{name}</span><b>{list.length}</b><i></i></div>
-    {#if !list.length}<p class="readout src-intro" class:wrap-intro={embedded}>{k === "anime" ? "None yet, so anime is searched on all your sites. Add an anime site below, or set one of yours to anime." : "None yet, so films and series are searched on all your sites."}</p>{/if}
-    {#each list as site (site.id)}
-      <div class="row" style:height="60px">
-        <button class="row-open" onclick={() => add(site)}>
-          <span class="row-thumb chosen"><Icon name="check" /></span>
-          <span class="row-text"><span class="row-name">{site.name}</span><span class="row-meta">{LABEL[site.type] || site.type} · {USE[site.use]}</span></span>
-        </button>
-        <button class="more" aria-label="Remove {site.name}" onclick={() => remove(site)}><Icon name="trash" /></button>
+  {#each groups as [k, name, list] (k)}
+    {#if list.length || k === "general"}
+      <div class="ms-sec site-sec">{name.replace("For films", "Films").replace("For anime", "Anime")}</div>
+      <div class="ms-grp">
+        {#each list as site (site.id)}
+          <div class="ms-r site-r">
+            <button class="ms-t site-open" onclick={() => add(site)}><span class="ms-nm row-name">{site.name}</span><span class="ms-sub site-meta">{LABEL[site.type] || site.type}{site.use === "both" ? ` · ${USE.both}` : ""}</span></button>
+            <button class="site-x" aria-label="Remove {site.name}" onclick={() => remove(site)}><Icon name="close" /></button>
+          </div>
+        {:else}
+          <div class="ms-r"><span class="ms-t"><span class="ms-sub">None yet. Search covers every site you add.</span></span></div>
+        {/each}
       </div>
-    {/each}
+    {/if}
   {/each}
 
-  <div class="section-head page-head" class:sub-head={embedded}><span>Add a site</span><i></i></div>
+  <div class="ms-sec">Add a site</div>
   <div class="searchbar">
     <Icon name="search" />
-    <input bind:value={filter} type="search" placeholder="Find a site by name" aria-label="Find a site by name" autocomplete="off" />
+    <input bind:value={filter} type="search" placeholder="Find a site" aria-label="Find a site by name" autocomplete="off" />
   </div>
   {#if !filter.trim()}
-    <div class="shelves" role="tablist" aria-label="Kind of site">
+    <div class="seg wide site-seg" role="tablist" aria-label="Kind of site">
       {#each TYPES as [k, label] (k)}<button role="tab" aria-selected={type === k} onclick={() => (type = k)}>{label}</button>{/each}
     </div>
-    {#if type !== "public"}<p class="readout src-intro" class:wrap-intro={embedded}>{type === "private" ? "Private sites need your own account on them." : "Semi-private sites usually need an account."}</p>{/if}
   {/if}
-  {#each shown as site (site.id)}
-    <button class="hit" onclick={() => add(site)}>
-      <span class="hit-title">{site.name}{#if site.language}<small>{site.language}</small>{/if}</span>
-      <span class="hit-raw wrap">{site.description}</span>
-    </button>
-  {/each}
-  {#if !shown.length}<p class="readout src-intro" class:wrap-intro={embedded}>No sites match.</p>{/if}
+  <div class="ms-grp">
+    {#each shown as site (site.id)}
+      <button class="ms-r site-hit" onclick={() => add(site)}>
+        <span class="ms-t"><span class="ms-nm site-name">{site.name}{#if site.language}<small> · {site.language}</small>{/if}</span><span class="ms-sub">{site.description}</span></span>
+        <span class="site-add">Add</span>
+      </button>
+    {:else}
+      <div class="ms-r"><span class="ms-t"><span class="ms-sub">No sites match.</span></span></div>
+    {/each}
+  </div>
+  {#if !filter.trim() && type !== "public"}<p class="ms-foot">{type === "private" ? "Private sites need your own account." : "Semi-private sites usually need an account."}</p>{/if}
 {:else}
   <div class="loading"><div class="spinner" role="status" aria-label="Loading"></div></div>
 {/if}
 
 <style>
-  .sites-title { margin: 22px 4px 4px; display: flex; align-items: baseline; gap: 10px; }
-  .sub-head { font-size: 17px; padding-top: 6px; }
-  .wrap-intro { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.4; }
-  .sites-title span { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--dim); }
+  .site-r { padding-right: 6px; }
+  .site-r .ms-t { text-align: left; color: var(--text); }
+  .site-x { flex: none; width: 36px; height: 36px; display: grid; place-items: center; color: var(--faint); }
+  .site-x :global(svg) { width: 16px; height: 16px; }
+  .site-seg { width: auto; margin: 10px var(--gutter); }
+  .site-add { flex: none; font-size: 14px; color: var(--blue); }
+  .searchbar { margin: 0 var(--gutter); }
 </style>
