@@ -4,7 +4,7 @@
   // where the featured title would be. The remote starts on Play; Up from the card reaches the menu (onEdge). OK on a tile opens
   // the title (Play or Resume, a series' seasons and episodes); Continue watching plays straight away.
   import { onMount, tick, untrack } from "svelte";
-  import { detailsFor, groupLibrary, hours, ownedMatch, seasonDetails } from "../../helpers/media.svelte.js";
+  import { GENRES, byGenres, detailsFor, groupLibrary, hours, ownedMatch, seasonDetails } from "../../helpers/media.svelte.js";
   import { loadMyList, myList, onMyList, toggleMyList } from "../../helpers/media.svelte.js";
   import { tmdbDetails, tmdbList, tmdbSearch } from "../../helpers/media.svelte.js";
   import { fade, fly, scale } from "svelte/transition";
@@ -189,6 +189,41 @@
   $effect(() => { const f = filter; if (loaded) untrack(() => loadRecs(f)); });
   const recRows = $derived(recs.map((r) => ({ name: r.name, cards: r.items.slice(0, 20).map((x) => ({ t: asTitle(x) })) })));
   const kindOK = (t) => filter === "all" || filter === "list" || filter === "library" || t.kind === filter;
+
+  // ---- Genres, as other streaming apps have them ----
+  // Home has a row of genres; OK on one opens its page: Films and Series tabs (where the genre has both), what's on
+  // the NAS in it, then the film database's popular and best rated. Films and Series have the genres as chips along
+  // the top; one chosen narrows the rows below to it.
+  let genre = $state(null); // a genre's page, opened from Home: { g, kind }
+  let chip = $state(null); // Films or Series narrowed to a genre, or null for all of them
+  const gNow = $derived(genre ? genre : chip && (filter === "movie" || filter === "tv") ? { g: chip, kind: filter } : null);
+  let gLists = $state({ key: "", popular: [], best: [] });
+  $effect(() => {
+    const n = gNow;
+    if (!n) return;
+    const key = n.kind + ":" + n.g.name;
+    untrack(() => {
+      if (gLists.key === key) return;
+      gLists = { key, popular: [], best: [] };
+      Promise.all([byGenres(n.kind, [n.g]), byGenres(n.kind, [n.g], true)]).then(([popular, best]) => {
+        if (gLists.key !== key) return;
+        for (const x of [...popular, ...best]) if (!infos[x.id]) infos[x.id] = x;
+        gLists = { key, popular, best };
+      }).catch(() => {});
+      // What's here, with its genres from the film database, to sort it into them.
+      for (const t of titles.filter((t) => t.kind === n.kind && !infos[t.key]?.genres)) detailsFor(t).then((d) => { if (d) infos[t.key] = d; }).catch(() => {});
+    });
+  });
+  const inGenre = (t, n) => (infos[t.key]?.genres || []).includes(n.g[n.kind]);
+  const genreRows = (n) => [
+    { name: "On your NAS", kind: "poster", cards: titles.filter((t) => t.kind === n.kind && inGenre(t, n)).map((t) => ({ t })) },
+    { name: "Popular", kind: "poster", cards: gLists.popular.map((x) => ({ t: asTitle(x) })) },
+    { name: "Top rated", kind: "poster", cards: gLists.best.map((x) => ({ t: asTitle(x) })) },
+  ];
+  const genreCards = GENRES.map((g) => ({ t: { key: "genre:" + g.name, genre: g, title: g.name } }));
+  const chipCards = (kind) => [{ t: { key: "chip:all", chip: null, title: "All" } }, ...GENRES.filter((g) => g[kind]).map((g) => ({ t: { key: "chip:" + g.name, chip: g, title: g.name } }))];
+  const tabCards = (g) => [["movie", "Films"], ["tv", "Series"]].filter(([k]) => g[k]).map(([k, name]) => ({ t: { key: "tab:" + k, tab: k, title: name } }));
+  const isTitle = (c) => !!c && !c.t.genre && !c.t.tab && !("chip" in c.t) && !c.t.queue;
   const rows = $derived((filter === "search" ? [
     { name: "On your NAS", kind: "wide", cards: ownMatches.map((t) => ({ t })) },
     { name: "More titles", kind: "wide", cards: found.filter((x) => !ownedMatch(x, titles)).map((x) => ({ t: { ...extTitle(x), searched: true } })) },
@@ -201,31 +236,37 @@
     { name: "Recently added", kind: "wide", cards: titles.slice(0, 16).map((t) => ({ t })) },
     { name: "Films", kind: "poster", cards: titles.filter((t) => t.kind === "movie").map((t) => ({ t })) },
     { name: "Series", kind: "poster", cards: titles.filter((t) => t.kind === "tv").map((t) => ({ t })) },
+  ] : filter === "all" && genre ? [
+    tabCards(genre.g).length > 1 && { name: genre.g.name, kind: "chips", cards: tabCards(genre.g) },
+    ...genreRows(genre),
   ] : filter === "all" ? [
     // Home: what's under way and saved, what's out there, and one row of what's on the NAS (the Library has the rest).
     resume.length && { name: "Continue watching", kind: "cw", cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
     coming.length && { name: "Downloading", kind: "wide", cards: [...coming.map((t) => ({ t })), QUEUE_CARD] },
     listed.length && { name: "My List", kind: "wide", cards: listed.map((t) => ({ t })) },
     recRows[0] && { name: "Top 10 this week", kind: "top", cards: recRows[0].cards.slice(0, 10) },
+    { name: "Genres", kind: "genre", cards: genreCards },
     { name: "On your NAS", kind: "poster", cards: titles.slice(0, 20).map((t) => ({ t })) },
     ...recRows.slice(1).map((r, k) => ({ ...r, kind: k % 2 ? "poster" : "wide" })),
   ] : [
-    resume.filter((r) => kindOK(r.t)).length && { name: "Continue watching", kind: "cw", cards: resume.filter((r) => kindOK(r.t)).map((r) => ({ t: r.t, it: r.it, p: r.p })) },
-    recRows[0],
-    { name: filter === "movie" ? "Your films" : "Your series", cards: titles.filter((t) => t.kind === filter).map((t) => ({ t })) },
-    ...recRows.slice(1),
+    { name: "Genres", kind: "chips", cards: chipCards(filter) },
+    ...(chip ? genreRows({ g: chip, kind: filter }) : []),
+    !chip && resume.filter((r) => kindOK(r.t)).length && { name: "Continue watching", kind: "cw", cards: resume.filter((r) => kindOK(r.t)).map((r) => ({ t: r.t, it: r.it, p: r.p })) },
+    !chip && recRows[0],
+    !chip && { name: filter === "movie" ? "Your films" : "Your series", cards: titles.filter((t) => t.kind === filter).map((t) => ({ t })) },
+    ...(chip ? [] : recRows.slice(1)),
   ]).filter((r) => r && r.cards.length).map((r) => ({ kind: "wide", ...r })));
   // Each kind of row: its tiles' width and step (vw) and the row's height (vh). Rows sit one under another.
-  const ROW = { wide: { w: 17.2, step: 18.6, h: 34 }, cw: { w: 23.6, step: 25, h: 41 }, poster: { w: 10.4, step: 11.6, h: 42 }, top: { w: 15.2, step: 16.4, h: 42 } };
+  const ROW = { chips: { w: 9.6, step: 10.4, h: 16 }, genre: { w: 14, step: 15.2, h: 25 }, wide: { w: 17.2, step: 18.6, h: 34 }, cw: { w: 23.6, step: 25, h: 41 }, poster: { w: 10.4, step: 11.6, h: 42 }, top: { w: 15.2, step: 16.4, h: 42 } };
   const rowTop = $derived(rows.reduce((a, r) => [...a, a.at(-1) + ROW[r.kind].h], [0]));
   // A different set of rows: from the top.
-  $effect(() => { filter; row = -1; col = 0; heroCol = 1; page = null; });
+  $effect(() => { filter; row = -1; col = 0; heroCol = 1; page = null; untrack(() => { genre = null; chip = null; }); });
   // What the card shows: on its buttons, the title featured (what's under way, or the newest); on a tile, that tile's.
   // The top card: recommendations (what's trending, and not on the NAS yet), gone through with
   // left and right; where there are none, what's first in the rows.
   let rotate = $state(0);
-  const billboard = $derived(filter === "search" ? [] : (recRows[0]?.cards || []).filter((c) => c.t.ext).slice(0, 10));
-  const featured = $derived(billboard.length ? billboard[rotate % billboard.length] : filter === "library" && titles[0] ? { t: titles[0] } : rows[0]?.cards[0] || null);
+  const billboard = $derived(filter === "search" || gNow ? [] : (recRows[0]?.cards || []).filter((c) => c.t.ext).slice(0, 10));
+  const featured = $derived(billboard.length ? billboard[rotate % billboard.length] : filter === "library" && titles[0] ? { t: titles[0] } : rows.flatMap((r) => r.cards).find(isTitle) || null);
   // The billboard moves on by itself while the remote rests on it.
   $effect(() => {
     if (!active || page || row >= 0 || billboard.length < 2) return;
@@ -256,11 +297,13 @@
     restTimer = setTimeout(() => (shownFocus = f), 260);
   });
   const info = $derived(shownFocus ? infos[shownFocus.t.key] : null);
+  // On a genre, a chip or a tab, the picture behind is the genre's first title.
+  const heroPic = $derived(info?.backdrop || (shownFocus && !isTitle(shownFocus) && gNow ? rows.flatMap((r) => r.cards).filter(isTitle).map((c) => (infos[c.t.key] || c.t.ext)?.backdrop).find(Boolean) : "") || "");
 
   // Details for what's on screen, a few at a time; each title's once.
   const asked = new Set();
   function want(t) {
-    if (!t || t.ext || asked.has(t.key)) return;
+    if (!t || t.ext || !t.kind || asked.has(t.key)) return;
     asked.add(t.key);
     detailsFor(t).then((d) => { if (d) infos[t.key] = d; }).catch(() => {});
   }
@@ -517,6 +560,7 @@
     if (queueing) return queuer?.back() ?? ((queueing = false), true);
     if (getting) { getting = null; return true; }
     if (page) { history.back(); return true; }
+    if (genre) { const g = genre.g.name; genre = null; row = Math.max(0, rows.findIndex((r) => r.kind === "genre")); col = Math.max(0, GENRES.findIndex((x) => x.name === g)); return true; }
     return false;
   }
   function homeKey(k) {
@@ -545,7 +589,10 @@
       col = Math.min(cols[row] ?? 0, rows[row].cards.length - 1);
     } else {
       const c = r.cards[col];
-      if (c.t.queue) queueing = true;
+      if (c.t.genre) { genre = { g: c.t.genre, kind: c.t.genre.movie ? "movie" : "tv" }; row = 0; col = 0; for (const k in cols) delete cols[k]; }
+      else if (c.t.tab) genre = { ...genre, kind: c.t.tab };
+      else if ("chip" in c.t) chip = c.t.chip;
+      else if (c.t.queue) queueing = true;
       else if (c.it && c.p) play(c.t, c.it); // Continue watching: straight back in
       else openTitle(c.t);
     }
@@ -669,8 +716,8 @@
   {:else if !page}
     {@const t = shownFocus?.t}
     <section class="tv-hero">
-      {#key info?.backdrop}
-        <div class="tv-hero-img" style:background-image={info?.backdrop ? `url("${info.backdrop}")` : "none"} in:fade={{ duration: 420 }} out:fade={{ duration: 420 }}></div>
+      {#key heroPic}
+        <div class="tv-hero-img" style:background-image={heroPic ? `url("${heroPic}")` : "none"} in:fade={{ duration: 420 }} out:fade={{ duration: 420 }}></div>
       {/key}
       <div class="tv-hero-shade"></div>
       {#if billboard.length > 1 && (row < 0 || !active)}
@@ -678,7 +725,12 @@
       {/if}
       {#key t?.key}
       <div class="tv-hero-text" in:fly={{ y: 18, duration: 380, delay: 60, easing: cubicOut }}>
-        {#if t}
+        {#if t && !isTitle(shownFocus)}
+          <!-- On a genre, a chip or a tab: where you are, in big letters. -->
+          <p class="tv-kind">{genre || t.genre ? "Genre" : filter === "tv" ? "Series" : "Films"}</p>
+          <h1>{genre ? genre.g.name : t.genre ? t.genre.name : chip?.name || "All genres"}</h1>
+          {#if genre}<p class="tv-meta">{genre.kind === "tv" ? "Series" : "Films"}</p>{/if}
+        {:else if t}
           {#if t.dl || shownFocus.p}<p class="tv-kind">{t.dl ? "Downloading" : "Continue watching"}</p>{/if}
           {#if logos[t.key]}<img class="tv-logo home" src={logos[t.key]} alt="" />{/if}
           <h1 class:gone={!!logos[t.key]} class:wait={!!(t.ext || info)?.id && !(t.key in logos)}>{info?.title || t.title}</h1>
@@ -710,10 +762,14 @@
             {@const c0 = ri === row ? col : cols[ri] ?? 0}
             {@const m = ROW[r.kind]}
             <section class="tv-row k-{r.kind}" class:active={ri === row} style:top="{rowTop[ri] * 0.5625}vw" style:height="{m.h * 0.5625}vw">
-              <h2>{r.name}</h2>
+              {#if !(genre && r.kind === "chips")}<h2>{r.name}</h2>{/if}
               <div class="tv-strip" style:transform="translate3d({-Math.max(0, c0 - 1) * m.step}vw, 0, 0)">
                 {#each r.cards as c, ci (c.t.key + (c.it?.path || ""))}
-                  {#if ci >= c0 - 3 && ci <= c0 + (r.kind === "poster" ? 10 : 7)}
+                  {#if ci >= c0 - 3 && ci <= c0 + (r.kind === "poster" ? 10 : r.kind === "chips" ? 12 : 7)}
+                    {#if r.kind === "chips" || r.kind === "genre"}
+                    {@const on = "chip" in c.t ? (chip?.name ?? "") === (c.t.chip?.name ?? "") : c.t.tab ? c.t.tab === genre?.kind : false}
+                    <div class={r.kind === "chips" ? "tv-chip" : `tv-genre g${ci % 8}`} class:on class:tv-focus={ri === row && ci === col} style:left="{ci * m.step}vw" style:width="{m.w}vw"><span>{c.t.title}</span></div>
+                    {:else}
                     {@const i = infos[c.t.key]}
                     {@const tall = r.kind === "poster" || r.kind === "top"}
                     {@const pic = tall ? i?.poster || i?.backdrop : i?.backdrop ? i.backdrop.replace("/w1280/", r.kind === "cw" ? "/w780/" : "/w300/") : i?.poster}
@@ -730,6 +786,7 @@
                         {#if r.kind === "cw" && c.p}<p class="tv-sub">{[c.it && c.t.kind === "tv" ? label(c.it) : "", `${Math.max(1, Math.round((c.p.duration - c.p.position) / 60))} min left`].filter(Boolean).join("  ·  ")}</p>{/if}
                       {/if}
                     </div>
+                    {/if}
                   {/if}
                 {/each}
               </div>
@@ -1021,4 +1078,18 @@
   .tv-pill { padding: 1.1vh 1.5vw; border-radius: 99vw; font-size: var(--tv-small); font-weight: 650; color: rgba(255, 255, 255, .7); transition: background .15s, color .15s, transform var(--tv-quick) var(--tv-ease); }
   .tv-pill.on { color: #fff; background: rgba(255, 255, 255, .16); }
   .active .tv-pill.tv-focus { background: #fff; color: #000; transform: scale(var(--tv-grow)); }
+  /* Genres: chips along the top of Films and Series (and a genre's Films/Series tabs), and Home's genre tiles. */
+  .tv-chip { position: absolute; top: .4vw; height: 3.4vw; display: grid; place-items: center; padding: 0 .8vw; border-radius: 99vw; font-size: var(--tv-small); font-weight: 650;
+    color: rgba(255, 255, 255, .75); background: rgba(255, 255, 255, .08); white-space: nowrap; transition: background .15s, color .15s, transform var(--tv-quick) var(--tv-ease); }
+  .tv-chip.on { color: #fff; background: rgba(255, 255, 255, .24); }
+  .active .tv-chip.tv-focus { background: #fff; color: #000; transform: scale(var(--tv-grow)); }
+  .tv-genre { position: absolute; top: 0; aspect-ratio: 16 / 9; border-radius: .9vw; overflow: hidden; display: flex; align-items: flex-end; padding: 1vw;
+    font-size: 1.5vw; font-weight: 800; letter-spacing: -.01em; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); transition: transform var(--tv-quick) var(--tv-ease), box-shadow var(--tv-quick); }
+  .tv-genre::before { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0, 0, 0, .5), transparent 70%); }
+  .tv-genre span { position: relative; }
+  .active .tv-genre.tv-focus { transform: scale(var(--tv-grow)); box-shadow: 0 0 0 .25vw #fff, var(--tv-lift); }
+  .g0 { background: linear-gradient(135deg, #c0392b, #4a0e0e); } .g1 { background: linear-gradient(135deg, #d4a017, #6b3d06); }
+  .g2 { background: linear-gradient(135deg, #8e44ad, #26103f); } .g3 { background: linear-gradient(135deg, #16a085, #0b322c); }
+  .g4 { background: linear-gradient(135deg, #2c3e50, #0a0e13); } .g5 { background: linear-gradient(135deg, #e67e22, #5a2304); }
+  .g6 { background: linear-gradient(135deg, #2e86de, #0c2448); } .g7 { background: linear-gradient(135deg, #c2185b, #3e0920); }
 </style>

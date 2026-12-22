@@ -64,7 +64,7 @@ function asTitles(results, kind) {
       const k = kind || x.media_type;
       return {
         id: `${k}:${x.id}`, kind: k, title: x.title || x.name, year: (x.release_date || x.first_air_date || "").slice(0, 4),
-        rating: x.vote_average || 0, overview: x.overview || "", anime: isAnime(x),
+        rating: x.vote_average || 0, overview: x.overview || "", anime: isAnime(x), genres: x.genre_ids || [],
         poster: img("w342", x.poster_path), posterLarge: img("w780", x.poster_path), backdrop: img("w1280", x.backdrop_path),
       };
     });
@@ -98,7 +98,7 @@ export function tmdbDetails(item) {
         trailer: video ? `https://www.youtube.com/watch?v=${encodeURIComponent(video.key)}` : "",
         similar: (d.recommendations?.results || []).filter((x) => x.poster_path).slice(0, 15).map((x) => ({
           id: `${kind}:${x.id}`, kind, title: x.title || x.name, year: (x.release_date || x.first_air_date || "").slice(0, 4),
-          rating: x.vote_average || 0, overview: x.overview || "", anime: isAnime(x),
+          rating: x.vote_average || 0, overview: x.overview || "", anime: isAnime(x), genres: x.genre_ids || [],
           poster: img("w342", x.poster_path), posterLarge: img("w780", x.poster_path), backdrop: img("w1280", x.backdrop_path),
         })),
       };
