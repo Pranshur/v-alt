@@ -13,8 +13,10 @@
   import { RES_NOTE, bestOf, health, qualitiesOf, resName, sizeSpan, suggestedQuality } from "../../helpers/logic.js";
   import { bytes } from "../../helpers/logic.js";
 
-  let { item, anime = false, onClose = () => {}, onStarted = () => {} } = $props();
-  const series = $derived(item.kind === "tv");
+  // versions, when given, are one episode's or one season's downloads, found already by the series page: they're shown
+  // as a film's are (qualities, then Down for each download), under label ("Season 2 · Episode 4").
+  let { item, anime = false, versions: given = null, label = "", onClose = () => {}, onStarted = () => {} } = $props();
+  const series = $derived(item.kind === "tv" && !given);
 
   let state = $state("finding"); // finding, none, failed, choose, done
   let group = $state(null);
@@ -26,6 +28,7 @@
     if (state === "finding") { state = "choose"; start(); }
   };
   onMount(() => {
+    if (given) { more = false; found({ versions: given }); return; }
     findTitle(item, anime, found)
       .then((g) => { found(g); more = false; if (!group) state = "none"; })
       .catch(() => { more = false; if (!group) state = "failed"; });
@@ -137,7 +140,7 @@
   <div class="tg-art" style:background-image={item.backdrop ? `url("${item.backdrop}")` : "none"}></div>
   <div class="tg-shade"></div>
   <div class="tg-body" in:fly={{ y: 30, duration: 420, easing: cubicOut }}>
-    <p class="tg-kicker">Get</p>
+    <p class="tg-kicker">Get{#if label} · {label}{/if}</p>
     <h1>{item.title}</h1>
 
     {#if state === "finding"}

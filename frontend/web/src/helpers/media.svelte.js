@@ -194,7 +194,7 @@ export const animeList = (kind, more = "") => tmdbList(`discover/${kind}?with_ge
 
 // What can be downloaded for one film or series, found once and kept for the session: the search starts the moment
 // a page asks (not when someone presses Get), the first answers come as the first sites reply, and the rest fill in.
-// Then, for any film, season or episode, the one download to take at the quality chosen: nobody picks releases.
+// Then, for any film, season or episode, its downloads by quality: the person picks before anything starts.
 
 
 const found = new Map(); // title id -> { state, group, more, at }
