@@ -138,6 +138,17 @@ export const inLibrary = (p) => /^\.nas_(movies|tvshows)\//.test(p || "");
 
 export const norm = (t) => t.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "");
 
+// searchedFor says whether a title is what was searched for: one of the searched words (3 letters or more, not a
+// number) starts a word of its name. A site's release can carry a name in its uploader's tag ("[Kaze Kun Hu]
+// Ashfall 066") and still be another show. Words stay words: "glass tide" finds "The Glass and the Tide".
+export function searchedFor(query, ...names) {
+  const words = (t) => t.toLowerCase().normalize("NFKD").split(/[^a-z0-9]+/).filter(Boolean);
+  const wanted = words(query).filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+  if (!wanted.length) return true;
+  const have = names.flatMap((n) => words(n || ""));
+  return wanted.some((w) => have.some((h) => h.startsWith(w)));
+}
+
 // One title per film (name and year) or series (name), from releases already described ({ r, d }). A release
 // without a year joins the same name's film.
 export function groupReleases(parsed) {
