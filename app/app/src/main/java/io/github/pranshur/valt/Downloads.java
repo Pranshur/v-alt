@@ -1064,8 +1064,9 @@ public final class Downloads {
             long lastAsked = 0;
             try {
                 while (true) {
-                    // A page that went quiet for a minute mid-upload is gone (closed, or the app was stopped).
-                    if (upActive && System.currentTimeMillis() - upAt > 60_000) upActive = false;
+                    // A page that went quiet for three minutes mid-upload is gone (closed, or the app was stopped). Not
+                    // sooner: out of sight, the page's once-a-second word can slow to once a minute.
+                    if (upActive && System.currentTimeMillis() - upAt > 180_000) upActive = false;
                     if (watchNas && System.currentTimeMillis() - lastAsked > 5000) {
                         lastAsked = System.currentTimeMillis();
                         askNas();

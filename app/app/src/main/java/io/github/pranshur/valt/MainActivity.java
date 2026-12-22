@@ -22,6 +22,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
@@ -69,7 +70,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity implements Downloads.Listener {
     static final String TAG = "valt";
-    private static final int PICK_FILES = 1, ASK_NOTICES = 2;
+    private static final int PICK_FILES = 1, ASK_NOTICES = 2, ASK_UPLOAD_NOTICE = 3;
     // The player reports how far someone got here, for the page to keep.
     static WeakReference<MainActivity> current = new WeakReference<>(null);
 
@@ -455,9 +456,45 @@ public class MainActivity extends Activity implements Downloads.Listener {
         callPage("Downloads", Downloads.list(this).toString());
     }
 
+    // Uploads going: the page's renderer stays important with the app out of sight (by default Android may freeze it
+    // then, and OnePlus and similar phones soon do), and the first time, the phone is asked to show the upload
+    // notification (it's hidden without that) and to let V-alt run in the background (otherwise such phones stop it).
+    private volatile boolean uploading;
+
+    private void uploading(boolean on) {
+        uploading = on;
+        Log.i(TAG, "[uploads] " + (on ? "going: renderer kept important" : "done"));
+        if (Build.VERSION.SDK_INT >= 26) web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !on);
+        if (!on) return;
+        SharedPreferences p = getSharedPreferences("valt", MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && !p.getBoolean("uploadNoticeAsked", false)) {
+            p.edit().putBoolean("uploadNoticeAsked", true).apply();
+            Log.i(TAG, "[uploads] asking to show the upload notification");
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, ASK_UPLOAD_NOTICE);
+            return; // the background ask follows the answer
+        }
+        askToRunForUploads();
+    }
+
+    // Asked at most once a week while V-alt is held back to save battery.
+    private void askToRunForUploads() {
+        if (getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) return;
+        SharedPreferences p = getSharedPreferences("valt", MODE_PRIVATE);
+        if (System.currentTimeMillis() - p.getLong("uploadRunAsked", 0) < 7 * 86_400_000L) return;
+        p.edit().putLong("uploadRunAsked", System.currentTimeMillis()).apply();
+        Log.i(TAG, "[uploads] asking to run in the background");
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (Exception noScreen) {
+            Log.i(TAG, "[uploads] no battery screen: " + noScreen);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == ASK_UPLOAD_NOTICE) { askToRunForUploads(); return; }
         if (code != ASK_NOTICES) return;
         boolean ok = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
         NoticeJob.set(this, ok);
@@ -595,7 +632,11 @@ public class MainActivity extends Activity implements Downloads.Listener {
         /** What's playing on a TV, as JSON, or "null". */
         /** The page's uploads, as they go: shown in the "NAS working" notification, which keeps them going. */
         @JavascriptInterface
-        public void uploads(String json) { Downloads.NasWork.uploads(MainActivity.this, json); }
+        public void uploads(String json) {
+            Downloads.NasWork.uploads(MainActivity.this, json);
+            boolean active = json.contains("\"active\":true");
+            if (active != uploading) runOnUiThread(() -> uploading(active));
+        }
 
         /** Films are downloading to the NAS: the notification follows them until they're in. */
         @JavascriptInterface
