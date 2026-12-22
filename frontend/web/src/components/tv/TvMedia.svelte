@@ -306,7 +306,7 @@
   // A film or series someone searched for, or a series already here (for the episodes it's missing): what can come
   // is looked for as the page opens, and the page shows it in place: a film's one Get button, which becomes its
   // progress and then Play; a series' real seasons and episodes, each with what it is: Play, Get and its size,
-  // Downloading, or when it comes out. One quality for the page (Full HD to start); nobody picks downloads.
+  // Downloading, or when it comes out. A film's Download opens its choices (TvGet: qualities with their sizes, Down for each download); a series' cards show quality and size, set by the quality button.
   // Anime numbers its episodes its own way, so it keeps the panel of choices (TvGet).
   const today = new Date().toISOString().slice(0, 10);
   const getInfo = $derived(page ? page.ext || (infos[page.key]?.id ? infos[page.key] : null) : null);
@@ -424,7 +424,7 @@
     ...(page.ext || !page.items.length ? [] : ["play"]),
     ...(seasonGet && page.items.length ? ["season"] : []),
     ...(!page.ext && next?.p?.resumeAt ? ["again"] : []),
-    ...(getsHere && (filmState === "get" || seasonGet) && qualitiesHere.length > 1 ? ["quality"] : []),
+    ...(getsHere && seasonGet && qualitiesHere.length > 1 ? ["quality"] : []),
     ...(listItem ? ["list"] : []),
   ] : []);
   // The parts of a title page, top to bottom: the buttons, the seasons, the episodes, titles like it.
@@ -564,7 +564,8 @@
     } else if (part === 0) {
       const a = acts[spot];
       if (a === "get") getting = page.ext;
-      else if (a === "film") { if (filmState === "get") take(filmPick, "film"); }
+      // A film's Download shows the choices (its qualities, and Down for each one's downloads) before anything starts.
+      else if (a === "film") { if (filmState === "get") getting = { ...getInfo, kind: "movie", title: getInfo.title || page.title }; }
       else if (a === "season") getSeason();
       else if (a === "quality") nextQuality();
       else if (a === "play") play(page, next.it);
@@ -762,7 +763,7 @@
               <span class="tv-btn" class:main={ai === 0} class:going={a === "film" && filmState === "downloading"} class:tv-focus={part === 0 && spot === ai}>
                 {#if a === "get"}<Icon name="download" />Download
                 {:else if a === "film"}
-                  {#if filmState === "get"}<Icon name="download" />Download{#if filmPick.r.size}<small>{bytes(filmPick.r.size)}</small>{/if}
+                  {#if filmState === "get"}<Icon name="download" />Download
                   {:else if filmState === "looking"}<i class="tv-spin"></i>Finding it…
                   {:else if filmState === "starting"}<i class="tv-spin"></i>Starting…
                   {:else if filmState === "downloading"}<i class="tv-fill" style:width="{Math.max(3, filmDl.progress * 100)}%"></i><b>Downloading<small>{dlLine(filmDl)}</small></b>
@@ -830,7 +831,7 @@
     </div>
   {/if}
   {#if queueing}<TvQueue bind:this={queuer} onClose={() => (queueing = false)} />{/if}
-  {#if getting}<TvGet bind:this={getter} item={getting} anime={!!more?.anime} onClose={() => (getting = null)} onStarted={checkDownloads} />{/if}
+  {#if getting}<TvGet bind:this={getter} item={getting} anime={!!more?.anime} onClose={() => (getting = null)} onStarted={() => { if (getting?.kind === "movie" && page?.kind === "movie") taken.film = "started"; checkDownloads(); }} />{/if}
 </div>
 
 <style>
