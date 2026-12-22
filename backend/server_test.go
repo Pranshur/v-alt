@@ -6045,3 +6045,53 @@ func TestMemberHomeRoutesExist(t *testing.T) {
 		}
 	}
 }
+
+// The conversion queue as people arrange it: moves keep, a held one isn't converted, one taken off leaves the queue.
+func TestConvQueue(t *testing.T) {
+	s, h, _ := setup(t)
+	s.changeQueue(func(m map[string]asked) {
+		m[".nas_movies/Alpha (2020)/a.mkv"] = askedByHand
+		m[".nas_movies/Beta (2021)/b.mkv"] = askedByHand
+		m[".nas_movies/Gamma (2022)/c.mkv"] = askedNightly
+	})
+	order := func() []string {
+		w := get(h, "/api/everywhere/queue")
+		var d struct{ Items []struct{ Path string; Paused bool } }
+		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || w.Code != 200 {
+			t.Fatalf("queue: %d %s", w.Code, w.Body.String())
+		}
+		var out []string
+		for _, it := range d.Items {
+			out = append(out, path.Base(it.Path)+map[bool]string{true: "*"}[it.Paused])
+		}
+		return out
+	}
+	if got := fmt.Sprint(order()); got != "[a.mkv b.mkv c.mkv]" {
+		t.Fatalf("at first: %s", got)
+	}
+	change := func(body string, want int) {
+		t.Helper()
+		if w := post(h, "/api/everywhere/queue", body); w.Code != want {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	change(`{"path":".nas_movies/Gamma (2022)/c.mkv","action":"top"}`, 200)
+	change(`{"path":".nas_movies/Alpha (2020)/a.mkv","action":"place","to":2}`, 200)
+	if got := fmt.Sprint(order()); got != "[c.mkv b.mkv a.mkv]" {
+		t.Errorf("after moving: %s", got)
+	}
+	change(`{"path":".nas_movies/Beta (2021)/b.mkv","action":"pause"}`, 200)
+	plan, _ := convPlanDoc(s.cfg.state).Load()
+	if got := fmt.Sprint(order()); got != "[c.mkv b.mkv* a.mkv]" || !plan.held(".nas_movies/Beta (2021)/b.mkv") {
+		t.Errorf("after holding: %s", got)
+	}
+	change(`{"path":".nas_movies/Beta (2021)/b.mkv","action":"remove"}`, 200)
+	if got := fmt.Sprint(order()); got != "[c.mkv a.mkv]" {
+		t.Errorf("after taking off: %s", got)
+	}
+	if _, ok := s.queued()[".nas_movies/Beta (2021)/b.mkv"]; ok {
+		t.Error("taken off, but still asked for")
+	}
+	change(`{"path":".nas_movies/Nope/x.mkv","action":"top"}`, 404)
+	change(`{"path":".nas_movies/Gamma (2022)/c.mkv","action":"convert"}`, 400)
+}

@@ -860,6 +860,11 @@ export const ICONS = {
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   bell: '<path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15zM10 21h4"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  top: '<path d="M5 4h14M12 20V9M6 14l6-6 6 6"/>',
+  grip: '<path d="M5 9h14M5 15h14"/>',
+  queue: '<path d="M4 6h16M4 12h16M4 18h10"/>',
 };
 
 // A folder's own colour, picked from its name (the same on every visit and every device), so folders without
@@ -934,4 +939,20 @@ export function placeLine(p) {
   if (!p) return "";
   if (p.watched) return "Watched";
   return p.resumeAt ? `${Math.max(1, Math.round((p.duration - p.position) / 60))} min left` : "";
+}
+
+// ---- the download queue ----
+
+// downloadQueue is the downloads still to come, in the order they'll be fetched: the one downloading first, then
+// the queue (the torrent app's own positions), held and stuck ones in their places.
+export function downloadQueue(torrents) {
+  return torrents.filter((t) => t.progress < 1).toSorted((a, b) => (b.status === 4) - (a.status === 4) || (a.queue ?? 0) - (b.queue ?? 0));
+}
+
+// moved is a list with one item taken from where it was and put at a place (how the queues are rearranged).
+export function moved(list, from, to) {
+  const out = list.slice();
+  const [it] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(to, out.length)), 0, it);
+  return out;
 }

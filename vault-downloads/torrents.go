@@ -142,6 +142,8 @@ func notRunning(err error) error {
 //   - POST /api/torrent-search/get: a picked search result, or just one episode out of a pack;
 //   - POST /api/torrents/action: pause, resume, remove (keeping files), delete, remove programs, or move between
 //     films and series;
+//   - POST /api/torrents/queue: the download queue, for everyone with media: move one (top, up, down, or to a place),
+//     pause or resume it, or take one still downloading off (its part-downloaded files go too);
 //   - POST /internal/forget: V-alt saying what went to the Trash, so those downloads leave the list.
 func (s *server) torrents(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Path == "/internal/forget" && !s.fromVault(r) {
@@ -169,12 +171,14 @@ func (s *server) torrents(w http.ResponseWriter, r *http.Request) error {
 				Ratio       float64       `json:"uploadRatio"`
 				Added       int64         `json:"addedDate"`
 				MetaDone    float64       `json:"metadataPercentComplete"`
+				Queue       int           `json:"queuePosition"`
+				Stalled     bool          `json:"isStalled"`
 				Files       []torrentFile `json:"files"`
 				FileStats   []fileStat    `json:"fileStats"`
 			} `json:"torrents"`
 		}
 		fields := []string{"id", "name", "status", "percentDone", "rateDownload", "rateUpload", "eta", "downloadDir",
-			"sizeWhenDone", "error", "errorString", "peersConnected", "uploadRatio", "addedDate", "doneDate", "metadataPercentComplete", "files", "fileStats"}
+			"sizeWhenDone", "error", "errorString", "peersConnected", "uploadRatio", "addedDate", "doneDate", "metadataPercentComplete", "queuePosition", "isStalled", "files", "fileStats"}
 		if err := c.call("torrent-get", map[string]any{"fields": fields}, &res); err != nil {
 			return notRunning(err)
 		}
@@ -199,7 +203,8 @@ func (s *server) torrents(w http.ResponseWriter, r *http.Request) error {
 			folder := strings.TrimPrefix(strings.TrimPrefix(t.DownloadDir, s.cfg.root), "/")
 			out = append(out, map[string]any{"programs": programs, "skipped": skipped, "archives": archives, "id": t.ID, "name": t.Name,
 				"status": t.Status, "progress": t.PercentDone, "down": t.RateDown, "up": t.RateUp, "eta": t.ETA, "size": t.SizeWanted,
-				"kind": libraryKind[folder], "error": t.ErrorString, "peers": t.Peers, "ratio": t.Ratio, "added": t.Added, "metadata": t.MetaDone})
+				"kind": libraryKind[folder], "error": t.ErrorString, "peers": t.Peers, "ratio": t.Ratio, "added": t.Added, "metadata": t.MetaDone,
+				"queue": t.Queue, "stalled": t.Stalled})
 		}
 		// A download that finished since last time: the file lists and the TV's Library should notice at once.
 		if done != s.torrentsDone {
@@ -241,6 +246,58 @@ func (s *server) torrents(w http.ResponseWriter, r *http.Request) error {
 			go s.tell("/internal/changed", nil)
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return nil
+
+	case "/api/torrents/queue":
+		var req struct {
+			ID     int
+			Action string
+			To     int // for "place": the place in the queue, from 0
+		}
+		if err := readJSON(r, &req, 64<<10); err != nil {
+			return err
+		}
+		if req.ID <= 0 {
+			return httpError{Code: http.StatusBadRequest, Msg: "That download doesn't exist."}
+		}
+		ids := []int{req.ID}
+		switch req.Action {
+		case "top", "up", "down", "bottom":
+			err = c.call("queue-move-"+req.Action, map[string]any{"ids": ids}, nil)
+		case "place":
+			if req.To < 0 {
+				return httpError{Code: http.StatusBadRequest, Msg: "That isn't a place in the queue."}
+			}
+			err = c.call("torrent-set", map[string]any{"ids": ids, "queuePosition": req.To}, nil)
+		case "pause":
+			err = c.call("torrent-stop", map[string]any{"ids": ids}, nil)
+		case "resume":
+			err = c.call("torrent-start", map[string]any{"ids": ids}, nil)
+		case "remove":
+			// Only one still on its way: a finished one is in the library, and taken away there.
+			var res struct {
+				Torrents []struct {
+					PercentDone float64 `json:"percentDone"`
+				} `json:"torrents"`
+			}
+			if err := c.call("torrent-get", map[string]any{"ids": ids, "fields": []string{"percentDone"}}, &res); err != nil {
+				return notRunning(err)
+			}
+			if len(res.Torrents) == 0 {
+				return httpError{Code: http.StatusNotFound, Msg: "That download isn't there any more."}
+			}
+			if res.Torrents[0].PercentDone >= 1 {
+				return httpError{Code: http.StatusBadRequest, Msg: "That one has finished: it's in the library."}
+			}
+			err = c.call("torrent-remove", map[string]any{"ids": ids, "delete-local-data": true}, nil)
+		default:
+			return httpError{Code: http.StatusBadRequest, Msg: "That can't be done to a download."}
+		}
+		if err != nil {
+			return notRunning(err)
+		}
+		log.Printf("[queue] download %d: %s %d", req.ID, req.Action, req.To)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return nil
 
 	case "/api/torrents/action":

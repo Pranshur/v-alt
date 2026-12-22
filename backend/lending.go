@@ -281,7 +281,10 @@ type macNow struct {
 // macQueue is the library's videos that need re-encoding (needsOf: an older Chromecast can't show their picture),
 // films before episodes; only those whose format is known (the rest are read in the background as the library is
 // listed). One waiting for the Pi's repackaging, or being repackaged, waits for that first: never both at once.
-func (s *server) macQueue() []string {
+//
+// In the order people arranged (the Queue screen); held ones only when all is asked for (the screen shows them).
+func (s *server) macQueue(all bool) []string {
+	plan, _ := convPlanDoc(s.cfg.state).Load()
 	skip := s.macSkipped()
 	pi := s.queued()
 	nightly := s.nightlyOn()
@@ -296,7 +299,7 @@ func (s *server) macQueue() []string {
 		if it.Kind != "video" || kind == "" || skip[it.Path] != "" || IsSample(it.Name, it.Size) {
 			continue
 		}
-		if it.Path == now || pi[it.Path].runs(nightly) {
+		if it.Path == now || pi[it.Path].runs(nightly) || (!all && plan.held(it.Path)) {
 			continue
 		}
 		st, err := s.root.Stat(it.Path)
@@ -314,7 +317,7 @@ func (s *server) macQueue() []string {
 	}
 	slices.Sort(films)
 	slices.Sort(episodes)
-	return append(films, episodes...)
+	return plan.arranged(append(films, episodes...))
 }
 
 func (s *server) macSkipped() map[string]string {
@@ -501,7 +504,7 @@ func (s *server) deviceName(id string) string {
 // The film handed out: the one this helper already has, while it keeps in touch; else the first waiting that no
 // other helper has.
 func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
-	q := s.macQueue()
+	q := s.macQueue(false)
 	room, _ := strconv.ParseInt(r.URL.Query().Get("room"), 10, 64) // a device's free space; not said: any
 	// How fast a phone fetches, converts and sends, and how long it has: a film it can't finish isn't given.
 	num := func(k string) float64 { v, _ := strconv.ParseFloat(r.URL.Query().Get(k), 64); return v }
@@ -567,7 +570,9 @@ func (s *server) forHelper(q []string, near bool) []string {
 		}
 		return cmp.Compare(size[a], size[b])
 	})
-	return out
+	// Ones people placed on the Queue screen go in their order, before the rest.
+	plan, _ := convPlanDoc(s.cfg.state).Load()
+	return plan.arranged(out)
 }
 
 // pace is how fast a device works, as it measured itself, and how long it may take (budget, seconds; 0: no limit):

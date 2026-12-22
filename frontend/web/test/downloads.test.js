@@ -39,3 +39,11 @@ test("time left in words", () => {
   assert.equal(timeLeft(90000), "more than a day left");
   assert.equal(timeLeft(8640000), "");
 });
+
+test("the download queue: the one downloading first, then by place; finished ones left out", async () => {
+  const { downloadQueue, moved } = await import("../src/helpers/logic.js");
+  const q = downloadQueue([t(1, "A", 0.2, { status: 3, queue: 2 }), t(2, "B", 0.5, { status: 4, queue: 1 }), t(3, "C", 0, { status: 0, queue: 0 }), t(4, "D", 1, { queue: 3 })]);
+  assert.deepEqual(q.map((x) => x.id), [2, 3, 1]);
+  assert.deepEqual(moved(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
+  assert.deepEqual(moved(["a", "b", "c"], 0, 9), ["b", "c", "a"]);
+});

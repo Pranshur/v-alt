@@ -72,14 +72,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Peers: past a few dozen, the Pi's one slow core spends more on bookkeeping than it gains in speed. The torrent
-	// app keeps the setting, so it only needs to land once per start; the app may still be starting, so it's tried
-	// for ten minutes.
+	// Peers: past a few dozen, the Pi's one slow core spends more on bookkeeping than it gains in speed. One download
+	// at a time, in the queue's order, so one finishes soon rather than all crawling; one nobody has shared for half
+	// an hour stops holding up the rest (it's tried again). The torrent app keeps the settings, so they only need to
+	// land once per start; the app may still be starting, so it's tried for ten minutes.
 	go func() {
 		for try := 1; try <= 20 && ctx.Err() == nil; try++ {
 			c, err := s.client()
 			if err == nil {
-				err = c.call("session-set", map[string]any{"peer-limit-global": 60, "peer-limit-per-torrent": 30}, nil)
+				err = c.call("session-set", map[string]any{"peer-limit-global": 60, "peer-limit-per-torrent": 30,
+					"download-queue-enabled": true, "download-queue-size": 1, "queue-stalled-enabled": true, "queue-stalled-minutes": 30}, nil)
 			}
 			if err == nil {
 				log.Printf("[main] torrent app's peer limits set (try %d)", try)
@@ -153,6 +155,7 @@ func (s *server) routes() http.Handler {
 	route("GET /api/torrents", "torrents", s.torrents)
 	route("POST /api/torrents/add", "torrents", s.torrents)
 	route("POST /api/torrents/action", "torrents", s.torrents)
+	route("POST /api/torrents/queue", "torrents", s.torrents)
 	route("POST /api/torrent-search/get", "torrents", s.torrents)
 	route("POST /internal/forget", "torrents", s.torrents) // V-alt, saying what went to the Trash
 	route("GET /api/sites", "search", s.search)

@@ -77,11 +77,12 @@
   const each = (g, action, extra = {}) => Promise.all(g.list.map((t) => post("api/torrents/action", { id: t.id, action, ...extra }))).then(checkDownloads).catch(failed);
   function downloadMenu(g, name) {
     const pct = `${Math.floor(g.progress * 100)}%`;
-    if (!mine) return toast(`${name}: ${pct} · ${statusOf(g)}`);
+    if (!mine) return navigate("#/queue");
     const other = g.kind === "tv" ? "movie" : "tv";
     openLayer("sheet", {
       title: `${name} · ${pct}${g.speed ? ` · ${bytes(g.speed)}/s` : ""}`,
       items: [
+        { icon: "queue", label: "Queue", run: () => navigate("#/queue") },
         { icon: g.paused ? "resume" : "pause", label: g.paused ? "Resume" : "Pause", run: () => each(g, g.paused ? "resume" : "pause") },
         ...(g.list.some((t) => t.programs?.length) ? [{ icon: "trash", label: "Remove program files", danger: true, run: () => each(g, "remove-programs") }] : []),
         { icon: "move", label: other === "tv" ? "Move to TV Shows" : "Move to Movies", run: () => each(g, "move", { kind: other }).then(() => toast(`Moved to ${other === "tv" ? "TV Shows" : "Movies"}`)) },
@@ -260,7 +261,7 @@
     <Empty glyph="video" title="Nothing here yet" text="Find something in Discover, or search for it. It shows up here and on the TV once it's downloaded." />
   {/if}
   {#if coming.length}
-    <h2 class="lib-row-title">Downloading</h2>
+    <h2 class="lib-row-title lib-row-link"><button onclick={() => navigate("#/queue")}>Downloading <span>Queue</span><Icon name="next" /></button></h2>
     <div class="lib-rail">
     {#each coming as g (g.key)}
       {@const info = infos[g.key]}

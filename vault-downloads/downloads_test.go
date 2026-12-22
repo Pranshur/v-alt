@@ -67,6 +67,27 @@ func TestDownloads(t *testing.T) {
 	if last["method"] != "torrent-set-location" || args["move"] != true || !strings.HasSuffix(args["location"].(string), "/.nas_tvshows") {
 		t.Errorf("move call: %v", last)
 	}
+	// The queue: moving one asks the torrent app to move it; a place sets its position; one still downloading is
+	// taken off with its part-files; nothing else can be done through it.
+	for body, want := range map[string]string{
+		`{"id":1,"action":"top"}`:          "queue-move-top map[ids:[1]]",
+		`{"id":1,"action":"down"}`:         "queue-move-down map[ids:[1]]",
+		`{"id":1,"action":"place","to":2}`: "torrent-set map[ids:[1] queuePosition:2]",
+		`{"id":1,"action":"remove"}`:       "torrent-remove map[delete-local-data:true ids:[1]]",
+	} {
+		if w := post(h, "/api/torrents/queue", body); w.Code != 200 {
+			t.Fatalf("queue %s: %d %s", body, w.Code, w.Body.String())
+		}
+		last := (*calls)[len(*calls)-1]
+		if got := fmt.Sprint(last["method"], " ", last["arguments"]); got != want {
+			t.Errorf("queue %s: %s, want %s", body, got, want)
+		}
+	}
+	for _, bad := range []string{`{"id":1,"action":"delete"}`, `{"id":1,"action":"move","kind":"tv"}`, `{"id":1,"action":"place","to":-1}`, `{"action":"top"}`} {
+		if w := post(h, "/api/torrents/queue", bad); w.Code == 200 {
+			t.Errorf("queue accepted %s", bad)
+		}
+	}
 }
 
 // Programs in a film download are skipped before they download; ones already on the drive can be removed alone.
