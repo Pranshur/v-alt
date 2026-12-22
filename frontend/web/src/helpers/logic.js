@@ -92,7 +92,7 @@ function animeNumber(name, flat) {
 export function describe(name, site = "") {
   // Adverts in front of the title, as in the library: "www.site.org - Film (2026)" or "[GRP] Film".
   const bare = name.replace(/^\s*(?:\[[^\]]*\]\s*|www\.[^\s_]+\s*(?:[-–:|]\s*)?)+/i, "");
-  const flat = (bare.trim() ? bare : name).replace(/[._]+/g, " ");
+  const flat = (bare.trim() ? bare : name).replace(/[._+]+/g, " ");
   const res = RESOLUTIONS.find(([re]) => re.test(flat));
   // Cam and friends are checked first: "HDCAM 1080p WEB" is still a cam.
   const src = SOURCES.slice(-4).find(([re]) => re.test(flat)) || SOURCES.find(([re]) => re.test(flat));
@@ -185,8 +185,11 @@ export async function lookUp(g, key) {
   if (found.has(id)) return found.get(id);
   const p = (async () => {
     const tries = g.kind === "tv" ? [["tv", ""]] : g.year ? [["movie", g.year], ["movie", ""]] : [["movie", ""], ["tv", ""]];
-    for (const [kind, year] of tries) {
-      const d = await tmdb(`search/${kind}`, { query: g.title, include_adult: "false", year }, { key });
+    // The film database's search misses "The Princess And The Popstar" for "The Princess & the Popstar": an
+    // "and" in a name is tried as "&" too.
+    const names = /\band\b/i.test(g.title) ? [g.title, g.title.replace(/\band\b/gi, "&")] : [g.title];
+    for (const [kind, year, query] of names.flatMap((q) => tries.map(([k, y]) => [k, y, q]))) {
+      const d = await tmdb(`search/${kind}`, { query, include_adult: "false", year }, { key });
       const hit = (d?.results || []).find((x) => close(g.title, x.title || x.name) || close(g.title, x.original_title || x.original_name || ""));
       if (hit) {
         return {
@@ -205,8 +208,9 @@ export async function lookUp(g, key) {
 // Names match when one contains the other once punctuation is gone: "Sunfox" and "Sun-Fox: No Way Back" don't,
 // "Sun Fox No Way Back" and "Sun-Fox: No Way Back" do. The shorter must be more than one word, or a release
 // that merely starts with one ("June Lovejoy – Night Blade …") would be the film "June".
+// "&" and "and" are the same word: "The Princess And The Popstar" is "The Princess & the Popstar".
 function close(a, b) {
-  const x = norm(a), y = norm(b);
+  const x = norm(a.replace(/&/g, " and ")), y = norm(b.replace(/&/g, " and "));
   if (!x || !y) return false;
   const long = (s) => s.length >= 4 && s.includes(" ");
   return x === y || (long(x) && y.startsWith(x + " ")) || (long(y) && x.startsWith(y + " "));
