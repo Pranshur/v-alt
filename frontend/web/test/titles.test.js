@@ -27,3 +27,13 @@ test("a search finds titles by any of its words, words kept apart", async () => 
   assert.equal(searchedFor("ashfall 66", "Ashfall"), true);
   assert.equal(searchedFor("12", "Anything"), true);
 });
+
+test("one film however the sites spell it", async () => {
+  const { sameName } = await import("../src/helpers/logic.js");
+  const one = sameName("Lantern Bay: The Keeper & the Tide");
+  for (const s of ["Lantern Bay The Keeper And The Tide", "Lantern Bay The Keeper the Tide", "Lantern Bay The Keeper &amp; the Tide", "Lantern Bay The Keeper amp The Tide"]) assert.equal(sameName(s), one, s);
+  assert.equal(sameName("Orbit&#039;s Edge"), sameName("Orbit's Edge"));
+  assert.equal(sameName("Orbit 039 s Edge"), sameName("Orbit's Edge"));
+  assert.equal(sameName("Orbit\\'s Edge"), sameName("Orbit's Edge"));
+  assert.notEqual(sameName("Orbit's Edge 2"), sameName("Orbit's Edge"));
+});

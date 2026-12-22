@@ -1,5 +1,5 @@
 import { get, post, app as bridge, appCan, fromApp, failed, toast, playInApp, every, poll, openViewer, playInVLC, inApp, openLayer } from "./state.svelte.js";
-import { image as img, tmdb, describe, groupReleases, isAnime, norm, qualitiesOf, suggestedQuality, lookUp, image, tmdbKey } from "./logic.js";
+import { image as img, tmdb, describe, groupReleases, summarise, sameName, isAnime, norm, qualitiesOf, suggestedQuality, lookUp, image, tmdbKey } from "./logic.js";
 
 // ---- moviemode ----
 
@@ -136,19 +136,24 @@ export async function findReleases(q, kind, also = [], scope = "general", onSome
   return [...byTorrent.values()];
 }
 
-// findTitle runs the usual search for one film or series someone searched for, and keeps the releases that are it:
-// the same name (and a film's year), the most shared group of them. null when there are none yet.
-// onSome, if given, hears the best group so far as sites answer (at most a few times a second).
+// findTitle runs the usual search for one film or series someone searched for, and keeps every release that is it:
+// the same name however a site spells it, and a film's year give or take one (discs often carry the year after),
+// or none. All of them, as one group: the sites' many spellings of one film are one film. null when there are none.
+// onSome, if given, hears the group so far as sites answer (at most a few times a second).
 export async function findTitle(item, anime = false, onSome = null) {
   const film = item.kind === "movie";
-  const want = norm(item.title);
+  const want = sameName(item.title);
   const described = new Map();
-  const pick = (results) => groupReleases(results.map((r) => {
-    const k = r.hash || r.link;
-    if (!described.has(k)) described.set(k, describe(r.title, r.via));
-    return { r, d: described.get(k) };
-  })).filter((g) => g.kind === item.kind && norm(g.title) === want && (!film || !g.year || !item.year || g.year === item.year))
-    .sort((a, b) => b.count - a.count)[0] || null;
+  const pick = (results) => {
+    const hits = groupReleases(results.map((r) => {
+      const k = r.hash || r.link;
+      if (!described.has(k)) described.set(k, describe(r.title, r.via));
+      return { r, d: described.get(k) };
+    })).filter((g) => g.kind === item.kind && sameName(g.title) === want && (!film || !g.year || !item.year || Math.abs(g.year - item.year) <= 1))
+      .sort((a, b) => b.count - a.count);
+    if (!hits.length) return null;
+    return summarise({ ...hits[0], versions: hits.flatMap((g) => g.versions) });
+  };
   let last = 0, timer;
   const some = onSome && ((results) => {
     clearTimeout(timer);
@@ -207,6 +212,27 @@ export function availability(item, anime = false) {
     .catch(() => { if (!a.group) a.state = "failed"; })
     .finally(() => { a.more = false; a.at = Date.now(); });
   return a;
+}
+
+// A series' season, looked for on its own ("Show S08", "Show Season 8"): the show's name alone matches so much that
+// each site's first hundred results hold only a few of any one season. Once per season; what's found joins the group.
+export function lookSeason(a, item, season, anime = false) {
+  if (!a || !(season > 0)) return;
+  a.seasons ??= {};
+  if (a.seasons[season]) return;
+  a.seasons[season] = true;
+  const plain = item.title.replace(/[:!?'’.,]/g, " ").replace(/\s+/g, " ").trim();
+  const want = sameName(item.title);
+  findReleases(`${plain} S${String(season).padStart(2, "0")}`, "tv", [`${plain} Season ${season}`], anime || item.anime ? "anime" : "general")
+    .then((results) => {
+      const mine = groupReleases(results.map((r) => ({ r, d: describe(r.title, r.via) }))).filter((g) => g.kind === "tv" && sameName(g.title) === want);
+      const had = new Set((a.group?.versions || []).map((v) => v.r.hash || v.r.link));
+      const fresh = mine.flatMap((g) => g.versions).filter((v) => !had.has(v.r.hash || v.r.link));
+      if (!fresh.length) return;
+      a.group = summarise({ ...(a.group || mine[0]), versions: [...(a.group?.versions || []), ...fresh] });
+      a.state = "ready";
+    })
+    .catch(() => { a.seasons[season] = false; });
 }
 
 // The qualities people choose between, best first; "Other" (unstated) is never chosen on purpose.

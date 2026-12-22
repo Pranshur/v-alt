@@ -17,7 +17,7 @@
   import TvGet from "./TvGet.svelte";
   import TvQueue from "./TvQueue.svelte";
   import { post, ui } from "../../helpers/state.svelte.js";
-  import { QUALITIES, availability, bySeason, pickAt, qualityName } from "../../helpers/media.svelte.js";
+  import { QUALITIES, availability, bySeason, lookSeason, pickAt, qualityName } from "../../helpers/media.svelte.js";
   import { resName } from "../../helpers/logic.js";
   import { bytes } from "../../helpers/logic.js";
   import { describe, norm } from "../../helpers/logic.js";
@@ -320,6 +320,11 @@
     const info = getInfo, go = getsHere && (page.ext || missingHere);
     if (!go) { if (!getsHere) avail = null; return; }
     untrack(() => { avail = availability(info); });
+  });
+  // A series: the season on screen is also looked for by itself, where most of its downloads are found.
+  $effect(() => {
+    const a = avail, s = season, info = getInfo;
+    if (a && info && page?.kind === "tv" && s > 0) untrack(() => lookSeason(a, { ...info, title: info.title || page.title }, s));
   });
   let quality = $state(localStorage.getItem("valt-tv-quality") || "1080p");
   const qualitiesHere = $derived(avail?.group ? QUALITIES.filter((r) => avail.group.versions.some((v) => v.d.res === r)) : []);
