@@ -1,6 +1,6 @@
 <script>
   // V-alt on a TV, laid out as a TV app: a short menu across the top (where you are, lit), V-alt on the left and
-  // the time on the right; below it the part chosen. Search, Home and Films & Series are the cinematic Media screens;
+  // the time on the right; below it the part chosen. Search, Home, Films and Series are the cinematic Media screens;
   // Photos is the gallery as rows of months; House and NAS are made for the TV too (the NAS a board to read; changing it is the phone's). Up from the top of a screen
   // reaches the menu; Back does too. Sizes and the look of where the remote is are tv.css's, for every TV screen.
   import { onMount, tick } from "svelte";
@@ -19,7 +19,8 @@
   const ITEMS = [
     { id: "search", label: "Search", icon: "search", media: "search" },
     { id: "media", label: "Home", media: "all" },
-    { id: "library", label: "Films & Series", media: "library" },
+    { id: "films", label: "Films", media: "movie" },
+    { id: "series", label: "Series", media: "tv" },
     { id: "photos", label: "Photos", photos: true },
     { id: "home", label: "House", house: true, owner: true, gap: true },
     { id: "nas", label: "NAS", nas: true, owner: true },

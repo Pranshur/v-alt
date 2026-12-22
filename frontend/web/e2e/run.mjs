@@ -217,7 +217,7 @@ ws.onmessage = (m) => {
 // A stand-in film database, so the library has posters and backdrops to look at: answers for the films and series
 // the tests use, and pictures drawn on the spot.
 const FAKE_TMDB = {
-  "orbit part two": { id: 900001, title: "Orbit Part Two", release_date: "2024-02-27", vote_average: 8.2, overview: "A courier on a slow ship to the outer moons finds the cargo she carries is still awake.", poster_path: "/orbit-p.svg", backdrop_path: "/orbit-b.svg" },
+  "orbit part two": { id: 900001, genre_ids: [878], title: "Orbit Part Two", release_date: "2024-02-27", vote_average: 8.2, overview: "A courier on a slow ship to the outer moons finds the cargo she carries is still awake.", poster_path: "/orbit-p.svg", backdrop_path: "/orbit-b.svg" },
   "fake anime": { id: 999, name: "Fake Anime", original_language: "ja", genre_ids: [16], first_air_date: "2020-04-01", vote_average: 8.6, overview: "A stand-in anime.", poster_path: "/anime-p.svg", backdrop_path: "/anime-b.svg" },
   "fake western": { id: 998, media_type: "tv", name: "Fake Western", first_air_date: "2022-01-01", vote_average: 8.1, overview: "A stand-in series that isn't anime.", poster_path: "/western-p.svg", backdrop_path: "/western-b.svg" },
   "fake derry": { id: 1, name: "Fake Derry", first_air_date: "2025-10-26", vote_average: 7.5, overview: "A stand-in series.", poster_path: "/derry-p.svg", backdrop_path: "/derry-b.svg" },
@@ -1802,7 +1802,7 @@ console.log("\n-- TV --");
 await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.search.includes("tv")) window.VaultApp = { tv: () => true, version: () => 99, play: (j) => { (window.__played = window.__played || []).push(JSON.parse(j).path); window.__tvStart = JSON.parse(j).start; }, castNow: () => "null" };` });
 await cdp("Page.navigate", { url: BASE + "?tv" });
 await until(`!!document.querySelector(".tv-hero h1")?.textContent`, "TV home with its card");
-check(await ev(`[...document.querySelectorAll(".tv-pill")].map((p)=>p.getAttribute("aria-label")).join(",")==="Search,Home,Films & Series,Photos,House,NAS" && getComputedStyle(document.querySelector(".nav")).display==="none"`), "on a TV: a short menu across the top, and no phone tab bar");
+check(await ev(`[...document.querySelectorAll(".tv-pill")].map((p)=>p.getAttribute("aria-label")).join(",")==="Search,Home,Films,Series,Photos,House,NAS" && getComputedStyle(document.querySelector(".nav")).display==="none"`), "on a TV: a short menu across the top, and no phone tab bar");
 check(await ev(`!!document.querySelector(".tv-hero h1")?.textContent && !!document.querySelector(".tv-row")`), "the title in focus as a big card, with rows of tiles below");
 const tvKey = async (key, code) => { for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code }); await sleep(300); };
 await tvKey("ArrowDown", 40);
@@ -1810,8 +1810,8 @@ check(await ev(`!!document.querySelector(".tv-row.active .tv-card.tv-focus") && 
 await tvKey("ArrowUp", 38); await tvKey("ArrowUp", 38);
 check(await ev(`document.documentElement.dataset.tvFocus==="bar" && !!document.querySelector(".tv-pill.on")`), "up from the card reaches the menu");
 await tvKey("ArrowRight", 39); await tvKey("ArrowDown", 40); await sleep(500);
-check(await ev(`document.querySelector(".tv-pill.here")?.getAttribute("aria-label")==="Films & Series" && document.documentElement.dataset.tvFocus==="media"`), "the menu opens Films & Series");
-await tvKey("ArrowDown", 40); await tvKey("Enter", 13); await sleep(600);
+check(await ev(`document.querySelector(".tv-pill.here")?.getAttribute("aria-label")==="Films" && document.documentElement.dataset.tvFocus==="media"`), "the menu opens Films");
+await tvKey("ArrowDown", 40); await tvKey("ArrowDown", 40); await tvKey("Enter", 13); await sleep(600);
 check(await ev(`!!document.querySelector(".tv-title") || (window.__played||[]).length>0`), "OK on a tile opens the title (or plays what's under way)");
 // Search: Left from Home in the menu; typing finds what's on the NAS by name.
 await ev(`window.vaultBack()`); await sleep(300); await ev(`window.vaultBack()`); await sleep(300);
@@ -1835,6 +1835,38 @@ const tvMenu = async (label) => {
   for (let n = 0; n < at; n++) await tvKey("ArrowRight", 39);
   await tvKey("ArrowDown", 40); await sleep(800);
 };
+const tvShot = async (n) => {
+  const w = await ev("innerWidth"), h = await ev("innerHeight");
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }); await sleep(700);
+  writeFileSync(join(shots, n + ".png"), Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+};
+// Genres, as other streaming apps have them: a row of them on Home, each opening its own page (what's on the NAS
+// in it first); on Films and Series, chips along the top narrow the rows to one.
+await tvMenu("Home");
+for (let n = 0; n < 12 && !(await ev(`!!document.querySelector(".tv-row.active.k-genre")`)); n++) await tvKey("ArrowDown", 40);
+check(await ev(`[...document.querySelectorAll(".tv-row.k-genre .tv-genre")].length>=8 && !!document.querySelector(".tv-genre.tv-focus")`), "Home has a row of genres", await ev(`[...document.querySelectorAll(".tv-row h2")].map((h)=>h.textContent).join("|")`));
+for (let n = 0; n < 6; n++) await tvKey("ArrowRight", 39);
+await sleep(400); await tvShot("94-tv-genres-row");
+check(await ev(`document.querySelector(".tv-genre.tv-focus")?.textContent.trim()==="Sci-Fi" && document.querySelector(".tv-hero h1")?.textContent==="Sci-Fi"`), "the genre in focus shows big above the rows");
+await tvKey("Enter", 13);
+await until(`[...document.querySelectorAll(".tv-row h2")].some((h)=>h.textContent==="On your NAS") && [...document.querySelectorAll(".tv-row")].some((r)=>/Orbit/.test(r.textContent))`, "a genre's page with the NAS's titles in it", 5000).catch(() => {});
+check(await ev(`[...document.querySelectorAll(".tv-row h2")].map((h)=>h.textContent).join(",")==="On your NAS,Popular" && !document.querySelector(".tv-row.k-chips h2") && [...document.querySelectorAll(".tv-row.k-chips .tv-chip")].map((c)=>c.textContent).join(",")==="Films,Series"`), "OK opens the genre: Films and Series tabs, the NAS's titles in it, then popular and top rated", await ev(`[...document.querySelectorAll(".tv-row h2")].map((h)=>h.textContent).join(",")`));
+check(await ev(`[...document.querySelectorAll(".tv-row")].find((r)=>r.querySelector("h2")?.textContent==="On your NAS")?.textContent.includes("Orbit Part Two")`), "the NAS's film in that genre is on its page");
+await sleep(400); await tvShot("95-tv-genre-page");
+await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(400);
+check(await ev(`document.querySelector(".tv-chip.on")?.textContent==="Series" && document.querySelector(".tv-hero .tv-meta")?.textContent==="Series"`), "the Series tab switches the page to series");
+await ev(`window.vaultBack()`); await sleep(400);
+check(await ev(`document.querySelector(".tv-genre.tv-focus")?.textContent.trim()==="Sci-Fi" && !![...document.querySelectorAll(".tv-row h2")].find((h)=>h.textContent==="Top 10 this week")`), "Back returns to Home, on the same genre");
+await tvMenu("Films");
+await tvKey("ArrowDown", 40);
+check(await ev(`!!document.querySelector(".tv-row.active.k-chips .tv-chip.on.tv-focus") && document.querySelector(".tv-chip.on").textContent==="All"`), "Films has genre chips along the top, on All");
+for (let n = 0; n < 7; n++) await tvKey("ArrowRight", 39);
+await tvKey("Enter", 13); await sleep(600);
+check(await ev(`document.querySelector(".tv-chip.on")?.textContent==="Sci-Fi" && [...document.querySelectorAll(".tv-row h2")].map((h)=>h.textContent).join(",")==="Genres,On your NAS,Popular"`), "a chip narrows Films to that genre", await ev(`[...document.querySelectorAll(".tv-row h2")].map((h)=>h.textContent).join(",")`));
+await sleep(300); await tvShot("96-tv-films-genre");
+await tvMenu("Series"); await tvKey("ArrowDown", 40);
+check(await ev(`!!document.querySelector(".tv-row.active.k-chips") && ![...document.querySelectorAll(".tv-chip")].some((c)=>c.textContent==="Thriller")`), "Series has only the genres series have");
 // Get, with the remote alone, on the title's own page: what can come is found as the page opens.
 const tvSearch = async (text) => {
   await tvMenu("Search");

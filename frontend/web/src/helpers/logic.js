@@ -201,7 +201,7 @@ export async function lookUp(g, key) {
       if (hit) {
         return {
           id: `${kind}:${hit.id}`, kind, title: hit.title || hit.name, year: (hit.release_date || hit.first_air_date || "").slice(0, 4),
-          overview: hit.overview || "", rating: hit.vote_average || 0, anime: isAnime(hit),
+          overview: hit.overview || "", rating: hit.vote_average || 0, anime: isAnime(hit), genres: hit.genre_ids || [],
           poster: image("w342", hit.poster_path), backdrop: image("w1280", hit.backdrop_path),
         };
       }
