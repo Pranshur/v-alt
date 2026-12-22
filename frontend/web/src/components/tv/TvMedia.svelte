@@ -408,10 +408,15 @@
     if (each.length < 2) return null;
     return { each, size: each.reduce((n, c) => n + (c.pick.r.size || 0), 0), label: `Get ${each.length} episodes` };
   });
+  // A season's download, or an episode's: its downloads shown first (TvGet), by quality with their sizes.
+  function choose(list, label, key) {
+    if (!list?.length) return;
+    getting = { ...getInfo, kind: "tv", title: getInfo.title || page.title, versions: list, label, key };
+  }
   function getSeason() {
     const g = seasonGet;
     if (!g) return;
-    if (g.pack) take(g.pack, `s${season}`);
+    if (g.pack) choose(releases.get(season)?.packs, `Season ${season}`, `s${season}`);
     else for (const c of g.each) take(c.pick, `s${season}e${c.n}`);
   }
   // A title that's arrived: its page becomes the one on the NAS, to play.
@@ -580,7 +585,7 @@
     else if (part === 2) {
       const c = epCards[spot];
       if (c?.it) play(page, c.it);
-      else if (c?.pick && !c.dl && !c.taken && getsHere) take(c.pick, `s${c.s}e${c.n}`);
+      else if (c?.pick && !c.dl && !c.taken && getsHere) choose(releases?.get(c.s)?.eps.get(c.n), `Season ${c.s} · Episode ${c.n}`, `s${c.s}e${c.n}`);
     }
     else if (part === 3 && similar[spot]) openTitle(similar[spot]);
     scrollRow();
@@ -836,7 +841,7 @@
     </div>
   {/if}
   {#if queueing}<TvQueue bind:this={queuer} onClose={() => (queueing = false)} />{/if}
-  {#if getting}<TvGet bind:this={getter} item={getting} anime={!!more?.anime} onClose={() => (getting = null)} onStarted={() => { if (getting?.kind === "movie" && page?.kind === "movie") taken.film = "started"; checkDownloads(); }} />{/if}
+  {#if getting}<TvGet bind:this={getter} item={getting} versions={getting.versions} label={getting.label} anime={!!more?.anime} onClose={() => (getting = null)} onStarted={() => { if (getting?.key) taken[getting.key] = "started"; else if (getting?.kind === "movie" && page?.kind === "movie") taken.film = "started"; checkDownloads(); }} />{/if}
 </div>
 
 <style>
