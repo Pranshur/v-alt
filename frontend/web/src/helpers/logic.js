@@ -149,12 +149,19 @@ export function searchedFor(query, ...names) {
   return wanted.some((w) => have.some((h) => h.startsWith(w)));
 }
 
-// One title per film (name and year) or series (name), from releases already described ({ r, d }). A release
+// A name as the sites spell it, made comparable: web leftovers decoded ("Ender&#039;s", "Ender 039 s", "&amp;"),
+// "&" and "and" left out (sites write either, or drop it), apostrophes dropped. "The Princess And The Popstar",
+// "The Princess & the Popstar" and "The Princess the Popstar" are one.
+export const sameName = (t) => norm(String(t)
+  .replace(/&(?:#0*39|#8217|rsquo|lsquo|acute|apos);?|\b0?39\b|['’`´\\]/gi, "")
+  .replace(/&amp;?|\bamp\b|&|\band\b/gi, " "));
+
+// One title per film (name and year) or series (name, as sameName reads it), from releases already described ({ r, d }). A release
 // without a year joins the same name's film.
 export function groupReleases(parsed) {
   const groups = new Map();
   for (const v of parsed) {
-    const base = norm(v.d.title);
+    const base = sameName(v.d.title);
     if (!base) continue;
     const key = v.d.series ? "tv:" + base : "movie:" + base + ":" + (v.d.year || "");
     if (!groups.has(key)) groups.set(key, { key, kind: v.d.series ? "tv" : "movie", title: v.d.title, year: v.d.series ? "" : v.d.year || "", versions: [] });
@@ -163,7 +170,7 @@ export function groupReleases(parsed) {
   // Fold year-less films into the one dated film of the same name.
   for (const [key, g] of groups) {
     if (g.kind !== "movie" || g.year) continue;
-    const dated = [...groups.values()].filter((o) => o !== g && o.kind === "movie" && o.year && norm(o.title) === norm(g.title));
+    const dated = [...groups.values()].filter((o) => o !== g && o.kind === "movie" && o.year && sameName(o.title) === sameName(g.title));
     if (dated.length === 1) { dated[0].versions.push(...g.versions); groups.delete(key); }
   }
   return [...groups.values()].map(summarise);
