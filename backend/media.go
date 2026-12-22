@@ -1490,9 +1490,10 @@ var (
 
 func (s *server) everywhereNext(ctx context.Context) bool {
 	q := s.queued()
+	plan, _ := convPlanDoc(s.cfg.state).Load()
 	nightly := s.nightlyOn() && s.work.Night()
-	for _, p := range queueOrder(q) {
-		if !q[p].runs(nightly) {
+	for _, p := range queueOrder(q, plan) {
+		if !q[p].runs(nightly) || plan.held(p) {
 			continue
 		}
 		keep := 0
@@ -1560,7 +1561,7 @@ func readPos(pid int, file string) int64 {
 }
 
 // queueOrder is the order videos are converted in: those asked for by hand first, then the nightly ones, each by name.
-func queueOrder(q map[string]asked) []string {
+func queueOrder(q map[string]asked, plan convPlan) []string {
 	var hand, night []string
 	for p, a := range q {
 		switch a {
@@ -1572,7 +1573,163 @@ func queueOrder(q map[string]asked) []string {
 	}
 	sort.Strings(hand)
 	sort.Strings(night)
-	return append(hand, night...)
+	return plan.arranged(append(hand, night...))
+}
+
+// The conversion queue as people arranged it on the Queue screen (everyone with media may): everywhere.json says
+// what's asked for, the library what phones may take; this says in which order, and which are held.
+const convPlanFile = "convert-order.json"
+
+type convPlan struct {
+	Order  []string `json:"order"`
+	Paused []string `json:"paused"`
+}
+
+func convPlanDoc(state string) Doc[convPlan] {
+	return Doc[convPlan]{Path: filepath.Join(state, convPlanFile), Perm: 0o644}
+}
+
+// arranged puts the paths people placed first, in their order; the rest follow as they were.
+func (plan convPlan) arranged(paths []string) []string {
+	at := map[string]int{}
+	for i, p := range plan.Order {
+		at[p] = i
+	}
+	out := slices.Clone(paths)
+	slices.SortStableFunc(out, func(a, b string) int {
+		ia, oka := at[a]
+		ib, okb := at[b]
+		switch {
+		case oka && okb:
+			return ia - ib
+		case oka:
+			return -1
+		case okb:
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+func (plan convPlan) held(p string) bool { return slices.Contains(plan.Paused, p) }
+
+// convQueue is the whole conversion queue as the Queue screen shows it, in order: the NAS's (asked for, by hand or
+// nightly) and the phones' (films whose picture needs making again), each saying which, and whether it's held.
+func (s *server) convQueue() (items []map[string]any, plan convPlan) {
+	dir := s.ownerState()
+	plan, _ = convPlanDoc(dir).Load()
+	q, _ := everywhereDoc(dir).Load()
+	where := map[string]string{}
+	var all []string
+	for _, p := range queueOrder(q, convPlan{}) {
+		where[p] = "nas"
+		all = append(all, p)
+	}
+	if !s.cfg.member && len(s.lentDevices()) > 0 {
+		for _, p := range s.macQueue(true) {
+			if where[p] == "" {
+				where[p] = "phone"
+				all = append(all, p)
+			}
+		}
+	}
+	for _, p := range plan.arranged(all) {
+		items = append(items, map[string]any{"path": p, "where": where[p], "how": string(q[p]), "paused": plan.held(p)})
+	}
+	return items, plan
+}
+
+// handleConvQueue is the conversion queue, and what's being converted now (on the NAS and on phones).
+func (s *server) handleConvQueue(w http.ResponseWriter, r *http.Request) error {
+	items, _ := s.convQueue()
+	if items == nil {
+		items = []map[string]any{}
+	}
+	st := s.everywhereStatus()
+	WriteJSON(w, map[string]any{"items": items, "now": st["now"], "helpers": st["helpers"], "wait": st["wait"]})
+	return nil
+}
+
+// handleConvQueueChange moves one in the conversion queue (top, up, down, or to a place), holds it or lets it go
+// on, or takes it off the queue (the film stays; a phone won't be given it again). One being converted on the NAS
+// that's held or taken off stops; it's picked up again from where the queue says.
+func (s *server) handleConvQueueChange(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Path   string
+		Action string
+		To     int
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	items, _ := s.convQueue()
+	i := slices.IndexFunc(items, func(it map[string]any) bool { return it["path"] == req.Path })
+	if i < 0 {
+		return httpError{Code: http.StatusNotFound, Msg: "That isn't in the queue any more."}
+	}
+	order := make([]string, len(items))
+	for k, it := range items {
+		order[k] = it["path"].(string)
+	}
+	to := -1
+	switch req.Action {
+	case "top":
+		to = 0
+	case "up":
+		to = max(i-1, 0)
+	case "down":
+		to = min(i+1, len(order)-1)
+	case "bottom":
+		to = len(order) - 1
+	case "place":
+		to = min(max(req.To, 0), len(order)-1)
+	case "pause", "resume", "remove":
+	default:
+		return httpError{Code: http.StatusBadRequest, Msg: "That can't be done in the queue."}
+	}
+	stop := false
+	err := convPlanDoc(s.cfg.state).Update(func(plan *convPlan) error {
+		if to >= 0 {
+			order = slices.Delete(order, i, i+1)
+			order = slices.Insert(order, to, req.Path)
+			plan.Order = order
+		}
+		switch req.Action {
+		case "pause":
+			if !plan.held(req.Path) {
+				plan.Paused = append(plan.Paused, req.Path)
+			}
+			stop = true
+		case "resume":
+			plan.Paused = slices.DeleteFunc(plan.Paused, func(p string) bool { return p == req.Path })
+		case "remove":
+			plan.Paused = slices.DeleteFunc(plan.Paused, func(p string) bool { return p == req.Path })
+			plan.Order = slices.DeleteFunc(plan.Order, func(p string) bool { return p == req.Path })
+			stop = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if req.Action == "remove" {
+		if items[i]["where"] == "nas" {
+			s.changeQueue(func(m map[string]asked) { delete(m, req.Path) })
+		} else {
+			s.skipFilm(req.Path, "Taken off the queue")
+		}
+	}
+	if stop {
+		nightlyMu.Lock()
+		if nightlyPath == req.Path && nightlyStop != nil {
+			nightlyStop()
+		}
+		nightlyMu.Unlock()
+	}
+	log.Printf("[queue] conversion %s: %s %d", req.Path, req.Action, to)
+	WriteJSON(w, map[string]any{"ok": true})
+	return nil
 }
 
 // What's being converted this minute, for anyone looking (the owner's Vault and each person's), kept in a small file
@@ -1664,8 +1821,9 @@ func (s *server) everywhereStatus() map[string]any {
 			now = &n
 		}
 	}
+	plan, _ := convPlanDoc(dir).Load()
 	queue := []map[string]string{}
-	for _, p := range queueOrder(q) {
+	for _, p := range queueOrder(q, plan) {
 		if now != nil && p == now.Path {
 			continue
 		}
@@ -1699,7 +1857,7 @@ func (s *server) everywhereStatus() map[string]any {
 	out["helpers"] = helpers
 	// What waits for a helper, so its badge says Queued: only while there's a helper to do it.
 	if !s.cfg.member && len(s.lentDevices()) > 0 {
-		out["helperQueue"] = s.macQueue()
+		out["helperQueue"] = s.macQueue(false)
 	}
 	return out
 }

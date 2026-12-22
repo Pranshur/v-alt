@@ -120,6 +120,7 @@ writeFileSync(join(state, "search.json"), JSON.stringify({ url: "http://127.0.0.
 
 // A stand-in for the torrent app: one finished film and one series still downloading.
 const torrentAdds = [];
+const queueCalls = []; // the queue as the Queue screens arrange it
 const fakeTorrents = [
   { id: 1, hashString: "f1", name: "Some Film 2024 1080p", files: [{ name: "Some Film 2024 1080p/Some.Film.2024.1080p.mkv", length: 2e9 }, { name: "Some Film 2024 1080p/Codec.exe", length: 1e5 }], fileStats: [{ wanted: true }, { wanted: true }], status: 6, percentDone: 1, downloadDir: join(root, ".nas_movies"), totalSize: 2e9, sizeWhenDone: 2e9, addedDate: 2, uploadRatio: 0.4, metadataPercentComplete: 1 },
   { id: 2, hashString: "s1", name: "Some Show S01E01", status: 4, percentDone: 0.4, downloadDir: join(root, ".nas_tvshows"), totalSize: 5e8, sizeWhenDone: 5e8, addedDate: 1, rateDownload: 2e5, eta: 300, peersConnected: 4, metadataPercentComplete: 1 },
@@ -131,6 +132,7 @@ const transmission = createServer((req, res) => {
   req.on("end", () => {
     const { method, arguments: a } = JSON.parse(body);
     if (method === "torrent-add") torrentAdds.push(a);
+    if (method.startsWith("queue-move") || (method === "torrent-set" && "queuePosition" in a) || method === "torrent-stop") queueCalls.push({ method, ...a });
     if (method === "torrent-set-location") for (const t of fakeTorrents) if (a.ids.includes(t.id)) t.downloadDir = a.location;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ result: "success", arguments: method === "torrent-get" ? { torrents: fakeTorrents } : {} }));
@@ -876,10 +878,26 @@ await until(`![...document.querySelectorAll(".coming")].some((c)=>/Some Film/.te
 await clickText('[aria-label="What to show"] button', "Series"); await title("Media");
 await until(`document.querySelectorAll(".coming").length===2`, "both in TV Shows");
 check(true, "a download moves from Movies to TV Shows, and shows there");
+// The Queue: the one downloading on top, the rest in order; a row's menu moves it, as the torrent app is told.
+fakeTorrents.push({ ...fakeTorrents[1], id: 3, hashString: "q3", name: "Orbit Lane S02E05", status: 3, percentDone: 0, queuePosition: 2, rateDownload: 0, eta: -1 });
+fakeTorrents[0].queuePosition = 0; fakeTorrents[1].queuePosition = 1; fakeTorrents[1].status = 3;
+await cdp("Page.navigate", { url: BASE + "#/queue" });
+await until(`!!document.querySelector(".q-now") && document.querySelectorAll(".q-row").length===2`, "the queue", 10000);
+check(await ev(`/Some Film/.test(document.querySelector(".q-now").textContent) && /60%/.test(document.querySelector(".q-now").textContent) && [...document.querySelectorAll(".q-row .q-name")].map((n)=>n.textContent).join("|").startsWith("Some Show")`), "the Queue shows the one downloading on top, then the rest in the torrent app's order");
+await sleep(300); await shot("42-queue");
+await ev(`document.querySelectorAll(".q-row .q-main")[1].click()`); await until(`!!document.querySelector(".sheet")`, "queue menu");
+check(await ev(`["Top", "Up", "Pause", "Remove"].every((l)=>[...document.querySelectorAll(".sheet-btn")].some((b)=>b.textContent.includes(l))) && ![...document.querySelectorAll(".sheet-btn")].some((b)=>b.textContent.trim()==="Down")`), "a row's menu: Top, Up, Pause, Remove (no Down for the last)");
+await clickText(".sheet-btn", "Top");
+await until(`true`, "", 100); await sleep(600);
+check(queueCalls.some((c)=>c.method==="torrent-set" && c.ids?.[0]===3 && c.queuePosition===1), "Top puts it next, after the one downloading", JSON.stringify(queueCalls));
+await clickText(".q-seg button", "Converting"); await sleep(400);
+check(await ev(`document.querySelector('.q-seg [aria-selected="true"]')?.textContent.startsWith("Converting")`), "the Queue has conversions too, a tap away");
+fakeTorrents.pop(); fakeTorrents[1].status = 4;
+await cdp("Page.navigate", { url: BASE + "#/library/tv" }); await title("Media");
 await click('[aria-label="Library options"]'); await until(`!!document.querySelector(".sheet")`, "add menu");
 await clickText(".sheet-btn", "Magnet link"); await until(`!!document.querySelector('input[aria-label="Magnet link"]')`, "magnet box");
 await ev(`(()=>{const i=document.querySelector('input[aria-label="Magnet link"]'); i.value="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"; i.dispatchEvent(new Event("input",{bubbles:true}));})()`);
-await clickText("button", "Download");
+await ev(`[...document.querySelectorAll("button")].find((b)=>b.textContent.trim()==="Download").click()`);
 await until(`/Downloading/.test(document.querySelector(".toast")?.textContent||"")`, "added");
 check(!(await ev(`!!document.querySelector(".sheet")`)), "adding a magnet asks nothing: films and series sort themselves");
 // Finishing a download leaves a notification, a dot on the NAS tab and a phone message in the outbox.
@@ -1885,8 +1903,21 @@ await sleep(400);
 check(await ev(`/Downloading/.test(document.querySelector(".tv-kind")?.textContent||"") && /42%/.test(document.querySelector(".tv-resume")?.textContent||"")`), "on it, the card says it's downloading, and how long is left", JSON.stringify({ dlRow, kind: await ev(`document.querySelector(".tv-kind")?.textContent`), h1: await ev(`document.querySelector(".tv-hero h1")?.textContent`), rows: await ev(`[...document.querySelectorAll(".tv-row")].map((r)=>r.querySelector("h2").textContent+(r.classList.contains("active")?"*":""))`) }));
 await tvKey("Enter", 13); await sleep(600);
 check(await ev(`!!document.querySelector(".tv-title") && /42%/.test(document.querySelector(".tv-title .tv-resume")?.textContent||"")`), "OK opens its page, with its progress");
+// The Queue, from the card at the end of the Downloading row: both lists, side by side; Back closes it.
+await ev(`window.vaultBack()`); await sleep(400);
+for (let n = 0; n < 8 && !(await ev(`/Queue/.test(document.querySelector(".tv-row.active .tv-card.tv-focus")?.textContent||"")`)); n++) await tvKey("ArrowRight", 39);
+await tvKey("Enter", 13); await sleep(600);
+check(await ev(`!!document.querySelector(".tvq") && /Downloading/.test(document.querySelector(".tvq").textContent) && /Converting/.test(document.querySelector(".tvq").textContent) && /Glasswing/.test(document.querySelector(".tvq").textContent)`), "OK on Queue opens the queue: downloading and converting side by side");
+{
+  const w = await ev("innerWidth"), h = await ev("innerHeight");
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  writeFileSync(join(shots, "92-tv-queue.png"), Buffer.from((await cdp("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
+  await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true }); await sleep(300);
+}
+await ev(`window.vaultBack()`); await sleep(300);
+check(!(await ev(`!!document.querySelector(".tvq")`)), "Back closes the queue");
 fakeTorrents.pop();
-await ev(`window.vaultBack()`); await sleep(300); await ev(`window.vaultBack()`); await sleep(300);
+await ev(`window.vaultBack()`); await sleep(300);
 await tvMenu("Photos");
 await until(`!!document.querySelector(".tp-album")`, "photo albums", 6000).catch(() => {});
 check(await ev(`document.querySelector(".tp-head h1")?.textContent==="Albums" && !!document.querySelector(".tp-album .tp-cover img") && /\\d+ photos?/.test(document.querySelector(".tp-count")?.textContent||"") && [...document.querySelectorAll(".tp-btn")].map((b)=>b.textContent.trim()).join(",")==="Slideshow,Shuffle,By date"`), "Photos opens on albums, each a cover, a name and a count, under Slideshow, Shuffle and By date");

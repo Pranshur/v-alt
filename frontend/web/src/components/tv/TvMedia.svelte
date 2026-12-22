@@ -15,6 +15,7 @@
   import { thumbURL } from "../../helpers/state.svelte.js";
   import Icon from "../common/Icon.svelte";
   import TvGet from "./TvGet.svelte";
+  import TvQueue from "./TvQueue.svelte";
   import { post, ui } from "../../helpers/state.svelte.js";
   import { QUALITIES, availability, bySeason, pickAt, qualityName } from "../../helpers/media.svelte.js";
   import { resName } from "../../helpers/logic.js";
@@ -76,6 +77,7 @@
     return () => clearInterval(iv);
   });
   const coming = $derived(groupDownloads(torrents).map((g) => ({ ...g, items: [], dl: g })));
+  const QUEUE_CARD = { t: { key: "queue", title: "Queue", queue: true } }; // the end of the Downloading row
   const dlLine = (d) => {
     if (d.error) return "Stuck · open V-alt on the phone to see why";
     if (d.paused) return `Paused · ${Math.floor(d.progress * 100)}%`;
@@ -195,14 +197,14 @@
   ] : filter === "library" ? [
     // Everything on the NAS, and what's coming.
     resume.length && { name: "Continue watching", kind: "cw", cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
-    coming.length && { name: "Downloading", kind: "wide", cards: coming.map((t) => ({ t })) },
+    coming.length && { name: "Downloading", kind: "wide", cards: [...coming.map((t) => ({ t })), QUEUE_CARD] },
     { name: "Recently added", kind: "wide", cards: titles.slice(0, 16).map((t) => ({ t })) },
     { name: "Films", kind: "poster", cards: titles.filter((t) => t.kind === "movie").map((t) => ({ t })) },
     { name: "Series", kind: "poster", cards: titles.filter((t) => t.kind === "tv").map((t) => ({ t })) },
   ] : filter === "all" ? [
     // Home: what's under way and saved, what's out there, and one row of what's on the NAS (the Library has the rest).
     resume.length && { name: "Continue watching", kind: "cw", cards: resume.map((r) => ({ t: r.t, it: r.it, p: r.p })) },
-    coming.length && { name: "Downloading", kind: "wide", cards: coming.map((t) => ({ t })) },
+    coming.length && { name: "Downloading", kind: "wide", cards: [...coming.map((t) => ({ t })), QUEUE_CARD] },
     listed.length && { name: "My List", kind: "wide", cards: listed.map((t) => ({ t })) },
     recRows[0] && { name: "Top 10 this week", kind: "top", cards: recRows[0].cards.slice(0, 10) },
     { name: "On your NAS", kind: "poster", cards: titles.slice(0, 20).map((t) => ({ t })) },
@@ -443,6 +445,9 @@
   });
 
   let getting = $state(null), getter = $state(); // Get, open over a title page
+  // The Queue, open over everything: reached from the card at the end of the Downloading row.
+  let queueing = $state(false), queuer = $state();
+
   let stack = []; // the title pages gone through to this one, for Back
   function openTitle(t) {
     if (page) stack.push(page);
@@ -485,6 +490,10 @@
   function onKey(ev) {
     const k = ev.key;
     if (!active) return;
+    if (queueing) {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) { ev.preventDefault(); ev.stopImmediatePropagation(); queuer?.key(k); }
+      return;
+    }
     if (!page && filter === "search" && !getting && (k.length === 1 || k === "Backspace")) {
       ev.preventDefault(); ev.stopImmediatePropagation();
       if (k === "Backspace") query = query.slice(0, -1); else if (query.length < 40) query += k.toLowerCase();
@@ -500,6 +509,7 @@
   }
   // Back: a title open closes to its rows; otherwise it's the rail's (says whether it did something).
   export function back() {
+    if (queueing) return queuer?.back() ?? ((queueing = false), true);
     if (getting) { getting = null; return true; }
     if (page) { history.back(); return true; }
     return false;
@@ -530,7 +540,8 @@
       col = Math.min(cols[row] ?? 0, rows[row].cards.length - 1);
     } else {
       const c = r.cards[col];
-      if (c.it && c.p) play(c.t, c.it); // Continue watching: straight back in
+      if (c.t.queue) queueing = true;
+      else if (c.it && c.p) play(c.t, c.it); // Continue watching: straight back in
       else openTitle(c.t);
     }
     scrollRow();
@@ -703,7 +714,8 @@
                     <div class="tv-card" class:tv-focus={ri === row && ci === col} style:left="{ci * m.step}vw" style:width="{m.w}vw">
                       {#if r.kind === "top"}<b class="tv-rank">{ci + 1}</b>{/if}
                       <div class="tv-img tv-sheen" class:tall style:background-image={pic ? `url("${pic}")` : "none"}>
-                        {#if !pic}<span class="tv-noart">{i?.title || c.t.title}</span>{/if}
+                        {#if c.t.queue}<span class="tv-noart tv-queue-card">Queue<small>Downloads · conversions</small></span>
+                        {:else if !pic}<span class="tv-noart">{i?.title || c.t.title}</span>{/if}
                         {#if c.p}<div class="tv-bar"><i style:width="{pct(c.p)}%"></i></div>{/if}
                         {#if c.t.dl}<em class="tv-dl">{Math.floor(c.t.dl.progress * 100)}%</em><div class="tv-bar dl"><i style:width="{Math.max(2, c.t.dl.progress * 100)}%"></i></div>{/if}
                       </div>
@@ -817,6 +829,7 @@
     {/if}
     </div>
   {/if}
+  {#if queueing}<TvQueue bind:this={queuer} onClose={() => (queueing = false)} />{/if}
   {#if getting}<TvGet bind:this={getter} item={getting} anime={!!more?.anime} onClose={() => (getting = null)} onStarted={checkDownloads} />{/if}
 </div>
 
@@ -980,6 +993,8 @@
   .tv-img:has(.tv-bar)::after { background: linear-gradient(0deg, rgba(0, 0, 0, .55), rgba(0, 0, 0, 0) 30%); }
   .tv-img.tall { aspect-ratio: 2 / 3; }
   .tv-noart { position: absolute; inset: 0; display: grid; place-items: center; padding: 1vw; text-align: center; font-size: var(--tv-small); font-weight: 700; color: rgba(255, 255, 255, .7); }
+  .tv-queue-card { font-size: 1.5vw; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .4vw; }
+  .tv-queue-card small { font-size: 1vw; font-weight: 400; color: rgba(255, 255, 255, .6); }
   /* A tile's name under it, quiet until the remote is on it. */
   .tv-name { margin: 1.7vh .2vw 0; font-size: var(--tv-small); font-weight: 600; color: rgba(255, 255, 255, .62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .2s, transform var(--tv-quick) var(--tv-ease); }
   .tv-sub { margin: .4vh .2vw 0; font-size: var(--tv-label); font-weight: 600; color: rgba(255, 255, 255, .45); }

@@ -428,6 +428,8 @@ func (s *server) routes() http.Handler {
 	api("POST /api/mylist", s.handleMyListSet)
 	api("POST /api/everywhere", s.handleEverywhereAsk)
 	api("POST /api/everywhere/nightly", s.handleNightlySet)
+	api("GET /api/everywhere/queue", s.handleConvQueue)
+	api("POST /api/everywhere/queue", s.handleConvQueueChange)
 	api("GET /api/subtitle.vtt", s.handleSubtitleVTT)
 	api("GET /api/notifications", s.handleNotices)
 	api("POST /api/notifications/read", s.handleNoticesRead)
@@ -1324,6 +1326,8 @@ func isOwnerOnly(p string) bool {
 // downloads: only these requests, answered by the owner's Vault.
 var memberTorrentRoutes = map[string]bool{
 	"GET /api/sites": true, "GET /api/torrent-search": true, "GET /api/subtitles/fetch": true, "POST /api/subtitles/fetch": true, "POST /api/torrent-search/get": true, "GET /api/torrents": true,
+	// The download and conversion queues: the library is everyone's, so anyone with it may arrange them.
+	"POST /api/torrents/queue": true, "GET /api/everywhere/queue": true, "POST /api/everywhere/queue": true,
 	// Casting to a TV off the tailnet: the film by a link, and made ready for the TV if it must be.
 	"POST /api/cast/link": true, "POST /api/cast/prepare": true, "GET /api/cast/prepare": true, "POST /api/cast/report": true,
 }

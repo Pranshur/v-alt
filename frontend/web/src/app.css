@@ -989,6 +989,10 @@ button.hm-tile:active { transform: scale(.97); }
 .media-play .play-cone { width: 22px; height: 22px; margin-left: 2px; }
 .lib-row-title { margin: 24px 4px 10px; font-size: 17px; font-weight: 650; letter-spacing: -.015em; }
 .lib-row-title span { margin-left: 4px; font-size: 15px; font-weight: 600; color: var(--faint); }
+.lib-row-link button { display: flex; align-items: baseline; gap: 4px; font: inherit; color: inherit; }
+.lib-row-link span { margin-left: 8px; font-size: 13px; font-weight: 500; }
+.lib-row-link svg { width: 12px; height: 12px; stroke-width: 2.4; color: var(--faint); align-self: center; }
+.ms-row .chev { margin-left: auto; align-self: center; }
 .media-seasons { margin-top: 20px; }
 .episodes { margin-top: 12px; display: grid; gap: 4px; }
 .episode { display: flex; align-items: center; gap: 4px; }

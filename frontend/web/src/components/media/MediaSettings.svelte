@@ -18,6 +18,8 @@
   let problem = $state(null);
   let ev = $state(null);
   let lent = $state([]);
+  let dlCount = $state(0), cvCount = $state(0);
+  const queueLine = $derived(dlCount || cvCount ? `${dlCount} downloading · ${cvCount} converting` : "Nothing waiting");
   async function refresh() {
     try {
       const d = await get("api/settings");
@@ -26,6 +28,8 @@
     } catch (err) { problem = err.message || "Can't reach the NAS."; }
     get("api/everywhere").then((d) => (ev = d)).catch(() => {});
     get("api/helpers").then((d) => (lent = d.all || [])).catch(() => {});
+    if (ui.me?.downloads) get("api/torrents").then((d) => (dlCount = (d.torrents || []).filter((t) => t.progress < 1).length)).catch(() => {});
+    get("api/everywhere/queue").then((d) => (cvCount = (d.items || []).length + (d.now ? 1 : 0) + (d.helpers || []).length)).catch(() => {});
   }
   refresh();
   // After Check now, say what the check found once it's done: it can take a few seconds, and often there's nothing
@@ -151,6 +155,11 @@
         <span class="note-text"><span class="note-title">Get on every title</span><span class="note-body">{ui.me?.getEverywhere ? "Every film and series page" : "Only on titles you search for"}</span></span>
         <input type="checkbox" role="switch" class="switch" aria-label="Get on every title" checked={!!ui.me?.getEverywhere} onchange={(e) => setGetEverywhere(e.currentTarget.checked)} />
       </div>
+      <button class="note-item ms-row" onclick={() => navigate("#/queue")}>
+        <span class="person-badge share-badge"><Icon name="queue" /></span>
+        <span class="note-text"><span class="note-title">Queue</span><span class="note-body">{queueLine}</span></span>
+        <span class="chev"><Icon name="next" /></span>
+      </button>
       <div class="note-item ms-row">
         <span class="person-badge share-badge"><Icon name="search" /></span>
         <span class="note-text"><span class="note-title">Search</span></span>

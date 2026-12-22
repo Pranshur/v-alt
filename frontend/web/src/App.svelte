@@ -20,6 +20,7 @@
     browse: () => import("./components/media/Browse.svelte"),
     sites: () => import("./components/media/Sites.svelte"),
     mediasettings: () => import("./components/media/MediaSettings.svelte"),
+    queue: () => import("./components/media/Queue.svelte"),
     settings: () => import("./components/nas/Settings.svelte"),
   };
   const loaded = $state({});
@@ -55,6 +56,7 @@
     home: { a: "rgba(94, 92, 230, .28)", b: "rgba(255, 55, 95, .14)" },
     nas: { a: "rgba(48, 209, 88, .18)", b: "rgba(10, 132, 255, .16)" },
     settings: { a: "rgba(94, 92, 230, .24)", b: "rgba(10, 132, 255, .14)" }, mediasettings: { a: "rgba(70, 120, 200, .22)" },
+    queue: { a: "rgba(214, 120, 60, .24)", b: "rgba(70, 110, 220, .18)" },
   };
   const lit = $derived(glow.view === route.view ? glow : GLOWS[route.view] || {});
 
@@ -172,6 +174,7 @@
     {:else if route.view === "people"}{#if Page}<Page />{/if}
     {:else if route.view === "services"}{#if Page}<Page />{/if}
     {:else if route.view === "mediasettings"}{#if Page}<Page />{/if}
+    {:else if route.view === "queue"}{#if Page}<Page />{/if}
     {:else if route.view === "settings"}{#if Page}<Page />{/if}
     {:else if route.view === "shared"}{#key route.path}{#if Page}<Page />{/if}{/key}
     {:else if route.view === "library"}{#key route.path}{#if Page}<Page />{/if}{/key}
