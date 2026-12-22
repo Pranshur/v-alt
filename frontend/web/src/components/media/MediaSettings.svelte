@@ -1,8 +1,8 @@
 <script>
-  // Media settings, the owner's: everything about films and series in one place. Downloads (the add-on, Get on every
-  // title, and the sites it searches, listed and added right here), what runs on its own (nightly conversions), the
-  // phones lent to convert, and the two services films use (TMDB for details, OpenSubtitles for subtitles). Secrets go in and never come back out: only whether
-  // each is set, and its last few characters.
+  // Media settings, the owner's: one short page of quiet rows, the Queue live on top, then Downloads, Conversions and
+  // Services; switches act in place, the rest is one tap in (#/mediasettings/<part>): Sites, the download apps, the
+  // phones helping (with this phone's own lending), and the two services films use (TMDB for details, OpenSubtitles
+  // for subtitles). Secrets go in and never come back out: only whether each is set, and its last few characters.
   import ThisPhone from "../common/ThisPhone.svelte";
   import Sites from "./Sites.svelte";
   import Skeleton from "../common/Skeleton.svelte";
@@ -10,7 +10,8 @@
   import Icon from "../common/Icon.svelte";
   import Empty from "../common/Empty.svelte";
   import { every, failed, get, post, toast, ui } from "../../helpers/state.svelte.js";
-  import { goBack, navigate } from "../../helpers/state.svelte.js";
+  import { goBack, navigate, route } from "../../helpers/state.svelte.js";
+  import { describe, timeLeft } from "../../helpers/logic.js";
   import { askConfirm } from "../../helpers/state.svelte.js";
   import { tmdb } from "../../helpers/logic.js";
 
@@ -18,8 +19,19 @@
   let problem = $state(null);
   let ev = $state(null);
   let lent = $state([]);
-  let dlCount = $state(0), cvCount = $state(0);
-  const queueLine = $derived(dlCount || cvCount ? `${dlCount} downloading · ${cvCount} converting` : "Nothing waiting");
+  let dlCount = $state(0), cvCount = $state(0), dlNow = $state(null), siteCount = $state(null);
+  const sub = $derived(route.path || "");
+  const open = (part) => navigate("#/mediasettings/" + part);
+  const nowName = $derived(dlNow ? describe(dlNow.name).title : "");
+  // Waiting besides the one downloading now (shown above it).
+  const queueLine = $derived.by(() => {
+    const more = dlNow ? dlCount - 1 : dlCount;
+    if (!more && !cvCount) return dlNow ? "Nothing else waiting" : "Nothing waiting";
+    return `${more}${dlNow ? " more" : ""} downloading · ${cvCount} converting`;
+  });
+  // The language list: the chosen first (in order), then the rest, a few until More.
+  let allLangs = $state(false);
+  const langList = $derived([...langs.map((c) => LANGS.find((l) => l[0] === c)).filter(Boolean), ...LANGS.filter((l) => !langs.includes(l[0]))].slice(0, allLangs ? LANGS.length : 10));
   async function refresh() {
     try {
       const d = await get("api/settings");
@@ -28,7 +40,12 @@
     } catch (err) { problem = err.message || "Can't reach the NAS."; }
     get("api/everywhere").then((d) => (ev = d)).catch(() => {});
     get("api/helpers").then((d) => (lent = d.all || [])).catch(() => {});
-    if (ui.me?.downloads) get("api/torrents").then((d) => (dlCount = (d.torrents || []).filter((t) => t.progress < 1).length)).catch(() => {});
+    if (ui.me?.downloads) get("api/torrents").then((d) => {
+      const going = (d.torrents || []).filter((t) => t.progress < 1);
+      dlCount = going.length;
+      dlNow = going.find((t) => t.status === 4) || null;
+    }).catch(() => {});
+    get("api/sites").then((d) => (siteCount = (d.sites || []).length)).catch(() => {});
     get("api/everywhere/queue").then((d) => (cvCount = (d.items || []).length + (d.now ? 1 : 0) + (d.helpers || []).length)).catch(() => {});
   }
   refresh();
@@ -133,130 +150,148 @@
   });
 </script>
 
-<header class="top">
-  <button class="square" aria-label="Back" onclick={goBack}><Icon name="back" /></button>
-  <div class="top-title"><h1>Media settings</h1><span class="readout">Films, series and anime</span></div>
-</header>
+{#snippet top(title)}
+  <header class="top">
+    <button class="square" aria-label="Back" onclick={goBack}><Icon name="back" /></button>
+    <div class="top-title"><h1>{title}</h1></div>
+  </header>
+{/snippet}
+{#snippet status(ok, warn, text)}
+  <span class="ms-v"><i class="ms-dot" class:warn={warn} class:bad={!ok && !warn}></i>{text}</span>
+{/snippet}
 
-{#if problem && !s}
+{#if sub === "sites"}
+  <Sites />
+{:else if problem && !s}
+  {@render top("Media settings")}
   <Empty glyph="info" title="Media settings aren't available" text={problem} />
-{:else if s}
-  {@const st = s.opensubtitles.status}
-  <h2 class="lib-row-title ms-title">Downloads</h2>
-  <div class="notes">
-    <div class="note-item ms-row">
-      <span class="person-badge share-badge"><Icon name="download" /></span>
-      <span class="note-text"><span class="note-title">Downloads</span><span class="note-body">Your own search and download apps</span></span>
-      <input type="checkbox" role="switch" class="switch" aria-label="Downloads" checked={!!ui.me?.downloads} onchange={(e) => setDownloads(e.currentTarget)} />
-    </div>
-    {#if ui.me?.downloads}
-      <div class="note-item ms-row">
-        <span class="person-badge share-badge"><Icon name="video" /></span>
-        <span class="note-text"><span class="note-title">Get on every title</span><span class="note-body">{ui.me?.getEverywhere ? "Every film and series page" : "Only on titles you search for"}</span></span>
-        <input type="checkbox" role="switch" class="switch" aria-label="Get on every title" checked={!!ui.me?.getEverywhere} onchange={(e) => setGetEverywhere(e.currentTarget.checked)} />
-      </div>
-      <button class="note-item ms-row" onclick={() => navigate("#/queue")}>
-        <span class="person-badge share-badge"><Icon name="queue" /></span>
-        <span class="note-text"><span class="note-title">Queue</span><span class="note-body">{queueLine}</span></span>
-        <span class="chev"><Icon name="next" /></span>
-      </button>
-      <div class="note-item ms-row">
-        <span class="person-badge share-badge"><Icon name="search" /></span>
-        <span class="note-text"><span class="note-title">Search</span></span>
-        {#if s.search.set}<span class="state lvl-good"><Icon name="check" />Connected</span>{:else}<span class="state lvl-warning"><Icon name="info" />Not set up</span>{/if}
-      </div>
-      <div class="note-item ms-row">
-        <span class="person-badge share-badge"><Icon name="download" /></span>
-        <span class="note-text"><span class="note-title">Download app</span></span>
-        {#if s.torrents.set}<span class="state lvl-good"><Icon name="check" />Connected</span>{:else}<span class="state lvl-warning"><Icon name="info" />Not set up</span>{/if}
-      </div>
-    {/if}
+{:else if !s}
+  {@render top("Media settings")}
+  <Skeleton kind="rows" />
+{:else if sub === "apps"}
+  {@render top("Download apps")}
+  <div class="ms-grp">
+    <div class="ms-r"><span class="ms-ic"><Icon name="search" /></span><span class="ms-t"><span class="ms-nm">Search</span></span>
+      {@render status(s.search.set, !s.search.set, s.search.set ? "Connected" : "Not set up")}</div>
+    <div class="ms-r"><span class="ms-ic"><Icon name="download" /></span><span class="ms-t"><span class="ms-nm">Download app</span></span>
+      {@render status(s.torrents.set, !s.torrents.set, s.torrents.set ? "Connected" : "Not set up")}</div>
   </div>
-  <p class="readout ms-foot">V-alt comes with no sources and hosts nothing. Downloads uses apps you set up yourself.</p>
-  {#if ui.me?.downloads && s.search.set}<Sites embedded />{/if}
-
-  {#if ev}
-    <h2 class="lib-row-title ms-title">Conversions</h2>
-    <div class="notes">
-      <div class="note-item ms-row">
-        <span class="person-badge share-badge"><Icon name="video" /></span>
-        <span class="note-text"><span class="note-title">Convert nightly</span><span class="note-body">{ev.nightly ? (ev.waiting ? `${ev.waiting} left · while the NAS is quiet` : "Everything plays everywhere") : "Makes VLC-only videos play everywhere"}</span></span>
-        <input type="checkbox" role="switch" class="switch" aria-label="Convert nightly" checked={!!ev.nightly} onchange={(e) => setNightly(e.currentTarget.checked)} />
-      </div>
-    </div>
-    <p class="readout ms-foot">Originals stay in the Trash for 3 days.</p>
-  {/if}
-
-  <h2 class="lib-row-title ms-title">Lent devices</h2>
-  <div class="notes">
+  <p class="ms-foot">V-alt hosts nothing. Downloads uses apps you set up.</p>
+{:else if sub === "phones"}
+  {@render top("Phones helping")}
+  <div class="ms-grp">
     {#each lent as d (d.id)}
-      <div class="note-item ms-row">
-        <span class="person-badge share-badge"><Icon name="phone" /></span>
-        <span class="note-text"><span class="note-title">{d.device}</span><span class="note-body">{[d.who, d.done ? `${d.done} converted` : "", ago(d.seen)].filter(Boolean).join(" · ")}</span></span>
-      </div>
+      <div class="ms-r"><span class="ms-ic"><Icon name="phone" /></span><span class="ms-t"><span class="ms-nm">{d.device}</span>
+        <span class="ms-sub">{[d.who, d.done ? `${d.done} converted` : "", ago(d.seen)].filter(Boolean).join(" · ")}</span></span></div>
     {:else}
-      <div class="note-item ms-row"><span class="note-text"><span class="note-body">None yet. Phones with the app join by themselves.</span></span></div>
+      <div class="ms-r"><span class="ms-t"><span class="ms-sub">None yet. Phones with the app join by themselves.</span></span></div>
     {/each}
   </div>
-  <p class="readout ms-foot">Idle, charging and on Wi-Fi, they convert films older Chromecasts can't play.</p>
   <ThisPhone />
-
-  <h2 class="lib-row-title ms-title">Services</h2>
-  <div class="cards services">
-    <section class="card">
-      <h2>Film details · TMDB
-        {#if s.tmdb.set}<span class="state lvl-good"><Icon name="check" />Set {s.tmdb.hint}</span>{:else}<span class="state lvl-warning"><Icon name="info" />Not set up</span>{/if}
-      </h2>
-      <p class="sub">Posters, descriptions and ratings for Media and the TV. Everyone you've let in uses this key too.</p>
-      <label class="field">{s.tmdb.set ? "Replace the key" : "API key"}<input bind:value={tmdbKey} type="password" autocomplete="off" spellcheck="false" placeholder={s.tmdb.set ? `Set · ends ${s.tmdb.hint}` : "From themoviedb.org → Settings → API"} /></label>
-      {#if tmdbTest}<p class="sub svc-test" class:lvl-good={tmdbTest === "Works"}>{tmdbTest}</p>{/if}
-      <div class="dialog-actions svc-actions">
-        {#if s.tmdb.set}<button class="btn-soft danger" onclick={() => remove("Posters and film details will stop until a new key is added.", "api/settings/tmdb", "the TMDB key")}>Remove</button>{/if}
-        {#if s.tmdb.set}<button class="pill" onclick={checkSavedTMDB}>Test</button>{/if}
-        <button class="pill primary" disabled={!tmdbKey.trim()} onclick={saveTMDB}>Save</button>
-      </div>
-      <a class="link svc-help" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Get a free key ›</a>
-    </section>
-
-    <section class="card">
-      <h2>Subtitles · OpenSubtitles
-        {#if !s.opensubtitles.set}<span class="state lvl-warning"><Icon name="info" />Not set up</span>
-        {:else if s.opensubtitles.checking}<span class="state"><Icon name="refresh" />Checking…</span>
-        {:else if st?.error}<span class="state lvl-critical"><Icon name="info" />Problem</span>
-        {:else}<span class="state lvl-good"><Icon name="check" />Set {s.opensubtitles.hint}</span>{/if}
-      </h2>
-      <p class="sub">Fetches subtitles when someone taps <b>Get subtitles</b> on a film or episode in Media. They're saved beside it, for every device.</p>
-      {#if s.opensubtitles.set && st?.at}
-        <dl class="stats">
-          <dt>Last used</dt><dd>{when(st.at)}</dd>
-          {#if st.loginOK != null}<dt>Account</dt><dd class:lvl-good={st.loginOK} class:lvl-critical={!st.loginOK}>{st.loginOK ? "Signed in" : "Sign-in failed"}</dd>{/if}
-          {#if st.error}<dt>Problem</dt><dd class="wrap lvl-critical">{st.error}</dd>{/if}
-          {#if st.remaining != null}<dt>Downloads left today</dt><dd>{st.remaining}</dd>{/if}
-        </dl>
-      {/if}
-      <label class="field">{s.opensubtitles.set ? "Replace the API key" : "API key"}<input bind:value={os.apiKey} type="password" autocomplete="off" spellcheck="false" placeholder={s.opensubtitles.set ? `Set · ends ${s.opensubtitles.hint}` : "From opensubtitles.com → API consumers"} /></label>
-      <label class="field">Username<input bind:value={os.username} autocomplete="off" spellcheck="false" placeholder={s.opensubtitles.username || "Your OpenSubtitles username"} /></label>
-      <label class="field">Password<input bind:value={os.password} type="password" autocomplete="new-password" placeholder={s.opensubtitles.passwordSet ? "Saved · type to change" : "Your OpenSubtitles password"} /></label>
-      <div class="field">Languages, in order<div class="fp-chips">
-        {#each LANGS as [code, name] (code)}<button type="button" role="tab" aria-selected={langs.includes(code)} onclick={() => toggleLang(code)}>{name}{#if langs.includes(code)}<b>{langs.indexOf(code) + 1}</b>{/if}</button>{/each}
-      </div></div>
-      <div class="dialog-actions svc-actions">
-        {#if s.opensubtitles.set}<button class="btn-soft danger" onclick={() => remove("Subtitles already fetched stay; no new ones will be fetched.", "api/settings/opensubtitles", "OpenSubtitles")}>Remove</button>{/if}
-        {#if s.opensubtitles.set}<button class="pill" disabled={s.opensubtitles.checking} onclick={checkSubs}>Test sign-in</button>{/if}
-        <button class="pill primary" disabled={!s.opensubtitles.set && !os.apiKey.trim()} onclick={saveSubs}>Save</button>
-      </div>
-      <a class="link svc-help" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">Get a free API key ›</a>
-    </section>
-
+  <p class="ms-foot">Wi-Fi only. Never on mobile data.</p>
+{:else if sub === "tmdb"}
+  {@render top("Film details")}
+  <div class="ms-grp">
+    <div class="ms-r"><span class="ms-t"><span class="ms-nm">TMDB</span><span class="ms-sub">Posters, stories and ratings</span></span>
+      {@render status(s.tmdb.set, !s.tmdb.set, s.tmdb.set ? `Set · ${s.tmdb.hint}` : "Not set up")}</div>
   </div>
+  <div class="ms-sec">Key</div>
+  <div class="ms-grp">
+    <label class="ms-field"><span>API key</span><input bind:value={tmdbKey} type="password" autocomplete="off" spellcheck="false" placeholder={s.tmdb.set ? `•••• ${s.tmdb.hint}` : "From themoviedb.org"} /></label>
+  </div>
+  {#if tmdbTest}<p class="ms-foot" class:lvl-good={tmdbTest === "Works"}>{tmdbTest}</p>{/if}
+  <div class="ms-btns">
+    {#if s.tmdb.set}<button class="pill" onclick={checkSavedTMDB}>Test</button>{/if}
+    <button class="pill primary" disabled={!tmdbKey.trim()} onclick={saveTMDB}>Save</button>
+  </div>
+  <a class="ms-link" href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">Get a free key ›</a>
+  {#if s.tmdb.set}<button class="ms-del" onclick={() => remove("Posters and film details will stop until a new key is added.", "api/settings/tmdb", "the TMDB key")}>Remove</button>{/if}
+{:else if sub === "subtitles"}
+  {@const st = s.opensubtitles.status}
+  {@render top("Subtitles")}
+  <div class="ms-grp">
+    <div class="ms-r"><span class="ms-t"><span class="ms-nm">OpenSubtitles</span>
+      <span class="ms-sub">{[st?.loginOK ? "Signed in" : st?.loginOK === false ? "Sign-in failed" : "", st?.remaining != null ? `${st.remaining} left today` : "", st?.at ? `used ${when(st.at)}` : ""].filter(Boolean).join(" · ") || "Fetched when someone taps Get subtitles"}</span></span>
+      {#if !s.opensubtitles.set}{@render status(false, true, "Not set up")}
+      {:else if s.opensubtitles.checking}<span class="ms-v">Checking…</span>
+      {:else if st?.error}{@render status(false, false, "Problem")}
+      {:else}{@render status(true, false, "Works")}{/if}</div>
+  </div>
+  {#if st?.error}<p class="ms-foot lvl-critical">{st.error}</p>{/if}
+  <div class="ms-sec">Account</div>
+  <div class="ms-grp">
+    <label class="ms-field"><span>API key</span><input bind:value={os.apiKey} type="password" autocomplete="off" spellcheck="false" placeholder={s.opensubtitles.set ? `•••• ${s.opensubtitles.hint}` : "From opensubtitles.com"} /></label>
+    <label class="ms-field"><span>Username</span><input bind:value={os.username} autocomplete="off" spellcheck="false" placeholder={s.opensubtitles.username || "Optional"} /></label>
+    <label class="ms-field"><span>Password</span><input bind:value={os.password} type="password" autocomplete="new-password" placeholder={s.opensubtitles.passwordSet ? "••••••••" : "Optional"} /></label>
+  </div>
+  <div class="ms-sec">Languages, in order</div>
+  <div class="ms-grp"><div class="ms-chips" role="tablist" aria-label="Languages">
+    {#each langList as [code, name] (code)}<button type="button" role="tab" aria-selected={langs.includes(code)} onclick={() => toggleLang(code)}>{name}{#if langs.includes(code)}<b>{langs.indexOf(code) + 1}</b>{/if}</button>{/each}
+    {#if !allLangs}<button type="button" onclick={() => (allLangs = true)}>More…</button>{/if}
+  </div></div>
+  <div class="ms-btns">
+    {#if s.opensubtitles.set}<button class="pill" disabled={s.opensubtitles.checking} onclick={checkSubs}>Test</button>{/if}
+    <button class="pill primary" disabled={!s.opensubtitles.set && !os.apiKey.trim()} onclick={saveSubs}>Save</button>
+  </div>
+  <a class="ms-link" href="https://www.opensubtitles.com/en/consumers" target="_blank" rel="noopener noreferrer">Get a free API key ›</a>
+  {#if s.opensubtitles.set}<button class="ms-del" onclick={() => remove("Subtitles already fetched stay; no new ones will be fetched.", "api/settings/opensubtitles", "OpenSubtitles")}>Remove</button>{/if}
 {:else}
-  <Skeleton kind="rows" />
+  {@render top("Media settings")}
+  {#if ui.me?.downloads || cvCount}
+    <button class="ms-queue" onclick={() => navigate("#/queue")}>
+      <span class="ms-t">
+        <span class="ms-nm"><b>Queue</b></span>
+        {#if dlNow}
+          <span class="ms-sub">{[nowName, `${Math.floor(dlNow.progress * 100)}%`, timeLeft(dlNow.eta)].filter(Boolean).join(" · ")}</span>
+          <span class="ms-qbar"><i style:width="{Math.max(2, dlNow.progress * 100)}%"></i></span>
+        {/if}
+        <span class="ms-sub">{queueLine}</span>
+      </span>
+      <span class="chev"><Icon name="next" /></span>
+    </button>
+  {/if}
+
+  <div class="ms-sec">Downloads</div>
+  <div class="ms-grp">
+    <label class="ms-r"><span class="ms-ic"><Icon name="download" /></span><span class="ms-t"><span class="ms-nm">Downloads</span></span>
+      <input type="checkbox" role="switch" class="switch" aria-label="Downloads" checked={!!ui.me?.downloads} onchange={(e) => setDownloads(e.currentTarget)} /></label>
+    {#if ui.me?.downloads}
+      <label class="ms-r"><span class="ms-ic"><Icon name="video" /></span><span class="ms-t"><span class="ms-nm">Get on every title</span>
+        <span class="ms-sub">{ui.me?.getEverywhere ? "On every film and series" : "Off: only on searches"}</span></span>
+        <input type="checkbox" role="switch" class="switch" aria-label="Get on every title" checked={!!ui.me?.getEverywhere} onchange={(e) => setGetEverywhere(e.currentTarget.checked)} /></label>
+      <button class="ms-r" onclick={() => open("sites")}><span class="ms-ic"><Icon name="list" /></span><span class="ms-t"><span class="ms-nm">Sites</span></span>
+        <span class="ms-v">{siteCount ?? ""}</span><span class="chev"><Icon name="next" /></span></button>
+      <button class="ms-r" onclick={() => open("apps")}><span class="ms-ic"><Icon name="gear" /></span><span class="ms-t"><span class="ms-nm">Apps</span></span>
+        {@render status(s.search.set && s.torrents.set, !(s.search.set && s.torrents.set), s.search.set && s.torrents.set ? "Connected" : "Not set up")}<span class="chev"><Icon name="next" /></span></button>
+    {/if}
+  </div>
+
+  {#if ev}
+    <div class="ms-sec">Conversions</div>
+    <div class="ms-grp">
+      <label class="ms-r"><span class="ms-ic"><Icon name="clock" /></span><span class="ms-t"><span class="ms-nm">Convert nightly</span>
+        <span class="ms-sub">{ev.nightly ? (ev.waiting ? `${ev.waiting} left` : "All done") : "Off"}</span></span>
+        <input type="checkbox" role="switch" class="switch" aria-label="Convert nightly" checked={!!ev.nightly} onchange={(e) => setNightly(e.currentTarget.checked)} /></label>
+      <button class="ms-r" onclick={() => open("phones")}><span class="ms-ic"><Icon name="phone" /></span><span class="ms-t"><span class="ms-nm">Phones helping</span>
+        <span class="ms-sub">Lent devices · this phone too</span></span>
+        <span class="ms-v">{lent.length}</span><span class="chev"><Icon name="next" /></span></button>
+    </div>
+  {/if}
+
+  <div class="ms-sec">Services</div>
+  <div class="ms-grp">
+    <button class="ms-r" onclick={() => open("tmdb")}><span class="ms-ic"><Icon name="star" /></span><span class="ms-t"><span class="ms-nm">Film details</span><span class="ms-sub">TMDB</span></span>
+      {@render status(s.tmdb.set, !s.tmdb.set, s.tmdb.set ? "Set" : "Not set up")}<span class="chev"><Icon name="next" /></span></button>
+    <button class="ms-r" onclick={() => open("subtitles")}><span class="ms-ic"><Icon name="text" /></span><span class="ms-t"><span class="ms-nm">Subtitles</span><span class="ms-sub">OpenSubtitles</span></span>
+      {#if !s.opensubtitles.set}{@render status(false, true, "Not set up")}{:else if s.opensubtitles.status?.error}{@render status(false, false, "Problem")}{:else}{@render status(true, false, "Set")}{/if}<span class="chev"><Icon name="next" /></span></button>
+  </div>
+  <p class="ms-foot">V-alt hosts nothing. Downloads uses apps you set up.</p>
 {/if}
 
 <style>
-  .ms-title { margin: 22px 4px 8px; }
-  .ms-title:first-of-type { margin-top: 6px; }
-  .ms-row { align-items: center; }
-  .ms-row .note-text { flex: 1; min-width: 0; }
-  .ms-foot { margin: 8px 16px 0; font-size: 13px; line-height: 1.4; white-space: normal; overflow: visible; text-overflow: clip; }
+  .ms-queue { display: flex; align-items: center; gap: 12px; width: calc(100% - 2 * var(--gutter)); margin: 4px var(--gutter) 0; padding: 14px; border-radius: 22px; background: rgba(255, 255, 255, .07); box-shadow: var(--sheen); text-align: left; color: var(--text); }
+  .ms-queue b { font-weight: 600; }
+  .ms-qbar { display: block; height: 4px; margin: 8px 0 5px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+  .ms-qbar i { display: block; height: 100%; border-radius: 4px; background: #fff; }
+  label.ms-r { cursor: pointer; }
 </style>

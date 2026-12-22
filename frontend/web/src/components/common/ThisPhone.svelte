@@ -3,7 +3,7 @@
   // Chromecast can't play, each one it can finish in half an hour. Its person picks the battery level below which it
   // starts none while charging, and the internet speed below which fetching or sending waits; and sees what it did.
   import { app, appCan } from "../../helpers/state.svelte.js";
-  import { get } from "../../helpers/state.svelte.js";
+  import { get, openLayer } from "../../helpers/state.svelte.js";
   import Icon from "./Icon.svelte";
 
   const LEVELS = [30, 35, 40, 45, 50];
@@ -15,6 +15,9 @@
       .then((r) => (done = r.mine?.find((x) => x.id === info.id)?.done ?? 0))
       .catch(() => {});
   }
+
+  // Each choice opens as a small picker, not a row of buttons.
+  const pick = (title, list, label, set) => openLayer("sheet", { title, items: list.map((n) => ({ label: label(n), run: () => set(n) })) });
 
   function setLevel(n) {
     app.setLendBattery(n);
@@ -28,34 +31,17 @@
 </script>
 
 {#if info?.joined}
-  <h2 class="lib-row-title">{info.hasBattery === false ? "This device" : "This phone"}</h2>
-  <div class="notes">
-    <div class="note-item">
-      <span class="person-badge share-badge"><Icon name="video" /></span>
-      <span class="note-text">
-        <span class="note-title">Helping V-alt</span>
-        <span class="note-body">Converts films when idle on Wi-Fi{done ? ` · ${done} done` : ""}</span>
-      </span>
-    </div>
+  <div class="ms-sec">{info.hasBattery === false ? "This device" : "This phone"}</div>
+  <div class="ms-grp">
+    <div class="ms-r"><span class="ms-ic"><Icon name="video" /></span><span class="ms-t"><span class="ms-nm">Helping V-alt</span>
+      <span class="ms-sub">Converts when idle on Wi-Fi{done ? ` · ${done} done` : ""}</span></span></div>
     {#if info.hasBattery !== false}
-      <div class="note-item lend-level">
-        <span class="note-text"><span class="note-title">Battery at least</span></span>
-        <div class="seg small" role="radiogroup" aria-label="Battery level">
-          {#each LEVELS as n (n)}<button role="radio" aria-checked={info.battery === n} onclick={() => setLevel(n)}>{n}%</button>{/each}
-        </div>
-      </div>
+      <button class="ms-r" aria-label="Battery level" onclick={() => pick("Battery at least", LEVELS, (n) => `${n}%`, setLevel)}>
+        <span class="ms-ic"></span><span class="ms-t"><span class="ms-nm">Battery at least</span></span><span class="ms-v">{info.battery}%</span><span class="chev"><Icon name="next" /></span></button>
     {/if}
     {#if appCan("setLendSlow")}
-      <div class="note-item lend-level">
-        <span class="note-text"><span class="note-title">Pause below</span></span>
-        <div class="seg small" role="radiogroup" aria-label="Internet speed, Mbit/s">
-          {#each SPEEDS as n (n)}<button role="radio" aria-checked={(info.slow ?? 1) === n} onclick={() => setSlow(n)}>{n} Mb</button>{/each}
-        </div>
-      </div>
+      <button class="ms-r" aria-label="Internet speed" onclick={() => pick("Pause below", SPEEDS, (n) => `${n} Mb/s`, setSlow)}>
+        <span class="ms-ic"></span><span class="ms-t"><span class="ms-nm">Pause below</span></span><span class="ms-v">{info.slow ?? 1} Mb/s</span><span class="chev"><Icon name="next" /></span></button>
     {/if}
   </div>
 {/if}
-
-<style>
-  .lend-level { align-items: center; }
-</style>

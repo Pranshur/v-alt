@@ -934,34 +934,33 @@ await click('[aria-label="Find films and series"]'); await title("Find");
 await until(`!!document.querySelector('.setup')`, "set-up guide");
 check(!(await ev(`/jackett|archive/i.test(document.body.textContent)`)), "the app never names the search service or the Archive");
 check(!(await ev(`!!document.querySelector('[aria-label="Manage search sources"]')`)), "no + button");
-await click(".setup .pill.primary"); await title("Media settings");
-check(await until(`!!document.querySelector(".sites-title")`, "sites").then(() => true, () => false), "search's set-up opens Media settings, with the sites right there");
-await until(`[...document.querySelectorAll('.hit-title')].some(e=>e.textContent.startsWith('Zeta Example'))`, "catalogue");
+await click(".setup .pill.primary"); await title("Sites");
+check(await until(`!!document.querySelector(".sites-title")`, "sites").then(() => true, () => false), "search's set-up opens the Sites page of Media settings");
+await until(`[...document.querySelectorAll('.site-name')].some(e=>e.textContent.startsWith('Zeta Example'))`, "catalogue");
 check(true, "Sites lists the catalogue, public sites first");
 for (const name of ["Zeta Example", "Beta Example"]) {
-  await ev(`[...document.querySelectorAll('.hit')].find(b=>b.textContent.includes(${q(name)})).click()`);
+  await ev(`[...document.querySelectorAll('.site-hit')].find(b=>b.textContent.includes(${q(name)})).click()`);
   await until(`!!document.querySelector('.site-form .pill.primary')`, "site form");
   await clickText(".site-form .pill", "Add");
   await until(`[...document.querySelectorAll('.row-name')].some(e=>e.textContent===${q(name)})`, "added " + name, 15000);
 }
 check(true, "sites are added from V-alt itself");
-const sectionOf = (name) => `[...document.querySelectorAll('.section-head')].filter((h)=>[...document.querySelectorAll('.row-name')].some((r)=>r.textContent===${q(name)} && h.compareDocumentPosition(r) & 4)).map((h)=>h.querySelector('span').textContent).join()`;
-check(await ev(`[...document.querySelectorAll('.section-head span')].map((x)=>x.textContent).slice(0,2).join()==="For films & series,For anime" && /anime is searched on all your sites/.test(document.body.textContent)`), "your sites are listed by what they're for, films and series or anime");
+check(await ev(`[...document.querySelectorAll('.site-sec')].map((x)=>x.textContent).join()==="Films & series"`), "your sites are listed by what they're for; Anime shows once one is for anime");
 await sleep(300); await shot("39-sites");
 // One of them for both: it's listed under each, and the choice is kept.
-await ev(`[...document.querySelectorAll('.row-open')].find((b)=>b.textContent.includes('Beta Example')).click()`);
+await ev(`[...document.querySelectorAll('.site-open')].find((b)=>b.textContent.includes('Beta Example')).click()`);
 await until(`!!document.querySelector('.site-use')`, "use choice");
 check(await ev(`document.querySelector('.site-use [aria-checked="true"]').textContent==="Films & series"`), "a general site is for films and series until changed");
 await clickText(".site-use button", "Both"); await clickText(".site-form .pill", "Save");
-await until(`document.querySelectorAll('.row-name').length===3 && [...document.querySelectorAll('.row-meta')].some((m)=>/Films, series & anime/.test(m.textContent))`, "listed under both", 15000);
+await until(`document.querySelectorAll('.row-name').length===3 && [...document.querySelectorAll('.site-sec')].map((x)=>x.textContent).join()==="Films & series,Anime" && [...document.querySelectorAll('.site-meta')].some((m)=>/Films, series & anime/.test(m.textContent))`, "listed under both", 15000);
 check(true, "a site set to both is listed for films and series and for anime");
-await ev(`[...document.querySelectorAll('.row-open')].find((b)=>b.textContent.includes('Beta Example')).click()`);
+await ev(`[...document.querySelectorAll('.site-open')].find((b)=>b.textContent.includes('Beta Example')).click()`);
 await until(`document.querySelector('.site-use [aria-checked="true"]')?.textContent==="Both"`, "kept");
 await clickText(".site-use button", "Films & series"); await clickText(".site-form .pill", "Save");
 await until(`document.querySelectorAll('.row-name').length===2`, "back to films and series", 15000);
 await ev(`(()=>{const i=document.querySelector('.searchbar input'); i.value='gamma'; i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-await until(`[...document.querySelectorAll('.hit')].some(b=>b.textContent.includes('Gamma Private'))`, "find by name");
-await ev(`[...document.querySelectorAll('.hit')].find(b=>b.textContent.includes('Gamma Private')).click()`);
+await until(`[...document.querySelectorAll('.site-hit')].some(b=>b.textContent.includes('Gamma Private'))`, "find by name");
+await ev(`[...document.querySelectorAll('.site-hit')].find(b=>b.textContent.includes('Gamma Private')).click()`);
 await until(`document.querySelectorAll('.site-form .field:not(.site-use)').length===2`, "private site asks for its login");
 check(await ev(`!!document.querySelector('.site-form input[type=password]')`), "a private site asks for its username and password");
 await back();
@@ -1702,7 +1701,7 @@ check(await ev(`!document.querySelector('[aria-label="Find films and series"]')`
 await cdp("Page.navigate", { url: BASE + "#/browse" }); await sleep(800);
 check(await ev(`/Downloads is off/.test(document.body.textContent)`), "and its pages say it's an add-on that's off");
 await cdp("Page.navigate", { url: BASE + "#/mediasettings" }); await until(`!!document.querySelector('[aria-label="Downloads"]')`, "add-on switch");
-check(await ev(`!document.querySelector('[aria-label="Get on every title"]') && !document.querySelector(".sites-title")`), "with Downloads off, Media settings hides Get and Sites");
+check(await ev(`!document.querySelector('[aria-label="Get on every title"]') && ![...document.querySelectorAll(".ms-nm")].some((e)=>e.textContent==="Sites")`), "with Downloads off, Media settings hides Get and Sites");
 await click('[aria-label="Downloads"]'); await until(`/responsible/.test(document.querySelector('.dialog')?.textContent||"")`, "add-on notice");
 check(true, "turning it on first shows what the owner is responsible for");
 await sleep(200); await shot("50-addon-notice");
@@ -1711,11 +1710,23 @@ check(await ev(`document.querySelector('[aria-label="Downloads"]').checked`), "a
 await sleep(4000); expectNoise = false; // a poll sent while it was off can answer a moment later
 // Media settings: Downloads, Get on every title (off at first), Sites with its count, nightly conversions, lent
 // devices and the two media services, all on one page, reached from the Library's menu.
-await until(`/For films & series/.test(document.body.textContent)`, "sites section");
-check(await ev(`!document.querySelector('[aria-label="Get on every title"]').checked && !!document.querySelector('[aria-label="Convert nightly"]') && /Lent devices/.test(document.body.textContent) && /Film details/.test(document.body.textContent) && /Subtitles/.test(document.body.textContent)`), "Media settings has Get (off), Sites, nightly conversions, lent devices and the media services");
+await until(`[...document.querySelectorAll(".ms-nm")].some((e)=>e.textContent==="Sites")`, "sites row");
+const msRows = () => ev(`[...document.querySelectorAll(".ms-nm")].map((e)=>e.textContent.trim()).join()`);
+check(await ev(`!document.querySelector('[aria-label="Get on every title"]').checked && !!document.querySelector('[aria-label="Convert nightly"]')`) && /Downloads,Get on every title,Sites,Apps,Convert nightly,Phones helping,Film details,Subtitles/.test(await msRows()), "Media settings is one short page: Downloads, Conversions, Services", await msRows());
+check(await ev(`!!document.querySelector(".ms-queue") && /Queue/.test(document.querySelector(".ms-queue").textContent)`), "the Queue sits on top");
+check(await ev(`document.documentElement.scrollHeight <= innerHeight * 1.35 && !document.querySelector("input[type=password]")`), "no forms on it, and it nearly fits one screen");
 await sleep(300); await noOverflow("media-settings"); await shot("60-media-settings");
-check(await ev(`!!document.querySelector(".sites-title") && document.querySelectorAll(".row-name").length>=2 && !!document.querySelector(".searchbar input")`), "the sites are listed and added right in Media settings");
-await ev(`window.scrollTo(0, document.body.scrollHeight)`); await sleep(300); await shot("60b-media-settings-end"); await ev(`window.scrollTo(0, 0)`);
+await clickText(".ms-nm", "Sites"); await title("Sites"); await sleep(500);
+check(await ev(`location.hash==="#/mediasettings/sites" && document.querySelectorAll(".row-name").length>=2 && !!document.querySelector(".searchbar input")`), "Sites opens as its own page, listing yours and adding more");
+await noOverflow("sites"); await shot("60c-sites");
+await back(); await until(`!!document.querySelector(".ms-queue")`, "back on Media settings");
+await clickText(".ms-nm", "Subtitles"); await title("Subtitles"); await sleep(500);
+check(await ev(`document.querySelectorAll(".ms-field input").length===3 && /More/.test(document.querySelector(".ms-chips").textContent) && document.querySelectorAll(".ms-chips button").length===11`), "Subtitles has the account on three short lines and a few languages until More", await ev(`document.querySelectorAll(".ms-field input").length+" "+document.querySelectorAll(".ms-chips button").length`));
+await noOverflow("subtitles"); await shot("60b-media-settings-end");
+await back(); await until(`!!document.querySelector(".ms-queue")`, "back again");
+await clickText(".ms-nm", "Phones helping"); await title("Phones helping"); await sleep(500);
+check(await ev(`location.hash==="#/mediasettings/phones" && document.querySelectorAll(".ms-grp .ms-r").length>=1`), "Phones helping lists the lent phones", await ev(`document.querySelector("main")?.textContent.slice(0,200)`));
+await back(); await until(`!!document.querySelector(".ms-queue")`, "back once more");
 await click('[aria-label="Get on every title"]'); await sleep(600);
 await cdp("Page.navigate", { url: BASE + "#/library/discover" }); await title("Media");
 await until(`[...document.querySelectorAll(".lib-rail .title-card")].some((c)=>/Test Item One/.test(c.textContent))`, "discover rows", 15000);
