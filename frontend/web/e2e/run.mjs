@@ -1860,16 +1860,20 @@ const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((
 await tvSearch("glasswing");
 await tvOpenFound();
 await until(`/Get/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film's Get button", 30000).catch(() => {});
-check(/^Download\s*[\d.]+ (GB|MB)$/.test((await btns())[0]) && /^FHD\s*Full HD · [\d.]+ (GB|MB)$/.test((await btns())[1] || ""), "a film searched for opens on Download, and beside it the quality and its size, found as the page opened", JSON.stringify(await btns()));
-check(/^FHD/.test((await btns())[1]) && !(await ev(`!!document.querySelector(".tg")`)), "the quality is a button beside it, and there's no panel of downloads to pick from");
-await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(300);
-check(/^Download/.test((await btns())[0]) && /^HD\s*HD · [\d.]+ (GB|MB)$/.test((await btns())[1]), "OK on quality changes it, and the size with it", JSON.stringify(await btns()));
-await tvKey("Enter", 13); await tvKey("Enter", 13); await sleep(300); // round to Full HD again
-await tvKey("ArrowLeft", 37);
+check(/^Download$/.test((await btns())[0]) && !(await btns()).some((b) => /^FHD/.test(b)) && !(await ev(`!!document.querySelector(".tg")`)), "a film searched for opens on Download, and nothing starts by itself", JSON.stringify(await btns()));
 const addsBefore = torrentAdds.length;
 await tvKey("Enter", 13);
+await until(`document.querySelectorAll(".tg-qual").length > 0`, "the choices", 30000);
+check(torrentAdds.length === addsBefore && await ev(`document.querySelectorAll(".tg-qual").length >= 2 && [...document.querySelectorAll(".tg-qual")].every((q)=>/GB|MB|not stated/.test(q.textContent))`), "OK on Download shows the choices, each quality with its size, and downloads nothing yet");
+await sleep(400); await shot("93-tv-film-choices");
+await tvKey("ArrowDown", 40); await sleep(300);
+check(await ev(`document.querySelectorAll(".tg-row").length > 0 && /GB|MB/.test(document.querySelector(".tg-row.tv-focus")?.textContent||"")`), "Down lists that quality's downloads, each with its size");
+await tvKey("ArrowUp", 38);
+await tvKey("Enter", 13);
+await until(`/On its way/.test(document.querySelector(".tg")?.textContent||"")`, "on its way", 8000).catch(() => {});
+check(torrentAdds.length === addsBefore + 1 && /a82"/.test(JSON.stringify(torrentAdds.at(-1))), "OK on a quality takes its best download (the most shared one)", JSON.stringify(torrentAdds.at(-1)));
+await tvKey("Enter", 13); await sleep(400);
 await until(`/Starting|Downloading/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film on its way", 8000).catch(() => {});
-check(torrentAdds.length === addsBefore + 1 && /a82"/.test(JSON.stringify(torrentAdds.at(-1))), "OK on Get takes the best Full HD download (the most shared one)", JSON.stringify(torrentAdds.at(-1)));
 check(/Starting|Downloading/.test((await btns())[0]), "Get becomes its progress, on the same button", JSON.stringify(await btns()));
 await tvKey("Enter", 13); await sleep(300);
 check(torrentAdds.length === addsBefore + 1, "OK again doesn't download it twice");
