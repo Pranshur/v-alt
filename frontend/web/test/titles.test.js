@@ -17,3 +17,13 @@ test("release names read as the NAS reads them", () => {
   }
   assert.deepEqual(wrong, []);
 });
+
+test("a search finds titles by any of its words, words kept apart", async () => {
+  const { searchedFor } = await import("../src/helpers/logic.js");
+  assert.equal(searchedFor("glass tide", "The Glass and the Tide"), true);
+  assert.equal(searchedFor("Glass and the Tide", "The Glass and the Tide"), true);
+  assert.equal(searchedFor("glas", "Glassworks"), true);
+  assert.equal(searchedFor("ashfall", "Kaze Kun Hu", "Moonrise"), false);
+  assert.equal(searchedFor("ashfall 66", "Ashfall"), true);
+  assert.equal(searchedFor("12", "Anything"), true);
+});

@@ -7,7 +7,7 @@
   import { bytes, get, ui, when } from "../../helpers/state.svelte.js";
   import { navigate, openLayer, route } from "../../helpers/state.svelte.js";
   import { untrack } from "svelte";
-  import { CAM, describe, groupReleases, lookUp, norm, summarise } from "../../helpers/logic.js";
+  import { CAM, describe, groupReleases, lookUp, norm, searchedFor, summarise } from "../../helpers/logic.js";
   import { view } from "../../helpers/media.svelte.js";
 
   let allSources = $state(null);
@@ -169,8 +169,7 @@
   });
   // Whether a title is what was searched for: one of the searched words in its name. A site's release can carry a
   // name in its uploader's tag ("[Kaze Kun Hu] Ashfall 066") and still be another show.
-  const words = $derived(norm(ranFor).split(" ").filter((w) => w.length >= 3 && !/^\d+$/.test(w)));
-  const about = (info, g) => !words.length || words.some((w) => ` ${norm(info.title)} ${norm(g.title)} `.includes(` ${w}`));
+  const about = (info, g) => searchedFor(ranFor, info.title, g.title);
   const display = $derived.by(() => {
     const busiest = new Set(groupReleases(parsed).sort((a, b) => b.seeds - a.seeds).slice(0, LOOKUPS).map((g) => g.key));
     const cards = new Map(), other = [];
