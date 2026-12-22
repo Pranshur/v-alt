@@ -821,7 +821,7 @@ var (
 
 // GuessKind tells a series from a film by its release name: "Show.S01E02", "Show S01 Complete", "Show Season 2".
 func GuessKind(name string) string {
-	spaced := strings.NewReplacer("_", " ", ".", " ").Replace(name)
+	spaced := strings.NewReplacer("_", " ", ".", " ", "+", " ").Replace(name)
 	if reSeries.MatchString(spaced) || reAnimeEp.MatchString(spaced+" ") {
 		return "tv"
 	}
@@ -839,7 +839,7 @@ var (
 )
 
 func Tidy(s string) string {
-	s = strings.NewReplacer(".", " ", "_", " ", "[", " ", "]", " ", "(", " ", ")", " ").Replace(s)
+	s = strings.NewReplacer(".", " ", "_", " ", "+", " ", "[", " ", "]", " ", "(", " ", ")", " ").Replace(s)
 	s = strings.Trim(reSpaces.ReplaceAllString(s, " "), " -")
 	return s
 }
@@ -857,8 +857,8 @@ func ParseTitle(file string) (title, year string, season, episode int) {
 	if rest := reSitePrefix.ReplaceAllString(file, ""); strings.TrimSpace(strings.TrimSuffix(rest, path.Ext(rest))) != "" {
 		file = rest
 	}
-	// Underscores and dots stand for spaces in most release names, and the patterns below look for whole words.
-	name := strings.NewReplacer("_", " ", ".", " ").Replace(strings.TrimSuffix(file, path.Ext(file)))
+	// Underscores, dots and pluses stand for spaces in release names, and the patterns below look for whole words.
+	name := strings.NewReplacer("_", " ", ".", " ", "+", " ").Replace(strings.TrimSuffix(file, path.Ext(file)))
 	cut := len(name)
 	at := func(i int) {
 		if i > 0 && i < cut {
