@@ -91,4 +91,15 @@ public class PartySyncTest {
         assertEquals(30_000, o.seekTo);
         assertFalse(o.play);
     }
+
+    @Test public void waitingSaysForWhomAndHowFar() {
+        PartySync.In i = in("paused");
+        i.waitName = "Ana";
+        i.waitAhead = 4.6;
+        assertEquals("Waiting for Ana…\nLoading · 4 of 6 s", PartySync.decide(i).text);
+        i.waitMe = true;
+        assertEquals("Catching up…\nLoading · 4 of 6 s", PartySync.decide(i).text);
+        i.waitName = null;
+        assertNull("paused by someone: nothing over the film", PartySync.decide(i).text);
+    }
 }

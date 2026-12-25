@@ -259,7 +259,18 @@ func newServer(cfg config) (*server, error) {
 			return s.thumbs.Foreground.Load()
 		},
 		Night: NightWindow,
+		Stamp:          stampOf(cfg.state),
+		OthersWatching: othersWatching(cfg.state, cfg.member),
 	})
+	// The Pi's one heavy lane: a file in the owner's state folder, made by the owner's V-alt.
+	if cfg.member {
+		s.work.Lane = filepath.Join(filepath.Dir(filepath.Dir(cfg.state)), heavyLane)
+	} else {
+		s.work.Lane = filepath.Join(cfg.state, heavyLane)
+		if f, err := os.OpenFile(s.work.Lane, os.O_CREATE|os.O_RDONLY, 0o644); err == nil {
+			f.Close()
+		}
+	}
 	if !cfg.member {
 		MakeToken(s.cfg.state) // made now, not part way through something else
 	}
@@ -1882,6 +1893,39 @@ func UsersFile(dir string) Doc[Users] {
 }
 
 // Member is someone the owner added. Each has their own V-alt, on their own port, and their own space on the drive.
+// watchingStamp is the file, in each V-alt's state folder, whose time says it was sending a film a moment ago.
+const watchingStamp = "watching"
+
+// heavyLane is the file, in the owner's state folder, whose lock is the Pi's one heavy job at a time.
+const heavyLane = "heavy.lock"
+
+// stampOf notes, in this V-alt's own state folder (the only place a person's V-alt may write), that it's sending a film.
+func stampOf(state string) func() {
+	return func() { _ = os.WriteFile(filepath.Join(state, watchingStamp), nil, 0o644) }
+}
+
+// othersWatching says another V-alt on the Pi sent a film a moment ago: every V-alt reads all the stamps, from the
+// owner's state folder down.
+func othersWatching(state string, member bool) func() bool {
+	base := state
+	if member {
+		base = filepath.Dir(filepath.Dir(state)) // <owner state>/users/<id>
+	}
+	mine := filepath.Join(state, watchingStamp)
+	return func() bool {
+		stamps, _ := filepath.Glob(filepath.Join(base, "users", "*", watchingStamp))
+		for _, f := range append(stamps, filepath.Join(base, watchingStamp)) {
+			if f == mine {
+				continue
+			}
+			if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) < watchingFor {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 type Member struct {
 	ID    string `json:"id"`
 	Login string `json:"login"`

@@ -6387,3 +6387,64 @@ func TestPartyHealth(t *testing.T) {
 		})
 	}
 }
+
+// Someone watching on any V-alt on the Pi (a person's own, or the owner's) makes every V-alt's heavy work step
+// aside, not only that V-alt's.
+func TestWatchingOnAnotherVAlt(t *testing.T) {
+	owner := t.TempDir()
+	dad := filepath.Join(owner, "users", "dad")
+	_ = os.MkdirAll(dad, 0o755)
+	mk := func(state string, member bool) *Workload {
+		w := (&pi{}).workload()
+		w.Sensors.Stamp, w.Sensors.OthersWatching = stampOf(state), othersWatching(state, member)
+		return w
+	}
+	ownerWork, dadWork := mk(owner, false), mk(dad, true)
+	if ownerWork.Watching() || dadWork.Watching() {
+		t.Fatal("nobody's watching yet")
+	}
+	done := dadWork.Streaming()
+	for i := 0; i < 100 && !ownerWork.Watching(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !ownerWork.Watching() || ownerWork.PauseReason(false) != "watching" {
+		t.Error("the owner's work steps aside while Dad watches on his own V-alt")
+	}
+	done()
+	old := time.Now().Add(-watchingFor - time.Second)
+	time.Sleep(50 * time.Millisecond)
+	_ = os.Chtimes(filepath.Join(dad, watchingStamp), old, old)
+	if ownerWork.Watching() {
+		t.Error("a while after Dad stopped, the owner's work carries on")
+	}
+	ownerWork.Streaming()
+	for i := 0; i < 100 && !dadWork.Watching(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !dadWork.Watching() {
+		t.Error("Dad's work steps aside while the owner watches")
+	}
+}
+
+// The Pi runs one heavy job at a time across every V-alt on it: a person's V-alt waits for the owner's to finish.
+func TestOneHeavyLaneOnThePi(t *testing.T) {
+	lane := filepath.Join(t.TempDir(), heavyLane)
+	_ = os.WriteFile(lane, nil, 0o644)
+	a, b := (&pi{}).workload(), (&pi{}).workload()
+	a.Lane, b.Lane = lane, lane
+	release, ok := a.Take(context.Background())
+	if !ok {
+		t.Fatal("the owner's V-alt takes the lane")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, ok := b.Take(ctx); ok {
+		t.Fatal("a person's V-alt waits while the owner's runs a heavy job")
+	}
+	release()
+	release2, ok := b.Take(context.Background())
+	if !ok {
+		t.Fatal("then it gets its turn")
+	}
+	release2()
+}

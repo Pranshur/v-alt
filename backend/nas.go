@@ -3675,13 +3675,20 @@ type Sensors struct {
 	PowerShort  func() bool        // the supply has dipped too low: heavy disk work can freeze the Pi
 	DriveTempC  func() (int, bool) // as the health check last read it
 	DriveAsleep func() bool        // spun down, as the health check last saw it
+	// Every V-alt on the Pi (the owner's and each person's) runs its own heavy work: each notes when it's sending a
+	// film (Stamp, every 30 s while it is), and each one's work steps aside while any of them is (OthersWatching).
+	Stamp          func()
+	OthersWatching func() bool
 	Previews    func() int64       // thumbnails being made now for someone browsing
 	Night       func() bool        // the night window (1 to 7 in the morning) the nightly jobs keep to
 }
 
 // Workload holds the heavy lane and who is watching, and answers the rules.
 type Workload struct {
-	Sensors    Sensors
+	Sensors Sensors
+	// Lane is a file every V-alt on the Pi can open (the owner's state folder): whoever holds a lock on it runs the
+	// one heavy job on the Pi, so the owner's and each person's V-alt take turns. "": this V-alt's own lane only.
+	Lane       string
 	heavy      chan struct{}
 	streams    atomic.Int64
 	lastStream atomic.Int64
@@ -3695,15 +3702,52 @@ func NewWorkload(s Sensors) *Workload {
 func (w *Workload) Take(ctx context.Context) (release func(), ok bool) {
 	select {
 	case w.heavy <- struct{}{}:
-		return func() { <-w.heavy }, true
 	case <-ctx.Done():
 		return func() {}, false
 	}
+	if w.Lane == "" {
+		return func() { <-w.heavy }, true
+	}
+	// Then the Pi's lane, shared by every V-alt: a lock on the file, taken through a read-only handle (a person's
+	// V-alt can't write the owner's folder, and needn't to lock).
+	f, err := os.Open(w.Lane)
+	if err != nil {
+		return func() { <-w.heavy }, true // no lane file (an older owner's V-alt): its own lane only
+	}
+	for waited := 0; ; waited++ {
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			break
+		}
+		if waited == 0 {
+			log.Printf("[work] another V-alt on the Pi is running a heavy job: waiting for it")
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			<-w.heavy
+			return func() {}, false
+		case <-time.After(2 * time.Second):
+		}
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+		<-w.heavy
+	}, true
 }
 
 // Streaming notes that a film is being sent to someone, until done is called.
 func (w *Workload) Streaming() (done func()) {
-	w.streams.Add(1)
+	if w.streams.Add(1) == 1 && w.Sensors.Stamp != nil {
+		// Said to the other V-alts while anything is being sent, every 30 s (and once more when it ends).
+		go func() {
+			for w.streams.Load() > 0 {
+				w.Sensors.Stamp()
+				time.Sleep(30 * time.Second)
+			}
+			w.Sensors.Stamp()
+		}()
+	}
 	return func() {
 		w.streams.Add(-1)
 		w.lastStream.Store(time.Now().Unix())
@@ -3712,7 +3756,10 @@ func (w *Workload) Streaming() (done func()) {
 
 // Watching says someone is playing or downloading a file, or was a moment ago.
 func (w *Workload) Watching() bool {
-	return w.streams.Load() > 0 || time.Since(time.Unix(w.lastStream.Load(), 0)) < watchingFor
+	if w.streams.Load() > 0 || time.Since(time.Unix(w.lastStream.Load(), 0)) < watchingFor {
+		return true
+	}
+	return w.Sensors.OthersWatching != nil && w.Sensors.OthersWatching()
 }
 
 // Night says whether it's the nightly jobs' window.
