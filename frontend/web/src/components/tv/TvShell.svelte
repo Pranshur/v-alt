@@ -10,6 +10,7 @@
   import TvPhotos from "./TvPhotos.svelte";
   import TvHouse from "./TvHouse.svelte";
   import TvNas from "./TvNas.svelte";
+  import TvParty, { party, partyShown, watchParties, stopParties } from "./TvParty.svelte";
   import { navigate } from "../../helpers/state.svelte.js";
   import { ui } from "../../helpers/state.svelte.js";
   import "./tv.css";
@@ -74,9 +75,21 @@
     document.activeElement?.blur?.();
   }
 
+  // Watch together: an invite, choosing who, or the lobby, over whatever's shown; it has the remote meanwhile.
+  let partier = $state();
+  const partying = $derived(partyShown());
+  function onPartyKey(ev) {
+    if (!partying) return;
+    const k = ev.key;
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    partier?.key(k);
+  }
+
   let follow;
   function onKey(ev) {
-    if (!onBar) return;
+    if (!onBar || partying) return;
     const k = ev.key;
     if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", " "].includes(k)) return;
     ev.preventDefault();
@@ -93,6 +106,7 @@
   // Back: a sheet open in a page closes; a title open closes; a page deeper than its top goes up a level; then the
   // remote goes to the menu; from the menu, Home; from Home's menu, out of V-alt.
   const pageBack = fromApp("Back", () => {
+    if (partying) return partier?.back() ?? true;
     if (!onBar && own(current)) {
       if (media?.back()) return true;
       toBar();
@@ -112,12 +126,14 @@
     const ticker = setInterval(() => {
       now = new Date();
     }, 15000);
+    window.addEventListener("keydown", onPartyKey, true);
     window.addEventListener("keydown", onKey, true);
+    watchParties();
     const up = () => toBar();
     window.addEventListener("tv-up-edge", up);
     // Back from the player: the lights Movie mode dimmed come back.
     window.addEventListener("vault-resumed", restoreAfterFilm);
-    return () => { clearInterval(ticker); window.removeEventListener("keydown", onKey, true); window.removeEventListener("tv-up-edge", up); window.removeEventListener("vault-resumed", restoreAfterFilm); };
+    return () => { stopParties(); clearInterval(ticker); window.removeEventListener("keydown", onPartyKey, true); window.removeEventListener("keydown", onKey, true); window.removeEventListener("tv-up-edge", up); window.removeEventListener("vault-resumed", restoreAfterFilm); };
   });
 </script>
 
@@ -137,14 +153,15 @@
 
 
 {#if current?.media}
-  <TvMedia bind:this={media} filter={current.media} active={!onBar} onEdge={toBar} />
+  <TvMedia bind:this={media} filter={current.media} active={!onBar && !partying} onEdge={toBar} />
 {:else if current?.photos}
-  <TvPhotos bind:this={media} active={!onBar} onEdge={toBar} />
+  <TvPhotos bind:this={media} active={!onBar && !partying} onEdge={toBar} />
 {:else if current?.house}
-  <TvHouse bind:this={media} active={!onBar} onEdge={toBar} />
+  <TvHouse bind:this={media} active={!onBar && !partying} onEdge={toBar} />
 {:else if current?.nas}
-  <TvNas bind:this={media} active={!onBar} onEdge={toBar} />
+  <TvNas bind:this={media} active={!onBar && !partying} onEdge={toBar} />
 {/if}
+<TvParty bind:this={partier} />
 
 <style>
   :global(html.tv-shell body) { background: #000; }

@@ -3543,3 +3543,360 @@ func Tell(addr, state, path string, body any) error {
 	}
 	return nil
 }
+
+// ---- Watch together ----
+// A party is two or more people watching one film from the library at the same moment, each on their own TV. The
+// owner's V-alt keeps every party (in memory: a party doesn't outlive a restart, and needn't). Each TV asks what
+// changed and is answered the moment something does (or after 25 seconds of nothing), so a pause on one shows on the
+// other within a blink. Where the film is is kept as a place and a time: Pos seconds at At (ms), moving on from
+// there while it plays. Only films and series from the library can be watched together, never anyone's own files.
+
+type partyPerson struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	In    bool   `json:"in"`    // joined (the host from the start)
+	Ready bool   `json:"ready"` // their TV is on the party
+	No    bool   `json:"no"`    // said not now
+}
+
+type party struct {
+	ID     string        `json:"id"`
+	Path   string        `json:"path"`
+	Title  string        `json:"title"`
+	Host   string        `json:"host"`
+	People []partyPerson `json:"people"`
+	State  string        `json:"state"` // lobby, playing, paused, ended
+	Pos    float64       `json:"pos"`
+	At     int64         `json:"at"`
+	By     string        `json:"by"`  // who last changed it (a name)
+	Did    string        `json:"did"` // what: joined, declined, started, paused, played, skipped, waiting, left
+	ByID   string        `json:"byId"`
+	Made   int64         `json:"made"`
+	Busy   int64         `json:"busy"` // last anything, for clearing away forgotten parties
+}
+
+const (
+	inviteLasts = 10 * time.Minute
+	partyIdle   = 3 * time.Hour
+)
+
+var parties = struct {
+	sync.Mutex
+	list  []*party
+	ver   int64
+	wake  chan struct{}
+	seen  map[string]time.Time // who has V-alt open on a TV now (asking for parties)
+	names map[string]string
+}{wake: make(chan struct{}), seen: map[string]time.Time{}, names: map[string]string{}}
+
+// partyChanged wakes everyone waiting; called with parties held.
+func partyChanged() {
+	parties.ver++
+	close(parties.wake)
+	parties.wake = make(chan struct{})
+}
+
+// partyMe is who's asking and their name.
+func (s *server) partyMe(r *http.Request) (string, string, error) {
+	if m, ok := sharer(r); ok {
+		if !m.Media {
+			return "", "", httpError{Code: http.StatusForbidden, Msg: "Watching together needs the film and series library."}
+		}
+		return m.ID, m.Name, nil
+	}
+	name := strings.TrimSpace(r.Header.Get("Tailscale-User-Name"))
+	if f, _, ok := strings.Cut(name, " "); ok {
+		name = f
+	}
+	if name == "" {
+		name = "Owner"
+	}
+	return ownerID, name, nil
+}
+
+// partyTidy ends invites nobody answered and clears parties long over; called with parties held.
+func partyTidy(now time.Time) bool {
+	changed := false
+	kept := parties.list[:0]
+	for _, p := range parties.list {
+		if p.State == "lobby" && now.Sub(time.UnixMilli(p.Made)) > inviteLasts {
+			for i := range p.People {
+				if !p.People[i].In && !p.People[i].No {
+					p.People[i].No, changed = true, true
+				}
+			}
+		}
+		if now.Sub(time.UnixMilli(p.Busy)) > partyIdle || (p.State == "ended" && now.Sub(time.UnixMilli(p.Busy)) > time.Minute) {
+			changed = true
+			continue
+		}
+		kept = append(kept, p)
+	}
+	parties.list = kept
+	return changed
+}
+
+// partyView is what one person sees: the party they're in, an invite waiting for them, and the time here.
+func partyView(me string) map[string]any {
+	var in, invite *party
+	for _, p := range parties.list {
+		if p.State == "ended" {
+			continue
+		}
+		for _, x := range p.People {
+			if x.ID != me {
+				continue
+			}
+			if x.In {
+				in = p
+			} else if !x.No && p.State == "lobby" && invite == nil {
+				invite = p
+			}
+		}
+	}
+	return map[string]any{"ver": parties.ver, "now": time.Now().UnixMilli(), "me": me, "party": in, "invite": invite}
+}
+
+// handleParty answers what's happening for the asker, waiting up to 25 seconds for a change after ?since=.
+func (s *server) handleParty(w http.ResponseWriter, r *http.Request) error {
+	me, name, err := s.partyMe(r)
+	if err != nil {
+		return err
+	}
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	parties.Lock()
+	parties.names[me] = name
+	if r.URL.Query().Get("tv") == "1" {
+		parties.seen[me] = time.Now()
+	}
+	if partyTidy(time.Now()) {
+		partyChanged()
+	}
+	for since > 0 && parties.ver <= since {
+		wake := parties.wake
+		parties.Unlock()
+		select {
+		case <-wake:
+		case <-time.After(25 * time.Second):
+		case <-r.Context().Done():
+			return nil
+		}
+		parties.Lock()
+		if since > 0 && parties.ver <= since {
+			break
+		}
+	}
+	view := partyView(me)
+	parties.Unlock()
+	WriteJSON(w, view)
+	return nil
+}
+
+// handlePartyPeople lists who can be invited: everyone with the library, and whether they have V-alt open on a TV.
+func (s *server) handlePartyPeople(w http.ResponseWriter, r *http.Request) error {
+	me, _, err := s.partyMe(r)
+	if err != nil {
+		return err
+	}
+	parties.Lock()
+	defer parties.Unlock()
+	out := []map[string]any{}
+	add := func(id, name string) {
+		if id == me {
+			return
+		}
+		seen, ok := parties.seen[id]
+		out = append(out, map[string]any{"id": id, "name": name, "onTV": ok && time.Since(seen) < 70*time.Second})
+	}
+	owner := parties.names[ownerID]
+	if owner == "" {
+		owner = "Owner"
+	}
+	add(ownerID, owner)
+	for _, m := range loadMembers(s.ownerState()) {
+		if m.Media {
+			add(m.ID, m.Name)
+		}
+	}
+	WriteJSON(w, out)
+	return nil
+}
+
+// handlePartyInvite starts a party for a film and invites people to it.
+func (s *server) handlePartyInvite(w http.ResponseWriter, r *http.Request) error {
+	me, name, err := s.partyMe(r)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Path, Title string
+		To          []string
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.libraryFile(req.Path)
+	if err != nil {
+		return err
+	}
+	may := map[string]string{ownerID: ""}
+	for _, m := range loadMembers(s.ownerState()) {
+		if m.Media {
+			may[m.ID] = m.Name
+		}
+	}
+	people := []partyPerson{{ID: me, Name: name, In: true}}
+	parties.Lock()
+	defer parties.Unlock()
+	for _, id := range req.To {
+		n, ok := may[id]
+		if !ok || id == me {
+			return httpError{Code: http.StatusBadRequest, Msg: "They can't watch films from this NAS."}
+		}
+		if id == ownerID {
+			if n = parties.names[ownerID]; n == "" {
+				n = "Owner"
+			}
+		}
+		people = append(people, partyPerson{ID: id, Name: n})
+	}
+	if len(people) < 2 {
+		return httpError{Code: http.StatusBadRequest, Msg: "Choose someone to watch with."}
+	}
+	partyLeave(me, name)
+	now := time.Now().UnixMilli()
+	title := strings.TrimSpace(req.Title)
+	if len(title) > 120 || title == "" {
+		title = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	}
+	pt := &party{ID: RandomID(), Path: p, Title: title, Host: me, People: people, State: "lobby", Made: now, Busy: now, By: name, ByID: me, Did: "invited"}
+	parties.list = append(parties.list, pt)
+	partyChanged()
+	log.Printf("[party] %s started one, %d invited", me, len(people)-1)
+	WriteJSON(w, partyView(me))
+	return nil
+}
+
+// partyLeave takes someone out of any party they're in; a party with one person left is over (they carry on alone).
+func partyLeave(me, name string) {
+	for _, p := range parties.list {
+		if p.State == "ended" {
+			continue
+		}
+		for i := range p.People {
+			if p.People[i].ID != me || !p.People[i].In {
+				continue
+			}
+			p.People[i].In, p.People[i].Ready, p.People[i].No = false, false, true
+			p.By, p.ByID, p.Did, p.Busy = name, me, "left", time.Now().UnixMilli()
+			left := 0
+			for _, x := range p.People {
+				if x.In {
+					left++
+				}
+			}
+			waiting := false
+			for _, x := range p.People {
+				waiting = waiting || (!x.In && !x.No)
+			}
+			if left < 2 && !(p.State == "lobby" && left == 1 && waiting) {
+				p.State = "ended"
+			}
+			log.Printf("[party] %s left; %d still in", me, left)
+		}
+	}
+}
+
+// handlePartyAct is everything done in a party: answering an invite, being ready, starting, pausing, playing,
+// skipping, waiting for a slow connection and leaving.
+func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
+	me, name, err := s.partyMe(r)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		ID, Act string
+		Pos     float64
+	}
+	if err := ReadJSON(r, &req); err != nil {
+		return err
+	}
+	if req.Pos < 0 || req.Pos > 24*3600 {
+		return httpError{Code: http.StatusBadRequest, Msg: "That position doesn't look right."}
+	}
+	parties.Lock()
+	defer parties.Unlock()
+	var p *party
+	at := -1
+	for _, x := range parties.list {
+		if x.ID != req.ID {
+			continue
+		}
+		for i := range x.People {
+			if x.People[i].ID == me {
+				p, at = x, i
+			}
+		}
+	}
+	if p == nil || p.State == "ended" {
+		return httpError{Code: http.StatusGone, Msg: "That party is over."}
+	}
+	now := time.Now().UnixMilli()
+	who := &p.People[at]
+	if req.Act != "join" && req.Act != "decline" && !who.In {
+		return httpError{Code: http.StatusConflict, Msg: "Join the party first."}
+	}
+	did := ""
+	switch req.Act {
+	case "join":
+		partyLeave(me, name)
+		who.In, who.No, who.Ready, did = true, false, false, "joined"
+	case "decline":
+		who.No, did = true, "declined"
+		if p.State == "lobby" {
+			waiting := false
+			for _, x := range p.People {
+				waiting = waiting || (!x.In && !x.No)
+			}
+			if !waiting && len(p.People) > 0 {
+				in := 0
+				for _, x := range p.People {
+					if x.In {
+						in++
+					}
+				}
+				if in < 2 {
+					p.State = "ended"
+				}
+			}
+		}
+	case "ready":
+		who.Ready = true
+	case "start":
+		// Three seconds from now, for both: time to count down and for each TV to open the film.
+		p.State, p.Pos, p.At, did = "playing", req.Pos, now+3000, "started"
+	case "pause", "wait":
+		p.State, p.Pos, p.At, did = "paused", req.Pos, now, map[string]string{"pause": "paused", "wait": "waiting"}[req.Act]
+	case "play":
+		p.State, p.Pos, p.At, did = "playing", req.Pos, now, "played"
+	case "seek":
+		if p.State == "lobby" {
+			return httpError{Code: http.StatusConflict, Msg: "Start it first."}
+		}
+		p.Pos, p.At, did = req.Pos, now, "skipped"
+	case "leave":
+		partyLeave(me, name)
+		partyChanged()
+		WriteJSON(w, partyView(me))
+		return nil
+	default:
+		return httpError{Code: http.StatusBadRequest, Msg: "Unknown."}
+	}
+	if did != "" {
+		p.By, p.ByID, p.Did = name, me, did
+	}
+	p.Busy = now
+	partyChanged()
+	WriteJSON(w, partyView(me))
+	return nil
+}

@@ -16,6 +16,7 @@
   import Icon from "../common/Icon.svelte";
   import TvGet from "./TvGet.svelte";
   import TvQueue from "./TvQueue.svelte";
+  import { party } from "./TvParty.svelte";
   import { post, ui } from "../../helpers/state.svelte.js";
   import { QUALITIES, availability, bySeason, lookSeason, pickAt, qualityName } from "../../helpers/media.svelte.js";
   import { resName } from "../../helpers/logic.js";
@@ -475,6 +476,7 @@
     ...(getsHere && page.kind === "movie" && page.ext ? ["film"] : []),
     ...(seasonGet && !page.items.length ? ["season"] : []),
     ...(page.ext || !page.items.length ? [] : ["play"]),
+    ...(page.ext || !page.items.length || !ui.me?.media ? [] : ["together"]),
     ...(seasonGet && page.items.length ? ["season"] : []),
     ...(!page.ext && next?.p?.resumeAt ? ["again"] : []),
     ...(getsHere && seasonGet && qualitiesHere.length > 1 ? ["quality"] : []),
@@ -628,6 +630,11 @@
       else if (a === "play") play(page, next.it);
       else if (a === "again") play(page, next.it, 0);
       else if (a === "list") toggleMyList(listItem);
+      else if (a === "together") {
+        // Watch together: what Play would play (the episode it's up to, for a series).
+        const it = next?.it || page.items[0], i = infos[page.key];
+        party.picking = { path: it.path, title: page.kind === "tv" ? `${i?.title || page.title} · ${label(it)}` : i?.title || page.title, backdrop: i?.backdrop || "" };
+      }
     }
     else if (part === 2) {
       const c = epCards[spot];
@@ -823,6 +830,8 @@
             {#if a === "quality"}
               {@const q = page.kind === "movie" && filmPick ? filmPick.d.res : quality}
               <span class="tv-btn tv-round q" class:tv-focus={part === 0 && spot === ai}><b>{q === "1080p" ? "FHD" : q === "720p" ? "HD" : q}</b><em>{qualityName(q)}{page.kind === "movie" && filmPick?.r.size ? ` · ${bytes(filmPick.r.size)}` : ""}</em></span>
+            {:else if a === "together"}
+              <span class="tv-btn tv-round" class:tv-focus={part === 0 && spot === ai}><Icon name="users" /><em>Watch together</em></span>
             {:else if a === "list" || a === "again"}
               {@const on = a === "list" && onMyList(listItem.id)}
               <span class="tv-btn tv-round" class:tv-focus={part === 0 && spot === ai}><Icon name={a === "again" ? "restore" : on ? "check" : "plus"} /><em>{a === "again" ? "Start over" : on ? "On My List" : "My List"}</em></span>

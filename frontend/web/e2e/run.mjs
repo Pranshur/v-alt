@@ -1799,7 +1799,7 @@ await back(); await sleep(200);
 // V-alt on a TV: a menu across the top, the title in focus as a big card, rows of tiles; the
 // remote starts on Play. All of V-alt is there (Files and the rest from the menu). A film sent from a phone plays.
 console.log("\n-- TV --");
-await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.search.includes("tv")) window.VaultApp = { tv: () => true, version: () => 99, play: (j) => { (window.__played = window.__played || []).push(JSON.parse(j).path); window.__tvStart = JSON.parse(j).start; }, castNow: () => "null" };` });
+await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.search.includes("tv")) window.VaultApp = { tv: () => true, version: () => 99, play: (j) => { (window.__played = window.__played || []).push(JSON.parse(j).path); window.__tvStart = JSON.parse(j).start; window.__party = JSON.parse(j).party; }, castNow: () => "null" };` });
 await cdp("Page.navigate", { url: BASE + "?tv" });
 await until(`!!document.querySelector(".tv-hero h1")?.textContent`, "TV home with its card");
 check(await ev(`[...document.querySelectorAll(".tv-pill")].map((p)=>p.getAttribute("aria-label")).join(",")==="Search,Home,Films,Series,Photos,House,NAS" && getComputedStyle(document.querySelector(".nav")).display==="none"`), "on a TV: a short menu across the top, and no phone tab bar");
@@ -1889,6 +1889,48 @@ const tvOpenFound = async () => {
   await tvKey("Enter", 13);
 };
 const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.replace(/\\s+/g," ").trim())`);
+// Watch together: from a film's page, invite someone with the library; the lobby shows who's in and who's ready;
+// Start opens the film on this TV, with the party. An invite from them shows over whatever's on screen.
+{
+  const as = (login) => ({ "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1", ...(login ? { "X-Dev-As": login } : {}) });
+  const api = async (path, body, login) => (await fetch(BASE + path, body ? { method: "POST", headers: as(login), body: JSON.stringify(body) } : { headers: as(login) })).json();
+  // Asha (added earlier) is given the film library.
+  await api("api/people/change", { id: "asha", media: true });
+  await tvSearch("orbit");
+  for (let n = 0; n < 6; n++) await tvKey("ArrowRight", 39);
+  await tvKey("Enter", 13);
+  await until(`!!document.querySelector(".tv-title")`, "Orbit's page", 5000).catch(() => {});
+  for (let n = 0; n < 4 && !(await ev(`document.querySelector(".tv-btn.tv-focus")?.textContent.includes("Watch together")`)); n++) await tvKey("ArrowRight", 39);
+  check(await ev(`document.querySelector(".tv-btn.tv-focus")?.textContent.includes("Watch together")`), "a film's page has Watch together", await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.trim()).join("|")`));
+  await tvKey("Enter", 13);
+  await until(`[...document.querySelectorAll(".tvp-who")].some((w)=>/Asha/.test(w.textContent))`, "people to invite", 4000).catch(() => {});
+  check(await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.querySelector("b").textContent).join(",")==="Asha" && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited: everyone with the library");
+  await tvShot("97-tv-party-pick");
+  await tvKey("Enter", 13);
+  await until(`document.querySelectorAll(".tvp-p").length===2`, "the lobby", 4000).catch(() => {});
+  check(await ev(`[...document.querySelectorAll(".tvp-p")].map((p)=>p.textContent.trim()).join("|").includes("Invited") && !document.querySelector(".tvp-lobby .tv-btn")?.textContent.includes("Start")`), "the lobby: Asha invited, no Start until she joins");
+  const inv = await api("api/party", null, "asha@gmail.com");
+  check(inv.invite?.title && /Orbit/.test(inv.invite.title) && inv.invite.by === "Owner", "Asha hears of the invite", JSON.stringify(inv.invite));
+  await api("api/party/act", { id: inv.invite.id, act: "join" }, "asha@gmail.com");
+  await api("api/party/act", { id: inv.invite.id, act: "ready" }, "asha@gmail.com");
+  await until(`[...document.querySelectorAll(".tvp-p")].every((p)=>/Ready/.test(p.textContent)) && /Start/.test(document.querySelector(".tvp-lobby .tv-btn.tv-focus")?.textContent||"")`, "everyone ready", 4000).catch(() => {});
+  check(await ev(`[...document.querySelectorAll(".tvp-p")].every((p)=>/Ready/.test(p.textContent)) && /Start/.test(document.querySelector(".tvp-lobby .tv-btn.tv-focus")?.textContent||"")`), "Asha joins: both ready, and Start in focus, at once");
+  await tvShot("98-tv-party-lobby");
+  await ev(`window.__played = []; window.__party = undefined`);
+  await tvKey("Enter", 13);
+  await until(`window.__party`, "the film opens with the party", 4000).catch(() => {});
+  check(await ev(`window.__party`) === inv.invite.id && /Orbit/.test((await ev(`window.__played`) || [])[0] || "") && !(await ev(`!!document.querySelector(".tvp")`)), "Start opens the film on this TV, following the party");
+  const after = await api("api/party", null, "asha@gmail.com");
+  check(after.party?.state === "playing" && after.party?.did === "started" && after.party.at > after.now, "Start is for both: a moment from now, so each TV can count down", JSON.stringify(after.party));
+  // Asha invites back; the card shows over whatever is on screen; Not now says no.
+  const back = await api("api/party/invite", { path: after.party.path, title: "Orbit Part Two", to: ["owner"] }, "asha@gmail.com");
+  await until(`!!document.querySelector(".tvp-card")`, "the invite card", 4000).catch(() => {});
+  check(await ev(`/Asha invites you/.test(document.querySelector(".tvp-card h2")?.textContent||"") && /Join/.test(document.querySelector(".tvp-card .tv-btn.tv-focus")?.textContent||"")`), "an invite shows on the TV, Join in focus");
+  await tvShot("99-tv-party-invite");
+  await tvKey("ArrowRight", 39); await tvKey("Enter", 13); await sleep(600);
+  const gone = await api("api/party", null, "asha@gmail.com");
+  check(!(await ev(`!!document.querySelector(".tvp")`)) && !gone.party && back.party?.id, "Not now closes the card and tells Asha", JSON.stringify(gone.party));
+}
 await tvSearch("glasswing");
 await tvOpenFound();
 await until(`/Get/.test(document.querySelector(".tv-title .tv-btn")?.textContent||"")`, "the film's Get button", 30000).catch(() => {});

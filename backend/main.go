@@ -376,6 +376,10 @@ func (s *server) routes() http.Handler {
 	api("POST /api/upload/cancel", s.handleUploadCancel)
 	api("GET /api/me", s.handleMe)
 	api("GET /api/people", s.handlePeople)
+	api("GET /api/party", s.handleParty)
+	api("GET /api/party/people", s.handlePartyPeople)
+	api("POST /api/party/invite", s.handlePartyInvite)
+	api("POST /api/party/act", s.handlePartyAct)
 	api("POST /api/people/add", s.handlePeopleAdd)
 	api("POST /api/people/change", s.handlePeopleChange)
 	api("GET /api/shares", s.handleShares)
@@ -496,7 +500,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 		defer func() {
 			took := time.Since(start)
 			tag, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/"), "/"), "/")
-			streams := r.URL.Path == "/api/file" || r.URL.Path == "/api/zip" || r.URL.Path == "/api/subtitle.vtt"
+			streams := r.URL.Path == "/api/file" || r.URL.Path == "/api/zip" || r.URL.Path == "/api/subtitle.vtt" || r.URL.Path == "/api/party"
 			change := r.Method != http.MethodGet && r.Method != http.MethodHead
 			failed := sw.code >= 500 || (sw.code >= 400 && sw.code != http.StatusNotFound)
 			if change || failed || (took > time.Second && !streams) {
@@ -557,6 +561,15 @@ func (s *server) guard(next http.Handler) http.Handler {
 				if !let {
 					http.Error(w, "Forbidden", http.StatusForbidden)
 					return
+				}
+			}
+		}
+		// Trying V-alt out on this computer (dev): a request can be someone the owner let in, so two TVs (or a test) can
+		// be two people. Never outside dev, where Tailscale says who's asking.
+		if s.cfg.dev && !s.cfg.member {
+			if login := r.Header.Get("X-Dev-As"); login != "" {
+				if m, _, ok := s.people.forLogin(login); ok {
+					r = withMember(r, m)
 				}
 			}
 		}
@@ -1344,6 +1357,8 @@ var memberHelperRoutes = map[string]bool{
 // memberShareRoutes are answered by the owner's Vault for everyone: it alone knows every share.
 var memberShareRoutes = map[string]bool{"GET /api/shares": true, "GET /api/shared-paths": true, "POST /api/shares/save": true, "POST /api/shares/remove": true,
 	"GET /api/links": true, "POST /api/links": true, "POST /api/links/remove": true, "POST /api/links/change": true,
+	// Watching together: every party is the owner's V-alt's, so people on different V-alts meet in one.
+	"GET /api/party": true, "GET /api/party/people": true, "POST /api/party/invite": true, "POST /api/party/act": true,
 	// The Android app, for everyone let in: one copy, on the owner's side.
 	"GET /api/app": true, "GET /app/vault.apk": true, "GET /app/vault-armv7.apk": true}
 
