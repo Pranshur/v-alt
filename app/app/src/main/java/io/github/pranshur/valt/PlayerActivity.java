@@ -598,7 +598,7 @@ public class PlayerActivity extends Activity {
             } else if (state.equals("paused")) {
                 partyCount.setVisibility(View.GONE);
                 if (player.isPlaying()) player.pause();
-                if (started && Math.abs(player.getTime() - pos) > 1500) player.setTime(pos);
+                if (started && Math.abs(player.getTime() - pos) > 1500 && loading.getVisibility() != View.VISIBLE) player.setTime(pos);
             }
         } finally {
             partyApplying = false;
@@ -628,7 +628,7 @@ public class PlayerActivity extends Activity {
         long t = System.currentTimeMillis();
         if (t - partyCaught < 15000) return; // loading after a catch-up jump isn't a stall to stop everyone for
         if (partyStall == 0) { partyStall = t; ui.postDelayed(() -> partyBuffering(loading.getVisibility() == View.VISIBLE), 2100); return; }
-        if (t - partyStall < 2000 || t - partyWaited < 20000) return;
+        if (t - partyStall < 2000 || t - partyWaited < 60000) return; // asks everyone to wait at most once a minute
         partyWaited = t;
         Log.i(TAG, "[party] stuck loading: everyone waits");
         partyTell("wait", player.getTime());
