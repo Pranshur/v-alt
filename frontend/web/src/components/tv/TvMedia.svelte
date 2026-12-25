@@ -633,7 +633,10 @@
       else if (a === "together") {
         // Watch together: what Play would play (the episode it's up to, for a series).
         const it = next?.it || page.items[0], i = infos[page.key];
-        party.picking = { path: it.path, title: page.kind === "tv" ? `${i?.title || page.title} · ${label(it)}` : i?.title || page.title, backdrop: i?.backdrop || "" };
+        // And the episode after it, offered to everyone at the end (Next episode together).
+        const nx = page.kind === "tv" ? page.items[page.items.indexOf(it) + 1] : null;
+        party.picking = { path: it.path, title: page.kind === "tv" ? `${i?.title || page.title} · ${label(it)}` : i?.title || page.title, backdrop: i?.backdrop || "",
+          next: nx ? { path: nx.path, title: `${i?.title || page.title} · ${label(nx)}` } : null };
       }
     }
     else if (part === 2) {

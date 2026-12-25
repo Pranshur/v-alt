@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/aes"
@@ -5801,7 +5802,7 @@ func TestPiRules(t *testing.T) {
 func TestWatching(t *testing.T) {
 	p := &pi{cpu: 50, load: 1}
 	w := p.workload()
-	done := w.Streaming()
+	done := w.Streaming("")
 	if !w.Watching() || w.Quiet() || w.PauseReason(false) != "watching" {
 		t.Fatal("playing")
 	}
@@ -6021,7 +6022,10 @@ func TestBackupRecordWriters(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(2)
-		go func(i int) { defer wg.Done(); n.write(BackupFile, backupState{State: "running", Drive: "Spare", Done: float64(i) / 20}) }(i)
+		go func(i int) {
+			defer wg.Done()
+			n.write(BackupFile, backupState{State: "running", Drive: "Spare", Done: float64(i) / 20})
+		}(i)
 		go func() { defer wg.Done(); n.backup(waitingFor("Spare")) }()
 	}
 	wg.Wait()
@@ -6056,7 +6060,12 @@ func TestConvQueue(t *testing.T) {
 	})
 	order := func() []string {
 		w := get(h, "/api/everywhere/queue")
-		var d struct{ Items []struct{ Path string; Paused bool } }
+		var d struct {
+			Items []struct {
+				Path   string
+				Paused bool
+			}
+		}
 		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || w.Code != 200 {
 			t.Fatalf("queue: %d %s", w.Code, w.Body.String())
 		}
@@ -6403,7 +6412,7 @@ func TestWatchingOnAnotherVAlt(t *testing.T) {
 	if ownerWork.Watching() || dadWork.Watching() {
 		t.Fatal("nobody's watching yet")
 	}
-	done := dadWork.Streaming()
+	done := dadWork.Streaming("")
 	for i := 0; i < 100 && !ownerWork.Watching(); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -6417,7 +6426,7 @@ func TestWatchingOnAnotherVAlt(t *testing.T) {
 	if ownerWork.Watching() {
 		t.Error("a while after Dad stopped, the owner's work carries on")
 	}
-	ownerWork.Streaming()
+	ownerWork.Streaming("")
 	for i := 0; i < 100 && !dadWork.Watching(); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -6447,4 +6456,326 @@ func TestOneHeavyLaneOnThePi(t *testing.T) {
 		t.Fatal("then it gets its turn")
 	}
 	release2()
+}
+
+// Watching together, scenario by scenario (the scenario book's numbers): people dropping and coming back, starting
+// without someone slow, two pressing at once, watching behind, a restart, a lost drive, everyone dropping, two
+// inviting each other at once, leaving and rejoining, and invites running out.
+func TestPartyScenarios(t *testing.T) {
+	s, h, root := setup(t)
+	_ = os.MkdirAll(filepath.Join(root, ".nas_movies"), 0o755)
+	for _, f := range []string{"Glass.Harbour.2024.mkv", "Glass.Harbour.Two.2025.mkv"} {
+		_ = os.WriteFile(filepath.Join(root, ".nas_movies", f), []byte("x"), 0o644)
+	}
+	post(h, "/api/people/add", `{"login":"a@x.com","name":"Asha"}`)
+	post(h, "/api/people/add", `{"login":"b@x.com","name":"Bina"}`)
+	_ = UsersFile(s.cfg.state).Update(func(u *Users) error {
+		u.Members[0].Media, u.Members[1].Media = true, true
+		return nil
+	})
+	asha, bina := loadMembers(s.cfg.state)[0], loadMembers(s.cfg.state)[1]
+	parties.Lock()
+	parties.list, parties.watch, parties.app, parties.gone = nil, map[string]int{}, map[string]int{}, map[string]int64{}
+	parties.Unlock()
+	call := func(m *member, path, body string) (int, map[string]any) {
+		fn := s.handlePartyAct
+		if strings.HasSuffix(path, "invite") {
+			fn = s.handlePartyInvite
+		} else if strings.HasPrefix(path, "/api/party?") || path == "/api/party" {
+			fn = s.handleParty
+		}
+		method := "POST"
+		if fn == nil || strings.HasPrefix(path, "/api/party?") || path == "/api/party" {
+			method = "GET"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if m != nil {
+			r = withMember(r, *m)
+		} else {
+			r.Header.Set("Tailscale-User-Name", "Pranshur Test")
+		}
+		w := httptest.NewRecorder()
+		if err := fn(w, r); err != nil {
+			var he httpError
+			if errors.As(err, &he) {
+				return he.Code, nil
+			}
+			return 500, nil
+		}
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	act := func(m *member, id, a string, extra string) (int, map[string]any) {
+		return call(m, "/api/party/act", `{"id":"`+id+`","act":"`+a+`"`+extra+`}`)
+	}
+	get := func(id string) *party {
+		parties.Lock()
+		defer parties.Unlock()
+		for _, p := range parties.list {
+			if p.ID == id {
+				cp := *p
+				cp.People = slices.Clone(p.People)
+				cp.Log = slices.Clone(p.Log)
+				return &cp
+			}
+		}
+		return nil
+	}
+	person := func(p *party, id string) partyPerson {
+		for _, x := range p.People {
+			if x.ID == id {
+				return x
+			}
+		}
+		return partyPerson{}
+	}
+	logged := func(p *party, did string) bool {
+		return slices.ContainsFunc(p.Log, func(e partyEvent) bool { return e.Did == did })
+	}
+	tick := func(after time.Duration) {
+		parties.Lock()
+		if partyTick(time.Now().Add(after).UnixMilli()) {
+			partyChanged()
+		}
+		parties.Unlock()
+	}
+	here := func(id string, n int) {
+		parties.Lock()
+		parties.watch[id] = n
+		parties.Unlock()
+	}
+
+	// A2: inviting two at once; A3: starting with one in, the other not answering.
+	_, v := call(nil, "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+asha.ID+`","`+bina.ID+`"],"next":{"path":".nas_movies/Glass.Harbour.Two.2025.mkv","title":"Glass Harbour Two"},"dev":"tv1"}`)
+	id := v["party"].(map[string]any)["id"].(string)
+	if p := get(id); p.Next == nil || p.Next.Title != "Glass Harbour Two" {
+		t.Error("the next episode goes with the party")
+	}
+	if c, _ := act(&asha, id, "join", ""); c != 200 {
+		t.Fatalf("join: %d", c)
+	}
+	here(ownerID, 1)
+	act(nil, id, "start", `,"pos":0`)
+	if p := get(id); p.State != "loading" || p.LoadAt == 0 {
+		t.Fatalf("starting: %+v", p.State)
+	}
+	// B4/D2: Asha's device goes while everyone loads: she's dropped, not waited for, and it starts.
+	act(nil, id, "loaded", `,"pos":0`)
+	tick(partyGone + time.Second)
+	if p := get(id); !person(p, asha.ID).Dropped || p.State != "playing" || !logged(p, "dropped") {
+		t.Fatalf("a drop while loading: %s, asha %+v", p.State, person(p, asha.ID))
+	}
+	// D3: she opens V-alt again: she's back, nobody paused.
+	here(asha.ID, 1)
+	tick(partyGone + 2*time.Second)
+	if p := get(id); person(p, asha.ID).Dropped || p.State != "playing" || !logged(p, "back") {
+		t.Fatalf("back: %+v", person(p, asha.ID))
+	}
+	// C1/C5: Asha pauses; the owner's pause a moment later is too late, and is told who was first.
+	act(&asha, id, "pause", `,"pos":100`)
+	if _, v := act(nil, id, "pause", `,"pos":101`); v["beat"] != "Asha" {
+		t.Errorf("a second press: %v", v["beat"])
+	}
+	if p := get(id); p.Pos != 100 || !logged(p, "too late") {
+		t.Errorf("the first press stands: %v", p.Pos)
+	}
+	// C3: play starts a moment ahead, the same instant everywhere.
+	parties.Lock()
+	for _, p := range parties.list {
+		p.CtrlAt = 0
+	}
+	parties.Unlock()
+	act(nil, id, "play", `,"pos":100`)
+	if p := get(id); p.State != "playing" || p.At < time.Now().UnixMilli()+partyPlayLead/2 {
+		t.Errorf("play ahead: %s at %d", p.State, p.At-time.Now().UnixMilli())
+	}
+	// E1/E2: the party waits for Asha twice; the third time she watches behind and nobody waits.
+	for i := 0; i < 3; i++ {
+		act(&asha, id, "wait", `,"pos":110`)
+		p := get(id)
+		if i < 2 && (p.State != "paused" || p.WaitFor != asha.ID) {
+			t.Fatalf("wait %d: %s", i, p.State)
+		}
+		if i == 2 && (p.State != "playing" || !person(p, asha.ID).Behind) {
+			t.Fatalf("third wait: %s, behind %v", p.State, person(p, asha.ID).Behind)
+		}
+		if i < 2 {
+			parties.Lock()
+			for _, x := range parties.list {
+				if x.ID == id {
+					partyResume(x, time.Now().UnixMilli())
+				}
+			}
+			parties.Unlock()
+		}
+	}
+	if p := get(id); !logged(p, "waited") || !logged(p, "behind") {
+		t.Error("waits and watching behind are logged")
+	}
+	act(&asha, id, "catchup", "")
+	// A5/D4: one device per person: rejoining on another moves them there, and the log says so.
+	act(&asha, id, "ready", `,"dev":"asha-tv"`)
+	act(&asha, id, "rejoin", `,"dev":"asha-phone"`)
+	if p := get(id); person(p, asha.ID).Dev != "asha-phone" || !logged(p, "moved") {
+		t.Errorf("moved device: %q", person(p, asha.ID).Dev)
+	}
+	if p := get(id); person(p, asha.ID).Behind {
+		t.Error("caught up")
+	}
+	// B2: the next film together; Asha's device is slow, and the owner starts without her.
+	act(nil, id, "film", `,"path":".nas_movies/Glass.Harbour.Two.2025.mkv","title":"Glass Harbour Two"`)
+	act(nil, id, "loaded", "")
+	if p := get(id); p.State != "loading" || p.Title != "Glass Harbour Two" || p.Next != nil {
+		t.Fatalf("next film: %s %s", p.State, p.Title)
+	}
+	act(nil, id, "startwithout", "")
+	if p := get(id); p.State != "playing" || !person(p, asha.ID).Late || !logged(p, "started without") {
+		t.Fatalf("start without: %s", p.State)
+	}
+	// G1: a film in a party is in use: a converted copy waits.
+	if !filmInUse(s.cfg.state, ".nas_movies/Glass.Harbour.Two.2025.mkv") {
+		t.Error("a film being watched together is in use")
+	}
+	// D8: V-alt restarts mid-film: the party is back, paused where it was.
+	parties.Lock()
+	parties.file = filepath.Join(s.cfg.state, partyFile)
+	partyChanged()
+	parties.list = nil
+	parties.Unlock()
+	s.loadParties()
+	if p := get(id); p == nil || p.State != "paused" || !logged(p, "restarted") || p.Pos < 0 {
+		t.Fatalf("after a restart: %+v", p)
+	}
+	parties.Lock()
+	parties.file = ""
+	parties.Unlock()
+	// G2: the drive goes: everyone's paused and play waits; it's back; then the film is deleted and it ends.
+	parties.Lock()
+	partyFilm(id, "drive", time.Now().UnixMilli())
+	parties.Unlock()
+	if c, _ := act(nil, id, "play", `,"pos":5`); c != http.StatusConflict {
+		t.Errorf("play with the drive lost: %d", c)
+	}
+	parties.Lock()
+	partyFilm(id, "", time.Now().UnixMilli())
+	parties.Unlock()
+	if p := get(id); p.Lost != "" || !logged(p, "drive back") {
+		t.Error("drive back")
+	}
+	// D9: Bina joins late (D10), Asha leaves on purpose; the party carries on, and she may rejoin.
+	act(&bina, id, "join", "")
+	here(bina.ID, 1)
+	act(&asha, id, "leave", "")
+	_, v = call(&asha, "/api/party", "")
+	if v["party"] != nil || v["left"] == nil {
+		t.Fatalf("after leaving: %v", v)
+	}
+	if c, _ := act(&asha, id, "rejoin", ""); c != 200 {
+		t.Fatalf("rejoin: %d", c)
+	}
+	if p := get(id); !person(p, asha.ID).In {
+		t.Error("rejoined")
+	}
+	// D7: everyone drops: paused where it was, kept a while, then over.
+	here(ownerID, 0)
+	here(asha.ID, 0)
+	here(bina.ID, 0)
+	act(nil, id, "play", `,"pos":5`)
+	tick(partyGone + 5*time.Second)
+	if p := get(id); p.State != "paused" || p.Alone == 0 || !logged(p, "everyone dropped") {
+		t.Fatalf("everyone dropped: %s", p.State)
+	}
+	tick(partyKept + time.Minute)
+	if p := get(id); p != nil && p.State != "ended" {
+		t.Fatalf("nobody came back: %s", p.State)
+	}
+	// G3: a film deleted mid-party ends it, and says why.
+	_, v = call(nil, "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+asha.ID+`"]}`)
+	id2 := v["party"].(map[string]any)["id"].(string)
+	// A10: Asha invites the owner to the same film at the same moment: she joins the owner's party instead.
+	_, v = call(&asha, "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["owner"]}`)
+	if got := v["party"].(map[string]any)["id"]; got != id2 {
+		t.Fatalf("two invites at once made two parties")
+	}
+	here(ownerID, 1)
+	here(asha.ID, 1)
+	act(nil, id2, "start", `,"pos":0`)
+	parties.Lock()
+	partyFilm(id2, "film", time.Now().UnixMilli())
+	parties.Unlock()
+	if _, v = call(&asha, "/api/party", ""); v["over"] == nil || v["over"].(map[string]any)["why"] != "film gone" {
+		t.Errorf("film gone: %v", v)
+	}
+	// A3: an invite nobody answers runs out; inviting again works.
+	_, v = call(nil, "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+bina.ID+`"]}`)
+	id3 := v["party"].(map[string]any)["id"].(string)
+	tick(inviteLasts + time.Minute)
+	if p := get(id3); !person(p, bina.ID).Expired {
+		t.Fatal("an unanswered invite runs out")
+	}
+	if c, _ := act(&bina, id3, "join", ""); c != http.StatusGone {
+		t.Errorf("joining a run-out invite: %d", c)
+	}
+	act(nil, id3, "invite", `,"to":["`+bina.ID+`"]`)
+	if c, _ := act(&bina, id3, "join", ""); c != 200 {
+		t.Errorf("joining after inviting again: %d", c)
+	}
+}
+
+// The live stream: what you see at once, again the moment anything changes, and while it's open you're there.
+func TestPartyEvents(t *testing.T) {
+	s, _, _ := setup(t)
+	parties.Lock()
+	parties.list, parties.watch, parties.app, parties.gone = nil, map[string]int{}, map[string]int{}, map[string]int64{}
+	parties.Unlock()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Tailscale-User-Name", "Pranshur Test")
+		if err := s.handlePartyEvents(w, r); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/party/events?watch=1", nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(res.Body)
+	next := func() map[string]any {
+		for {
+			l, err := rd.ReadString('\n')
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d, ok := strings.CutPrefix(l, "data: "); ok {
+				var v map[string]any
+				_ = json.Unmarshal([]byte(d), &v)
+				return v
+			}
+		}
+	}
+	first := next()
+	parties.Lock()
+	if parties.watch[ownerID] != 1 {
+		t.Error("an open stream from a player counts as being there")
+	}
+	partyChanged()
+	parties.Unlock()
+	if second := next(); second["ver"].(float64) <= first["ver"].(float64) {
+		t.Error("a change is sent at once")
+	}
+	cancel()
+	res.Body.Close()
+	for i := 0; i < 100; i++ {
+		parties.Lock()
+		n := parties.watch[ownerID]
+		parties.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("a closed stream no longer counts")
 }

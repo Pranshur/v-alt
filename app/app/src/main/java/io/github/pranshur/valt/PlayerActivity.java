@@ -206,7 +206,8 @@ public class PlayerActivity extends Activity {
         findTVs();
         boolean fromCast = getIntent().getStringExtra("item") == null;
         startCast(fromCast);
-        if (!partyId.isEmpty()) queue.clear(); // together, it's the one film: nothing plays on by itself
+        // Together, it's the one film: nothing plays on by itself (the next episode is offered at the end, for everyone).
+        if (!partyId.isEmpty()) { partyQueue.addAll(queue); partyNext = queue.isEmpty() ? null : queue.get(0); queue.clear(); }
         if (!fromCast) load(current, getIntent().getDoubleExtra("start", 0));
         if (!partyId.isEmpty()) partyStart();
         wire();
@@ -355,6 +356,7 @@ public class PlayerActivity extends Activity {
                 Log.i(TAG, "[play] ended: " + current.path + (queue.isEmpty() ? "" : ", next of " + queue.size()));
                 ended = true;
                 report(true);
+                if (partyOn) { partyEndShow(); break; }
                 if (SLEEP[sleepIndex] == -1) { sleepIndex = 0; finish(); return; }
                 if (queue.isEmpty()) finish();
                 else startUpNext();
@@ -370,6 +372,7 @@ public class PlayerActivity extends Activity {
                     break;
                 }
                 loading.setVisibility(View.GONE);
+                if (partyOn && !started) { partyTell("failed", 0); break; }
                 flash(null, "This file couldn't be played");
                 break;
         }
@@ -481,83 +484,336 @@ public class PlayerActivity extends Activity {
     }
 
     // ---- Watch together ----
-    // A party (TvParty on the TV's page, the NAS keeps it): this player asks the NAS what changed and is answered the
-    // moment anything does, then plays, pauses or moves to where the party is. Its own presses go to the NAS for
-    // everyone. Every second it checks it's within a second of where the party is (the NAS's clock, not this TV's),
-    // and quietly moves if not. A slow connection pauses everyone a moment. Leaving the player leaves the party; the
-    // last one in carries on alone.
-    private String partyId = "", partyMe = "", partyNote = "";
+    // A party (the NAS keeps it): this player keeps a live stream open to the NAS and hears every change the moment it
+    // happens (an older NAS: asks and is answered at the next change), then plays, pauses or moves to where the party is.
+    // Its own presses go to the NAS for everyone. It keeps in step on the NAS's clock (set against it by several quick
+    // asks, the quickest kept), quietly a touch faster or slower when a little off, and jumps when well off. Everything
+    // anyone does is in the party's log (Up on a paused TV, Menu, or the faces on a phone); what matters flashes up.
+    // Leaving the app without saying so drops this person (the others carry on, and they can rejoin from home); Back
+    // asks before leaving the party.
+    private String partyId = "", partyMe = "", partyDev = "";
     private JSONObject party;
-    private long partyVer, partySkew, partyStall, partyWaited;
-    private long partyCaught; // when this TV last jumped to catch up with the party
-    private boolean partyLoaded, partyMuted; // loaded at the start (told the party), and kept silent while loading
-    private volatile boolean partyOn;
+    private long partyVer, partyStall, partyWaited, partyClockAt, partyClockBase;
+    private volatile long partySkew;
+    private long partyCaught; // when this device last jumped to catch up with the party
+    private boolean partyLoaded, partyMuted, partyLeaving; // loaded at the start; kept silent while loading; Leave chosen
+    private volatile boolean partyOn, partyVisible = true, partyLongPoll;
+    private volatile java.net.HttpURLConnection partyConn;
     private boolean partyApplying;
-    private TextView partyCount;
+    private float partyRate = 1f;
+    private Item partyNext; // the next episode, for Next episode together (the party's, or this device's queue)
+    private final List<Item> partyQueue = new ArrayList<>();
+    private TextView partyCount, partyPill, partyButton;
+    private String partyAct;
+    private LinearLayout partyBoard, partyFaces;
+    private FrameLayout partyPanel; // over everything: the log, the leave question, or the end
+    private int partyPanelKind;     // 0 none, 1 the log, 2 leaving, 3 the end
+    private final java.util.Set<String> partySeen = new java.util.HashSet<>();
     private final Runnable partyTick = this::partySync;
+    private final Runnable partyPillHide = () -> { if (partyPill != null) partyPill.animate().alpha(0f).setDuration(250).withEndAction(() -> partyPill.setVisibility(View.GONE)).start(); };
 
     private void partyStart() {
         partyOn = true;
-        Log.i(TAG, "[party] following " + partyId);
+        android.content.SharedPreferences prefs = getSharedPreferences("valt", MODE_PRIVATE);
+        partyDev = prefs.getString("dev", "");
+        if (partyDev.isEmpty()) { partyDev = java.util.UUID.randomUUID().toString().substring(0, 12); prefs.edit().putString("dev", partyDev).apply(); }
+        Log.i(TAG, "[party] following " + partyId + " on " + partyDev);
+        FrameLayout frame = findViewById(R.id.frame);
         partyCount = new TextView(this);
         partyCount.setTextColor(0xFFFFFFFF);
-        partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 140);
+        partyCount.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 140);
         partyCount.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         partyCount.setShadowLayer(40, 0, 12, 0x99000000);
         partyCount.setGravity(Gravity.CENTER);
         partyCount.setVisibility(View.GONE);
-        ((FrameLayout) findViewById(R.id.frame)).addView(partyCount, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        new Thread(() -> {
-            int fails = 0;
-            while (partyOn) {
-                try {
-                    String body = VaultApi.get(base + "api/party?since=" + partyVer, 6000, 35000);
-                    JSONObject d = new JSONObject(body);
-                    fails = 0;
-                    ui.post(() -> partyApply(d));
-                    // Don't ask again before this answer is taken in.
-                    long v = d.optLong("ver");
-                    for (int i = 0; i < 50 && partyOn && partyVer < v; i++) Thread.sleep(20);
-                } catch (Exception e) {
-                    fails++;
-                    Log.i(TAG, "[party] not reachable (" + fails + "): " + e);
-                    try { Thread.sleep(Math.min(10000, 1000L * fails)); } catch (InterruptedException ie) { return; }
-                }
-            }
-        }, "party").start();
+        frame.addView(partyCount, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        partyBoard = new LinearLayout(this);
+        partyBoard.setOrientation(LinearLayout.VERTICAL);
+        partyBoard.setPadding(dp(28), dp(22), dp(28), dp(22));
+        partyBoard.setBackground(partyRound(0xB3141418, 22));
+        partyBoard.setVisibility(View.GONE);
+        frame.addView(partyBoard, new FrameLayout.LayoutParams(dp(tvHere ? 420 : 300), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        partyButton = new TextView(this);
+        partyButton.setTextColor(0xFF000000);
+        partyButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, tvHere ? 18 : 15);
+        partyButton.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        partyButton.setPadding(dp(22), dp(11), dp(22), dp(11));
+        partyButton.setBackground(partyRound(0xFFFFFFFF, 999));
+        partyButton.setVisibility(View.GONE);
+        partyButton.setOnClickListener(v -> partyPress());
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        bl.bottomMargin = dp(tvHere ? 70 : 110);
+        frame.addView(partyButton, bl);
+        partyPill = new TextView(this);
+        partyPill.setTextColor(0xFFFFFFFF);
+        partyPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        partyPill.setPadding(dp(10), dp(7), dp(16), dp(7));
+        partyPill.setCompoundDrawablePadding(dp(9));
+        partyPill.setBackground(partyRound(0xA6141418, 999));
+        partyPill.setVisibility(View.GONE);
+        partyPill.setOnClickListener(v -> partyLogShow());
+        FrameLayout.LayoutParams pl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        pl.setMargins(0, dp(22), dp(24), 0);
+        frame.addView(partyPill, pl);
+        partyFaces = new LinearLayout(this);
+        partyFaces.setGravity(Gravity.CENTER_VERTICAL);
+        partyFaces.setPadding(dp(8), dp(6), dp(12), dp(6));
+        partyFaces.setBackground(partyRound(0x8C141418, 999));
+        partyFaces.setVisibility(View.GONE);
+        partyFaces.setOnClickListener(v -> partyLogShow());
+        FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+        fl.setMargins(dp(24), 0, 0, dp(tvHere ? 24 : 96));
+        frame.addView(partyFaces, fl);
+        partyPanel = new FrameLayout(this);
+        partyPanel.setVisibility(View.GONE);
+        partyPanel.setClickable(true);
+        partyPanel.setOnClickListener(v -> { if (partyPanelKind == 1) partyPanelHide(); });
+        frame.addView(partyPanel, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        new Thread(this::partyListen, "party").start();
+        net.execute(this::partyClock);
+        partyTell("ready", 0);
         ui.postDelayed(partyTick, 1000);
         ui.postDelayed(partyHealth, 3000);
+    }
+
+    /** The live stream from the NAS: what this person sees, again at every change. Closed while the app is away (so
+     *  the NAS counts them as gone after a while), opened again when it's back. An older NAS: asked and answered. */
+    private void partyListen() {
+        int fails = 0;
+        while (partyOn) {
+            try {
+                if (!partyVisible) { Thread.sleep(500); continue; }
+                if (partyLongPoll) {
+                    JSONObject d = new JSONObject(VaultApi.get(base + "api/party?since=" + partyVer, 6000, 35000));
+                    fails = 0;
+                    ui.post(() -> partyApply(d));
+                    long v = d.optLong("ver");
+                    for (int i = 0; i < 50 && partyOn && partyVer < v; i++) Thread.sleep(20);
+                    continue;
+                }
+                java.net.HttpURLConnection c = VaultApi.open(base + "api/party/events?watch=1&dev=" + partyDev, 6000, 45000);
+                partyConn = c;
+                int code = c.getResponseCode();
+                if (code == 404) { partyLongPoll = true; c.disconnect(); Log.i(TAG, "[party] an older NAS: asking instead"); continue; }
+                if (code != 200) throw new java.io.IOException("HTTP " + code);
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), java.nio.charset.StandardCharsets.UTF_8));
+                String l;
+                while (partyOn && partyVisible && (l = r.readLine()) != null) {
+                    if (!l.startsWith("data: ")) continue;
+                    JSONObject d = new JSONObject(l.substring(6));
+                    fails = 0;
+                    ui.post(() -> partyApply(d));
+                }
+                c.disconnect();
+            } catch (InterruptedException ie) {
+                return;
+            } catch (Exception e) {
+                if (!partyOn) return;
+                if (!partyVisible) continue;
+                fails++;
+                Log.i(TAG, "[party] not reachable (" + fails + "): " + e);
+                try { Thread.sleep(Math.min(10000, 1000L * fails)); } catch (InterruptedException ie) { return; }
+            }
+        }
+    }
+
+    /** Sets this device's clock against the NAS's: five quick asks, the quickest kept (half its time each way). */
+    private void partyClock() {
+        long best = Long.MAX_VALUE, skew = 0;
+        for (int i = 0; i < 5 && partyOn; i++) {
+            try {
+                long t0 = System.currentTimeMillis();
+                long n = new JSONObject(VaultApi.get(base + "api/party/time", 4000, 4000)).optLong("now");
+                long t1 = System.currentTimeMillis();
+                if (n > 0 && t1 - t0 < best) { best = t1 - t0; skew = n - (t0 + t1) / 2; }
+            } catch (Exception e) {
+                if (e instanceof VaultApi.Refused) return; // an older NAS: its answers' time does
+            }
+        }
+        if (best == Long.MAX_VALUE) return;
+        partySkew = skew;
+        partyClockAt = android.os.SystemClock.elapsedRealtime();
+        partyClockBase = System.currentTimeMillis() - partyClockAt;
+        Log.i(TAG, "[party] clock set: " + skew + " ms off the NAS (" + best + " ms there and back)");
+    }
+
+    private static JSONObject partyPerson(JSONObject p, String id) {
+        org.json.JSONArray ppl = p == null ? null : p.optJSONArray("people");
+        for (int k = 0; ppl != null && k < ppl.length(); k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x != null && id.equals(x.optString("id"))) return x;
+        }
+        return null;
     }
 
     private void partyApply(JSONObject d) {
         if (!partyOn) return;
         partyVer = d.optLong("ver");
-        partySkew = d.optLong("now") - System.currentTimeMillis();
+        if (partyClockAt == 0) partySkew = d.optLong("now") - System.currentTimeMillis();
         partyMe = d.optString("me");
+        if (!d.optString("beat").isEmpty()) partyFlash(d.optString("beat") + " pressed just before you", d.optString("beat"));
         JSONObject p = d.optJSONObject("party");
         if (p == null || !partyId.equals(p.optString("id"))) {
-            // Everyone else left: carrying on alone, from here.
-            partyOn = false;
-            party = null;
-            ui.removeCallbacks(partyTick);
-            if (partyCount != null) partyCount.setVisibility(View.GONE);
-            flash(null, "Watching on your own now");
-            Log.i(TAG, "[party] over");
+            JSONObject over = d.optJSONObject("over");
+            String why = over != null && partyId.equals(over.optString("id")) ? over.optString("why") : "";
+            partyOff(why.equals("film gone") ? "The film was moved or deleted" : why.equals("drive lost") ? "The NAS's drive didn't come back" : "Watching on your own now");
             return;
         }
-        party = p;
-        // Who did what, when it wasn't this TV.
-        String note = p.optString("by") + "|" + p.optString("did") + "|" + p.optLong("at");
-        if (!note.equals(partyNote) && !partyMe.equals(p.optString("byId"))) {
-            String by = p.optString("by"), did = p.optString("did"), say = null;
-            if (did.equals("paused")) say = by + " paused";
-            else if (did.equals("played")) say = by + " pressed play";
-            else if (did.equals("skipped")) say = by + " skipped to " + clock((long) (p.optDouble("pos") * 1000));
-            else if (did.equals("left")) say = by + " left";
-            if (say != null) flash(null, say);
+        // Joined on another device: that one watches now.
+        JSONObject mine = partyPerson(p, partyMe);
+        String dev = mine == null ? "" : mine.optString("dev");
+        if (!dev.isEmpty() && !dev.equals(partyDev)) {
+            if (player != null && player.isPlaying()) player.pause();
+            partyOff("Watching on your other device now");
+            return;
         }
-        partyNote = note;
+        // The next film together: everyone loads it.
+        String path = p.optString("path");
+        if (!path.isEmpty() && current != null && !path.equals(current.path)) {
+            Item it = partyNext != null && partyNext.path.equals(path) ? partyNext : partyItem(path, p.optString("title"));
+            partyNext = null;
+            partyLoaded = false;
+            partyMoved = false;
+            partyLoadingSince = 0;
+            partyPanelHide();
+            Log.i(TAG, "[party] next together: " + path);
+            load(it, 0);
+        }
+        party = p;
+        // The next episode, as the party has it (whoever started it): this device's own copy if it has one (with subtitles).
+        JSONObject nx = p.optJSONObject("next");
+        if (nx != null && (partyNext == null || !partyNext.path.equals(nx.optString("path")))) {
+            Item mineToo = null;
+            for (Item q : partyQueue) if (q.path.equals(nx.optString("path"))) mineToo = q;
+            partyNext = mineToo != null ? mineToo : partyItem(nx.optString("path"), nx.optString("title"));
+        }
+        partyNews(p);
+        partyFacesFill();
+        if (partyPanelKind == 1) partyLogFill();
         partySync();
+    }
+
+    /** A film from the library by its path, as the player plays one. */
+    private Item partyItem(String path, String title) {
+        try {
+            return new Item(new JSONObject().put("url", base + "api/file?path=" + URLEncoder.encode(path, "UTF-8").replace("+", "%20")).put("title", title).put("path", path));
+        } catch (Exception e) {
+            return current;
+        }
+    }
+
+    /** Stops following the party, saying why: from here it plays on its own. */
+    private void partyOff(String why) {
+        partyOn = false;
+        party = null;
+        ui.removeCallbacks(partyTick);
+        for (View v : new View[]{partyCount, partyBoard, partyButton, partyFaces, partySlow}) if (v != null) v.setVisibility(View.GONE);
+        if (partyPanelKind != 3) partyPanelHide();
+        if (player != null && partyRate != 1f) { player.setRate(1f); partyRate = 1f; }
+        java.net.HttpURLConnection c = partyConn;
+        if (c != null) net.execute(c::disconnect);
+        flash(null, why);
+        Log.i(TAG, "[party] over: " + why);
+    }
+
+    /** What happened since the last look, flashed up: someone else's press, a drop, a wait. Nothing on the first look. */
+    private void partyNews(JSONObject p) {
+        org.json.JSONArray log = p.optJSONArray("log");
+        if (log == null) return;
+        boolean first = partySeen.isEmpty();
+        for (int k = 0; k < log.length(); k++) {
+            JSONObject e = log.optJSONObject(k);
+            if (e == null) continue;
+            String key = e.optLong("at") + e.optString("did") + e.optString("id");
+            if (!partySeen.add(key) || first) continue;
+            String did = e.optString("did");
+            if (e.optString("id").equals(partyMe) || !PartySync.flashes(did)) continue;
+            partyFlash(PartySync.line(did, e.optString("who"), e.optString("note"), false), e.optString("who"));
+        }
+    }
+
+    /** The pill at the top right, for 4 s, with who it was (and, on a paused TV, how to open the log). */
+    private void partyFlash(String text, String who) {
+        if (partyPill == null) return;
+        boolean paused = party != null && party.optString("state").equals("paused");
+        partyPill.setText(tvHere && paused ? text + "  ·  ▲ log" : text);
+        partyPill.setCompoundDrawablesRelativeWithIntrinsicBounds(who == null || who.isEmpty() ? null : partyFace(who, 22, false), null, null, null);
+        partyPill.animate().cancel();
+        partyPill.setAlpha(1f);
+        partyPill.setVisibility(View.VISIBLE);
+        partyPill.removeCallbacks(partyPillHide);
+        partyPill.postDelayed(partyPillHide, 4000);
+    }
+
+    /** Someone's round face: their first letter on their colour (the same on every device), a red dot if dropped. */
+    private android.graphics.drawable.Drawable partyFace(String name, int sizeDp, boolean dropped) {
+        int px = dp(sizeDp);
+        Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        int h = 0;
+        for (int i = 0; i < name.length(); i++) h = (h * 31 + name.charAt(i)) % 360;
+        android.graphics.Paint pt = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        pt.setShader(new android.graphics.LinearGradient(0, 0, px, px, partyHsl(h, .75f, .62f), partyHsl((h + 30) % 360, .55f, .38f), android.graphics.Shader.TileMode.CLAMP));
+        if (dropped) pt.setAlpha(110);
+        c.drawCircle(px / 2f, px / 2f, px / 2f, pt);
+        android.graphics.Paint tx = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        tx.setColor(0xFFFFFFFF);
+        tx.setTextSize(px * 0.46f);
+        tx.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tx.setTextAlign(android.graphics.Paint.Align.CENTER);
+        String letter = name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase(Locale.ROOT);
+        c.drawText(letter, px / 2f, px / 2f - (tx.descent() + tx.ascent()) / 2, tx);
+        if (dropped) {
+            android.graphics.Paint dot = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            dot.setColor(0xFFFF453A);
+            c.drawCircle(px * 0.82f, px * 0.82f, px * 0.17f, dot);
+        }
+        android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), b);
+        d.setBounds(0, 0, px, px);
+        return d;
+    }
+
+    private static int partyHsl(float h, float s, float l) {
+        float c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60f) % 2 - 1)), m = l - c / 2;
+        float r, g, b;
+        if (h < 60) { r = c; g = x; b = 0; } else if (h < 120) { r = x; g = c; b = 0; } else if (h < 180) { r = 0; g = c; b = x; }
+        else if (h < 240) { r = 0; g = x; b = c; } else if (h < 300) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
+        return 0xFF000000 | Math.round((r + m) * 255) << 16 | Math.round((g + m) * 255) << 8 | Math.round((b + m) * 255);
+    }
+
+    private android.graphics.drawable.GradientDrawable partyRound(int color, int radiusDp) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        if ((color >>> 24) < 0xF0) g.setStroke(Math.max(1, dp(0.5f)), 0x1FFFFFFF);
+        return g;
+    }
+
+    /** The faces of everyone in, at the bottom left: shown with the controls, in the countdown, and while anyone's
+     *  dropped (a red dot on them). Tapped on a phone: the log. */
+    private void partyFacesFill() {
+        if (partyFaces == null || party == null) return;
+        partyFaces.removeAllViews();
+        org.json.JSONArray ppl = party.optJSONArray("people");
+        boolean dropped = false;
+        for (int k = 0; ppl != null && k < ppl.length(); k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x == null || !x.optBoolean("in")) continue;
+            ImageView face = new ImageView(this);
+            face.setImageDrawable(partyFace(x.optString("name"), 26, x.optBoolean("dropped")));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            if (partyFaces.getChildCount() > 0) lp.leftMargin = -dp(5);
+            partyFaces.addView(face, lp);
+            dropped |= x.optBoolean("dropped");
+        }
+        TextView t = new TextView(this);
+        t.setTextColor(0xD9FFFFFF);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        t.setPadding(dp(8), 0, 0, 0);
+        boolean counting = party.optString("state").equals("playing") && party.optString("did").equals("started") && System.currentTimeMillis() + partySkew < party.optLong("at");
+        t.setText(counting ? "all ready" : dropped ? "can rejoin" : tvHere ? "" : "Log");
+        partyFaces.addView(t);
+        partyFaces.setVisibility(counting || dropped || controlsShown() ? View.VISIBLE : View.GONE);
     }
 
     /** Plays, pauses or moves to where the party is: PartySync decides, this carries it out. */
@@ -566,6 +822,8 @@ public class PlayerActivity extends Activity {
         if (!partyOn || party == null || player == null || remote != null) return;
         PartySync.In in = new PartySync.In();
         in.state = party.optString("state");
+        in.did = party.optString("did");
+        in.lost = party.optString("lost");
         in.serverNow = System.currentTimeMillis() + partySkew;
         in.at = party.optLong("at");
         in.pos = (long) (party.optDouble("pos") * 1000);
@@ -579,41 +837,59 @@ public class PlayerActivity extends Activity {
         in.lastCatch = partyCaught;
         in.now = System.currentTimeMillis();
         in.ahead = partyAhead;
+        in.rate = partyRate;
+        in.loadAt = party.optLong("loadAt");
+        in.newParty = in.loadAt > 0;
         if (in.state.equals("loading") && partyLoadingSince == 0) partyLoadingSince = in.now;
         in.loadingSince = partyLoadingSince;
+        JSONObject mine = partyPerson(party, partyMe);
+        if (mine != null) { in.late = mine.optBoolean("late"); in.behind = mine.optBoolean("behind"); in.failed = mine.optBoolean("failed"); }
+        // Who's still loading (for Start without), and whether someone couldn't open the film.
+        org.json.JSONArray ppl = party.optJSONArray("people");
+        List<String> slow = new ArrayList<>();
+        for (int k = 0; ppl != null && k < ppl.length(); k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x == null || !x.optBoolean("in") || x.optBoolean("dropped") || x.optString("id").equals(partyMe)) continue;
+            if (!x.optBoolean("loaded")) slow.add(x.optString("name"));
+            in.someoneFailed |= x.optBoolean("failed");
+        }
+        in.slowNames = slow.size() <= 2 ? String.join(" and ", slow) : slow.get(0) + " and " + (slow.size() - 1) + " more";
         // Who everyone's waiting for (stuck loading), and how far they've got.
-        String waitFor = party.optString("did").equals("waiting") ? party.optString("waitFor") : "";
+        String waitFor = in.did.equals("waiting") ? party.optString("waitFor") : "";
         if (!waitFor.isEmpty()) {
             in.waitMe = waitFor.equals(partyMe);
-            org.json.JSONArray ppl = party.optJSONArray("people");
-            for (int k = 0; ppl != null && k < ppl.length(); k++) {
-                JSONObject x = ppl.optJSONObject(k);
-                if (x != null && waitFor.equals(x.optString("id"))) { in.waitName = x.optString("name"); in.waitAhead = x.optDouble("ahead", -1); }
-            }
+            JSONObject x = partyPerson(party, waitFor);
+            if (x != null) { in.waitName = x.optString("name"); in.waitAhead = x.optDouble("ahead", -1); }
             if (in.waitMe) in.waitAhead = partyAhead;
         }
-        partySlowLine();
+        partySlowLine(in);
         PartySync.Out o = PartySync.decide(in);
         partyApplying = true;
         try {
+            partyBoardFill(o.board);
             if (o.text == null) partyCount.setVisibility(View.GONE);
             else if (!o.big && o.text.contains("\n")) {
                 // A title and a smaller line under it.
                 int nl = o.text.indexOf('\n');
                 android.text.SpannableString sp = new android.text.SpannableString(o.text);
-                sp.setSpan(new android.text.style.RelativeSizeSpan(0.65f), nl, o.text.length(), 0);
+                sp.setSpan(new android.text.style.RelativeSizeSpan(0.6f), nl, o.text.length(), 0);
                 sp.setSpan(new android.text.style.ForegroundColorSpan(0xB3EBEBF5), nl, o.text.length(), 0);
-                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 34);
+                partyCount.setTextSize(TypedValue.COMPLEX_UNIT_DIP, tvHere ? 34 : 26);
                 partyCount.setText(sp);
                 partyCount.setVisibility(View.VISIBLE);
-            }
-            else {
-                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, o.big ? 140 : 34);
+            } else {
+                partyCount.setTextSize(TypedValue.COMPLEX_UNIT_DIP, o.big ? 140 : tvHere ? 34 : 26);
                 partyCount.setText(o.text);
                 partyCount.setVisibility(View.VISIBLE);
             }
+            partyButtonShow(o.button, o.act);
             if (o.volume >= 0) { player.setVolume(o.volume); partyMuted = o.volume == 0; }
             if (!Double.isNaN(o.startAt)) startAt = o.startAt;
+            if (!Float.isNaN(o.rate)) {
+                player.setRate(o.rate);
+                if ((o.rate == 1f) != (partyRate == 1f)) Log.i(TAG, "[party] " + (o.rate == 1f ? "in step" : "nudging at " + o.rate + "x, " + (in.time - in.pos - (in.serverNow - in.at)) + " ms off"));
+                partyRate = o.rate;
+            }
             if (o.seekTo >= 0) {
                 if (o.caught) { partyCaught = in.now; Log.i(TAG, "[party] catching up " + (o.seekTo - in.time) + " ms"); }
                 player.setTime(o.seekTo);
@@ -628,18 +904,107 @@ public class PlayerActivity extends Activity {
                 ui.post(() -> partyTell("loaded", t));
             }
             if (!in.state.equals("loading")) partyLoadingSince = 0;
+            if (partyFaces.getVisibility() == View.VISIBLE || in.serverNow < in.at) partyFacesFill();
         } finally {
             partyApplying = false;
         }
         ui.postDelayed(partyTick, o.next);
     }
 
+    /** While everyone loads: who's ready and who's still loading, and how far (S4). */
+    private void partyBoardFill(boolean show) {
+        if (!show) { partyBoard.setVisibility(View.GONE); return; }
+        partyBoard.removeAllViews();
+        TextView title = new TextView(this);
+        title.setText("Getting everyone ready");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, tvHere ? 24 : 19);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, dp(12));
+        partyBoard.addView(title);
+        org.json.JSONArray ppl = party.optJSONArray("people");
+        for (int k = 0; ppl != null && k < ppl.length(); k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x == null || !x.optBoolean("in") || x.optBoolean("dropped")) continue;
+            boolean me = x.optString("id").equals(partyMe);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(6), 0, dp(6));
+            ImageView face = new ImageView(this);
+            face.setImageDrawable(partyFace(x.optString("name"), 26, false));
+            row.addView(face, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            LinearLayout mid = new LinearLayout(this);
+            mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setPadding(dp(12), 0, dp(10), 0);
+            TextView name = new TextView(this);
+            name.setText(me ? "You" : x.optString("name"));
+            name.setTextColor(0xFFFFFFFF);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_DIP, tvHere ? 17 : 15);
+            name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            mid.addView(name);
+            double ahead = me ? partyAhead : x.optDouble("ahead", -1);
+            boolean ready = x.optBoolean("loaded"), failed = x.optBoolean("failed");
+            if (!ready && !failed && ahead >= 0) {
+                ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                bar.setMax(100);
+                bar.setProgress((int) Math.min(100, ahead / PartySync.AHEAD * 100));
+                bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+                bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
+                mid.addView(bar, new LinearLayout.LayoutParams(dp(130), dp(6)));
+            }
+            row.addView(mid, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            TextView st = new TextView(this);
+            st.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            st.setPadding(dp(9), dp(3), dp(9), dp(3));
+            if (ready) { st.setText("Ready"); st.setTextColor(0xFF30D158); st.setBackground(partyRound(0x2630D158, 6)); }
+            else if (failed) { st.setText("Couldn't open it"); st.setTextColor(0xFFFF6961); st.setBackground(partyRound(0x26FF453A, 6)); }
+            else { st.setText(ahead >= 0 ? "Loading · " + (int) Math.min(PartySync.AHEAD, Math.floor(ahead)) + " of " + (int) PartySync.AHEAD + " s" : "Loading…"); st.setTextColor(0xCCFFFFFF); st.setBackground(partyRound(0x1FFFFFFF, 6)); }
+            row.addView(st);
+            partyBoard.addView(row);
+        }
+        partyBoard.setVisibility(View.VISIBLE);
+    }
+
+    /** The one button over the film: Start without, Try again, Catch up. On a TV, OK presses it (Catch up: down,
+     *  as OK still pauses while the film plays). */
+    private void partyButtonShow(String label, String act) {
+        if (label == null) { partyButton.setVisibility(View.GONE); partyAct = null; return; }
+        partyAct = act;
+        partyButton.setText(tvHere && "catchup".equals(act) ? "▼  " + label : tvHere ? "OK  ·  " + label : label);
+        partyButton.setVisibility(View.VISIBLE);
+    }
+
+    private void partyPress() {
+        if (partyAct == null || player == null) return;
+        String act = partyAct;
+        Log.i(TAG, "[party] pressed " + act);
+        if (act.equals("loading")) {
+            // Try again: open the film afresh, where the party is.
+            partyLoaded = false;
+            partyMoved = false;
+            load(current, party == null ? 0 : party.optDouble("pos"));
+        }
+        if (act.equals("catchup") && party != null) {
+            long target = (long) (party.optDouble("pos") * 1000) + (System.currentTimeMillis() + partySkew - party.optLong("at"));
+            player.setTime(target + 1500);
+            partyCaught = System.currentTimeMillis();
+        }
+        partyTell(act, player.getTime());
+        partyButton.setVisibility(View.GONE);
+    }
+
     private TextView partySlow;
 
-    /** A chip at the top while someone's link is slower than the film: who, and how they reach the NAS. */
-    private void partySlowLine() {
+    /** A chip at the top left: watching behind (this device, or someone), or someone's link slower than the film. */
+    private void partySlowLine(PartySync.In in) {
         String line = null;
+        if (in.behind) line = "Watching " + Math.max(1, (in.pos + (in.serverNow - in.at) - in.time) / 1000) + " s behind the party";
         org.json.JSONArray ppl = party.optJSONArray("people");
+        for (int k = 0; ppl != null && k < ppl.length() && line == null; k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x != null && x.optBoolean("in") && x.optBoolean("behind") && !x.optString("id").equals(partyMe)) line = x.optString("name") + " · watching behind";
+        }
         for (int k = 0; ppl != null && k < ppl.length() && line == null; k++) {
             JSONObject x = ppl.optJSONObject(k);
             if (x == null || !x.optBoolean("in") || !x.optBoolean("slow")) continue;
@@ -651,30 +1016,201 @@ public class PlayerActivity extends Activity {
         if (partySlow == null) {
             partySlow = new TextView(this);
             partySlow.setTextColor(0xFFFFFFFF);
-            partySlow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
-            float d = getResources().getDisplayMetrics().density;
-            partySlow.setPadding((int) (16 * d), (int) (8 * d), (int) (18 * d), (int) (8 * d));
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(999 * d);
-            bg.setColor(0x8C1E1E21);
-            bg.setStroke((int) Math.max(1, d), 0x1FFFFFFF);
-            partySlow.setBackground(bg);
+            partySlow.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            partySlow.setPadding(dp(16), dp(8), dp(18), dp(8));
+            partySlow.setBackground(partyRound(0x8C1E1E21, 999));
             android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
             dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             dot.setColor(0xFFFFD60A);
-            dot.setSize((int) (8 * d), (int) (8 * d));
+            dot.setSize(dp(8), dp(8));
             partySlow.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
-            partySlow.setCompoundDrawablePadding((int) (10 * d));
+            partySlow.setCompoundDrawablePadding(dp(10));
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-            lp.setMargins((int) (28 * d), (int) (22 * d), 0, 0);
+            lp.setMargins(dp(28), dp(22), 0, 0);
             ((FrameLayout) findViewById(R.id.frame)).addView(partySlow, lp);
         }
         partySlow.setText(line);
         partySlow.setVisibility(View.VISIBLE);
     }
 
-    // How this TV is doing, said to the party every 3 s: bytes loaded ahead (as VLC has them, read but not yet
+    // ---- The party's panels: the log, leaving, the end ----
+
+    private LinearLayout partyCard(boolean side) {
+        partyPanel.removeAllViews();
+        partyPanel.setBackgroundColor(side ? 0x59000000 : 0x8C000000);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        card.setBackground(partyRound(0xF21C1C1F, 18));
+        card.setClickable(true);
+        return card;
+    }
+
+    private TextView partyText(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private TextView partyBtn(String label, boolean main, View.OnClickListener go) {
+        TextView b = partyText(label, tvHere ? 16 : 15, main ? 0xFF000000 : 0xFFFFFFFF, true);
+        b.setPadding(dp(20), dp(10), dp(20), dp(10));
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(partyRound(main ? 0xFFFFFFFF : 0x2EFFFFFF, 999));
+        b.setFocusable(true);
+        if (tvHere) b.setForeground(getDrawable(R.drawable.tv_focus));
+        b.setOnClickListener(go);
+        return b;
+    }
+
+    private void partyPanelShow(int kind, View card, FrameLayout.LayoutParams lp) {
+        partyPanelKind = kind;
+        partyPanel.addView(card, lp);
+        partyPanel.setVisibility(View.VISIBLE);
+        hideControls();
+    }
+
+    private void partyPanelHide() {
+        partyPanelKind = 0;
+        if (partyPanel != null) { partyPanel.removeAllViews(); partyPanel.setVisibility(View.GONE); }
+    }
+
+    /** The party's log: everything anyone did and everything that happened, with when (S7). */
+    private void partyLogShow() {
+        if (party == null || partyPanel == null) return;
+        partyPanelKind = 1;
+        partyLogFill();
+    }
+
+    private void partyLogFill() {
+        LinearLayout card = partyCard(true);
+        int in = 0;
+        org.json.JSONArray ppl = party.optJSONArray("people");
+        for (int k = 0; ppl != null && k < ppl.length(); k++) if (ppl.optJSONObject(k).optBoolean("in")) in++;
+        card.addView(partyText("Party · " + in + " in", tvHere ? 20 : 18, 0xFFFFFFFF, true));
+        LinearLayout lines = new LinearLayout(this);
+        lines.setOrientation(LinearLayout.VERTICAL);
+        org.json.JSONArray log = party.optJSONArray("log");
+        java.text.SimpleDateFormat hm = new java.text.SimpleDateFormat("HH:mm", Locale.ROOT);
+        for (int k = 0; log != null && k < log.length(); k++) {
+            JSONObject e = log.optJSONObject(k);
+            if (e == null) continue;
+            String did = e.optString("did");
+            LinearLayout row = new LinearLayout(this);
+            row.setPadding(0, dp(7), 0, dp(7));
+            row.addView(partyText(hm.format(new java.util.Date(e.optLong("at") - partySkew)), 13, 0x80FFFFFF, false), new LinearLayout.LayoutParams(dp(50), LinearLayout.LayoutParams.WRAP_CONTENT));
+            TextView t = partyText(PartySync.line(did, e.optString("who"), e.optString("note"), e.optString("id").equals(partyMe)), 14, 0xFFFFFFFF, false);
+            int dot = did.equals("dropped") || did.equals("drive lost") || did.equals("failed") ? 0xFFFF453A : did.equals("waited") || did.equals("waiting") || did.equals("behind") ? 0xFFFFD60A : 0;
+            if (dot != 0) {
+                android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+                d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                d.setColor(dot);
+                d.setSize(dp(7), dp(7));
+                t.setCompoundDrawablesRelativeWithIntrinsicBounds(d, null, null, null);
+                t.setCompoundDrawablePadding(dp(7));
+            }
+            row.addView(t);
+            lines.addView(row);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(lines);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        sl.topMargin = dp(10);
+        card.addView(sv, sl);
+        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
+        if (!tvHere) {
+            LinearLayout btns = new LinearLayout(this);
+            btns.setPadding(0, dp(12), 0, 0);
+            btns.addView(partyBtn("Leave", false, v -> partyLeaveAsk()));
+            card.addView(btns);
+        }
+        FrameLayout.LayoutParams lp;
+        if (tvHere) {
+            lp = new FrameLayout.LayoutParams(dp(360), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END);
+            lp.setMargins(0, dp(24), dp(24), dp(24));
+        } else {
+            lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, (int) (getResources().getDisplayMetrics().heightPixels * 0.55), Gravity.BOTTOM);
+        }
+        partyPanelShow(1, card, lp);
+    }
+
+    /** Back in a party: leave it, or stay (S14). */
+    private void partyLeaveAsk() {
+        LinearLayout card = partyCard(false);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.addView(partyText("Leave the party?", 19, 0xFFFFFFFF, true));
+        TextView sub = partyText("The others carry on. You can rejoin from home.", 14, 0xB3FFFFFF, false);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(6), 0, dp(16));
+        card.addView(sub);
+        LinearLayout btns = new LinearLayout(this);
+        TextView stay = partyBtn("Stay", true, v -> partyPanelHide());
+        btns.addView(stay);
+        View gap = new View(this);
+        btns.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
+        btns.addView(partyBtn("Leave", false, v -> { partyLeaving = true; partyLeave(); finish(); }));
+        card.addView(btns);
+        partyPanelShow(2, card, new FrameLayout.LayoutParams(dp(320), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        stay.requestFocus();
+    }
+
+    /** The end of the film, together: how long, who, and the next episode together if there is one (S13). */
+    private void partyEndShow() {
+        LinearLayout card = partyCard(false);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        long mins = Math.max(1, length / 60000);
+        card.addView(partyText("Watched together · " + (mins >= 60 ? mins / 60 + " h " + String.format(Locale.ROOT, "%02d", mins % 60) : mins + " min"), 20, 0xFFFFFFFF, true));
+        LinearLayout faces = new LinearLayout(this);
+        faces.setGravity(Gravity.CENTER);
+        faces.setPadding(0, dp(12), 0, dp(16));
+        org.json.JSONArray ppl = party == null ? null : party.optJSONArray("people");
+        for (int k = 0; ppl != null && k < ppl.length(); k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x == null || !x.optBoolean("in")) continue;
+            ImageView f = new ImageView(this);
+            f.setImageDrawable(partyFace(x.optString("name"), 28, false));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            faces.addView(f, lp);
+        }
+        card.addView(faces);
+        LinearLayout btns = new LinearLayout(this);
+        TextView first = null;
+        if (partyNext != null) {
+            Item n = partyNext;
+            first = partyBtn("Next episode together", true, v -> {
+                try {
+                    JSONObject o = new JSONObject().put("id", partyId).put("act", "film").put("path", n.path).put("title", n.title);
+                    // And the one after it, if this device knows: so it's offered again at the end.
+                    for (int k = 0; k + 1 < partyQueue.size(); k++)
+                        if (partyQueue.get(k).path.equals(n.path)) o.put("next", new JSONObject().put("path", partyQueue.get(k + 1).path).put("title", partyQueue.get(k + 1).title));
+                    partyTellRaw(o);
+                } catch (Exception ignored) { }
+                partyPanelHide();
+            });
+            btns.addView(first);
+            View gap = new View(this);
+            btns.addView(gap, new LinearLayout.LayoutParams(dp(10), 1));
+        }
+        TextView done = partyBtn("Done", first == null, v -> partyDone());
+        btns.addView(done);
+        card.addView(btns);
+        partyPanelShow(3, card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        (first != null ? first : done).requestFocus();
+    }
+
+    private void partyDone() {
+        partyLeaving = true;
+        partyLeave();
+        finish();
+    }
+
+    // How this device is doing, said to the party every 3 s: bytes loaded ahead (as VLC has them, read but not yet
     // played), how fast the film arrives, and the app. The NAS works out the seconds ahead and whether it keeps up.
+    // The clock is set against the NAS's again every minute, and at once if this device's own clock jumps.
     private int lastRead = -1;
     private long lastReadAt;
     private double partyAhead = -1;
@@ -684,6 +1220,11 @@ public class PlayerActivity extends Activity {
         @Override public void run() {
             if (!partyOn || player == null) return;
             ui.postDelayed(this, 3000);
+            long el = android.os.SystemClock.elapsedRealtime();
+            if (partyClockAt > 0 && (el - partyClockAt > 60000 || Math.abs(System.currentTimeMillis() - el - partyClockBase) > 1000)) {
+                partyClockAt = el; // asked once, not every 3 s while it's being asked
+                net.execute(PlayerActivity.this::partyClock);
+            }
             org.videolan.libvlc.interfaces.IMedia m = player.getMedia();
             org.videolan.libvlc.interfaces.IMedia.Stats st = m == null ? null : m.getStats();
             if (m != null) m.release();
@@ -706,35 +1247,45 @@ public class PlayerActivity extends Activity {
         }
     };
 
-    /** Tells the party what was pressed here. */
+    /** Tells the party what was pressed or happened here. */
     private void partyTell(String act, long ms) {
-        if (partyApplying || !partyOn || party == null) return;
+        if (partyApplying || !partyOn || party == null && !act.equals("ready")) return;
         // Pressed play while the party waits to start: nothing to tell.
-        if (party.optString("state").equals("playing") && System.currentTimeMillis() + partySkew < party.optLong("at")) return;
-        String body = "{\"id\":" + JSONObject.quote(partyId) + ",\"act\":\"" + act + "\",\"pos\":" + Math.max(0, ms) / 1000.0 + "}";
+        if (party != null && (act.equals("play") || act.equals("pause")) && party.optString("state").equals("playing") && System.currentTimeMillis() + partySkew < party.optLong("at")) return;
+        try {
+            partyTellRaw(new JSONObject().put("id", partyId).put("act", act).put("pos", Math.max(0, ms) / 1000.0).put("dev", partyDev).put("app", BuildConfig.VERSION_NAME));
+        } catch (Exception ignored) { }
+    }
+
+    private void partyTellRaw(JSONObject o) {
+        String body = o.toString(), act = o.optString("act");
         net.execute(() -> {
             try {
                 VaultApi.Answer a = VaultApi.post(base + "api/party/act", body, 6000, 10000);
                 if (a.ok()) { JSONObject d = new JSONObject(a.body); ui.post(() -> partyApply(d)); }
-                else Log.w(TAG, "[party] " + act + ": " + a.code);
+                else { Log.w(TAG, "[party] " + act + ": " + a.code); String why = a.why(""); if (!why.isEmpty()) ui.post(() -> flash(null, why)); }
             } catch (Exception e) { Log.w(TAG, "[party] " + act + ": " + e); }
         });
     }
 
-    /** Stuck loading for two seconds while playing: everyone waits a moment, then carries on together. */
+    /** Stuck loading for two seconds while playing: everyone waits until it has enough again (unless it watches
+     *  behind, at its own pace). */
     private void partyBuffering(boolean stuck) {
         if (!stuck) { partyStall = 0; return; }
         if (party == null || !party.optString("state").equals("playing")) return;
+        JSONObject mine = partyPerson(party, partyMe);
+        if (mine != null && mine.optBoolean("behind")) return;
         long t = System.currentTimeMillis();
         if (t - partyCaught < 15000) return; // loading after a catch-up jump isn't a stall to stop everyone for
         if (partyStall == 0) { partyStall = t; ui.postDelayed(() -> partyBuffering(loading.getVisibility() == View.VISIBLE), 2100); return; }
-        // Everyone waits until this TV has loaded enough again (the NAS says when, from its health); at most every 20 s.
+        // Everyone waits until this device has loaded enough again (the NAS says when, from its health); at most every 20 s.
         if (t - partyStall < 2000 || t - partyWaited < 20000) return;
         partyWaited = t;
         Log.i(TAG, "[party] stuck loading: everyone waits (" + Math.round(partyAhead) + " s ahead)");
         partyTell("wait", player.getTime());
     }
 
+    /** Leaves the party on purpose (Leave, or Done at the end). */
     private void partyLeave() {
         if (partyId.isEmpty() || !partyOn) return;
         partyOn = false;
@@ -742,6 +1293,15 @@ public class PlayerActivity extends Activity {
         new Thread(() -> {
             try { VaultApi.post(url, body, 4000, 6000); Log.i(TAG, "[party] left"); } catch (Exception e) { Log.w(TAG, "[party] leaving: " + e); }
         }).start();
+    }
+
+    /** The app is going without Leave: the stream closes, and the NAS counts this person as dropped after a while. */
+    private void partyQuiet() {
+        if (!partyOn) return;
+        partyOn = false;
+        java.net.HttpURLConnection c = partyConn;
+        if (c != null) new Thread(c::disconnect).start();
+        Log.i(TAG, "[party] closed without leaving: rejoin from home");
     }
 
     private void skip(int seconds) {
@@ -2186,12 +2746,13 @@ public class PlayerActivity extends Activity {
         ui.removeCallbacks(hide);
         // From across the room, controls stay a little longer.
         if (player != null && player.isPlaying()) ui.postDelayed(hide, tvHere ? 5000 : 3500);
+        if (partyOn) partyFacesFill();
     }
 
     private void hideControls() {
         if (dragging) return;
         ui.removeCallbacks(hide);
-        controls.animate().alpha(0f).setDuration(200).withEndAction(() -> controls.setVisibility(View.GONE)).start();
+        controls.animate().alpha(0f).setDuration(200).withEndAction(() -> { controls.setVisibility(View.GONE); if (partyOn) partyFacesFill(); }).start();
     }
 
     private void flash(Integer icon, String text) {
@@ -2239,8 +2800,11 @@ public class PlayerActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (sheetScrim.getVisibility() == View.VISIBLE) closeSheet();
+        if (partyPanelKind == 1 || partyPanelKind == 2) partyPanelHide();
+        else if (partyPanelKind == 3) partyDone();
+        else if (sheetScrim.getVisibility() == View.VISIBLE) closeSheet();
         else if (tvHere && controlsShown()) hideControls(); // on a TV, Back puts the controls away first
+        else if (partyOn) partyLeaveAsk(); // leaving the party is asked first
         else super.onBackPressed();
     }
 
@@ -2287,12 +2851,18 @@ public class PlayerActivity extends Activity {
                 if (down) { skip(k == android.view.KeyEvent.KEYCODE_MEDIA_REWIND ? -30 : 30); flash(null, k == android.view.KeyEvent.KEYCODE_MEDIA_REWIND ? "−30 s" : "+30 s"); }
                 return true;
         }
+        if (partyOn && k == android.view.KeyEvent.KEYCODE_MENU) { if (down) partyLogShow(); return true; }
+        if (partyPanelKind != 0) return super.dispatchKeyEvent(e); // the panel's own buttons
         if (!tvHere || sheetScrim.getVisibility() == View.VISIBLE || locked) return super.dispatchKeyEvent(e);
         boolean ok = k == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k == android.view.KeyEvent.KEYCODE_ENTER || k == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER;
         boolean side = k == android.view.KeyEvent.KEYCODE_DPAD_LEFT || k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
         boolean upDown = k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN;
         if (!controlsShown()) {
             if (!down) return ok || side || upDown || super.dispatchKeyEvent(e);
+            // A party's button over the film (Start without, Try again: OK; Catch up: down), and the log (up, paused).
+            if (partyAct != null && partyButton.getVisibility() == View.VISIBLE && e.getRepeatCount() == 0
+                    && ("catchup".equals(partyAct) ? k == android.view.KeyEvent.KEYCODE_DPAD_DOWN : ok)) { partyPress(); return true; }
+            if (partyOn && k == android.view.KeyEvent.KEYCODE_DPAD_UP && party != null && party.optString("state").equals("paused")) { partyLogShow(); return true; }
             if (ok) {
                 if (e.getRepeatCount() == 0) { toggle(); flash(player != null && player.isPlaying() ? R.drawable.ic_pause : R.drawable.ic_play, player != null && player.isPlaying() ? "Paused" : "Playing"); }
                 showControls();
@@ -2375,12 +2945,23 @@ public class PlayerActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        partyVisible = true; // back: the party's stream opens again (and the NAS hears they're back)
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         // Leaving (not shrinking to a corner, nor playing on a TV): stop where it is, and say so.
         if (!isInPictureInPictureMode() && tv == null && remote == null && player != null) {
             if (player.isPlaying()) player.pause();
             report(true);
+            if (partyOn) {
+                partyVisible = false;
+                java.net.HttpURLConnection c = partyConn;
+                if (c != null) net.execute(c::disconnect);
+            }
         }
     }
 
@@ -2403,7 +2984,8 @@ public class PlayerActivity extends Activity {
         if (remote != null) { remote.removeProgressListener(remoteProgress); if (remoteState != null) remote.unregisterCallback(remoteState); }
         for (RendererDiscoverer d : discoverers) { d.stop(); d.release(); }
         for (RendererItem t : tvs) t.release();
-        partyLeave();
+        if (partyLeaving) partyLeave();
+        else partyQuiet();
         if (player != null) {
             report(true);
             player.stop();
@@ -2413,43 +2995,68 @@ public class PlayerActivity extends Activity {
         if (vlc != null) vlc.release();
     }
 
-    /** How a TV follows its party, decided from the party's state and the player's: the one place the rules live,
+    /** How a device follows its party, decided from the party's state and the player's: the one place the rules live,
      *  plain Java so they're tested on the JVM (PartySyncTest). The player carries out what it says. */
     static final class PartySync {
-        static final double AHEAD = 6; // seconds loaded ahead a TV wants before it says it's ready, and before a wait ends
-        static final long LOAD_MOST = 20000; // a TV that can't load that much in 20 s says it's ready anyway
+        static final double AHEAD = 6; // seconds loaded ahead a device wants before it says it's ready, and before a wait ends
+        static final long LOAD_MOST = 20000; // an older party (no Start without) hears ready after 20 s anyway
+        static final long START_WITHOUT = 20000; // the start waits this long for someone slow before Start without shows
+        static final long FAR = 3000;  // this far off the party: a jump to it
+        static final long NUDGE = 300; // this far off: played a little faster or slower until back in step
+        static final long CLOSE = 80;  // in step again
+        static final float FAST = 1.05f, SLOW = 0.95f;
 
         static final class In {
-            String state = "";
-            long serverNow, at, pos, time, lastCatch, now, loadingSince;
+            String state = "", did = "", lost = "";
+            long serverNow, at, pos, time, lastCatch, now, loadingSince, loadAt;
             boolean started, playing, loading, moved, loaded, muted;
+            boolean late, behind, failed; // this device: joined after the start, watching behind, couldn't open the film
+            boolean newParty;             // the NAS has Start without (it says when loading began)
+            String slowNames = "";        // who's still loading, for Start without (never this device)
+            boolean someoneFailed;        // someone else couldn't open the film: Start without at once
+            float rate = 1f;              // the speed it plays at now
             double ahead = -1; // seconds loaded ahead; -1 not known
             String waitName;   // who everyone's waiting for, if anyone
-            boolean waitMe;    // it's this TV
+            boolean waitMe;    // it's this device
             double waitAhead = -1;
         }
 
         static final class Out {
             String text;          // what's shown over the film, or null
             boolean big;          // the countdown's big digits
+            boolean board;        // the list of who's ready, while everyone loads
+            String button, act;   // a button under it, and what it tells the party ("startwithout", "loading", "catchup")
             boolean pause, play, caught, moved;
             long seekTo = -1;
             int volume = -1;      // 0 silent, 100 back on, -1 as it is
             String tell;          // "loaded"
             double startAt = Double.NaN;
+            float rate = Float.NaN; // a new speed, to keep in step
             long next = 1000;
         }
 
         static Out decide(In in) {
             Out o = new Out();
             if (in.muted) o.volume = 100;
+            if (!in.state.equals("playing") && in.rate != 1f) o.rate = 1f;
             switch (in.state) {
                 case "loading":
-                    // Every TV loads the film first: it plays silently until the picture moves, then waits there until
-                    // it has AHEAD seconds loaded (or 20 s have passed) and says so. The countdown starts once all have.
+                    // Every device loads the film first: it plays silently until the picture moves, then waits there
+                    // until it has AHEAD seconds loaded and says so. The countdown starts once everyone there has.
                     o.volume = in.muted ? -1 : 0;
-                    o.text = "Loading for everyone…";
                     o.next = 300;
+                    if (in.failed) {
+                        o.text = "Couldn't open the film";
+                        o.button = "Try again";
+                        o.act = "loading";
+                        break;
+                    }
+                    o.board = in.newParty;
+                    if (!in.newParty) o.text = "Loading for everyone…";
+                    if (in.newParty && !in.slowNames.isEmpty() && (in.someoneFailed || in.serverNow - in.loadAt >= START_WITHOUT)) {
+                        o.button = "Start without " + in.slowNames;
+                        o.act = "startwithout";
+                    }
                     if (!in.started) { o.startAt = in.pos / 1000.0; break; }
                     if (in.loaded) { o.pause = true; break; }
                     if (!in.moved) {
@@ -2458,36 +3065,70 @@ public class PlayerActivity extends Activity {
                         break;
                     }
                     o.pause = true;
-                    if (in.ahead < 0 || in.ahead >= AHEAD || in.now - in.loadingSince > LOAD_MOST) o.tell = "loaded";
+                    // Ready with enough loaded; with an older NAS (no Start without) after 20 s whatever.
+                    if (in.ahead < 0 || in.ahead >= AHEAD || (!in.newParty && in.now - in.loadingSince > LOAD_MOST)) o.tell = "loaded";
                     break;
                 case "playing":
+                    long target = in.pos + (in.serverNow - in.at);
                     if (in.serverNow < in.at) {
-                        // The count before it starts, the same on every TV.
+                        // Everyone starts on the same instant: the count before the film begins, or a moment's hold.
                         long left = in.at - in.serverNow;
-                        o.text = String.valueOf((int) Math.ceil(left / 1000.0));
-                        o.big = true;
+                        if (in.did.equals("started")) {
+                            o.text = String.valueOf((int) Math.ceil(left / 1000.0));
+                            o.big = true;
+                        }
                         o.pause = true;
-                        if (in.started && Math.abs(in.time - in.pos) > 3000 && !in.loading) o.seekTo = in.pos;
+                        if (in.started && Math.abs(in.time - in.pos) > 1500 && !in.loading) o.seekTo = in.pos;
                         if (!in.started) o.startAt = in.pos / 1000.0;
-                        o.next = Math.min(250, left);
+                        o.next = Math.max(10, Math.min(250, left));
                         break;
                     }
-                    long target = in.pos + (in.serverNow - in.at);
-                    if (!in.started) o.startAt = target / 1000.0;
-                    // Caught up only when well off (3 s), not while still loading, and at most every 15 s: from afar a
-                    // jump takes seconds to load, and jumping again meanwhile kept a TV loading forever.
-                    else if (Math.abs(in.time - target) > 3000 && !in.loading && in.now - in.lastCatch > 15000) {
-                        o.seekTo = target + 1500; // a little ahead, for the time the jump takes to load
-                        o.caught = true;
+                    if (!in.started) {
+                        o.startAt = target / 1000.0;
+                        if (in.late) o.text = "Catching up with the party…\nNobody's waiting for you";
+                        o.play = true;
+                        o.next = 300;
+                        break;
                     }
                     o.play = true;
+                    if (in.behind) {
+                        // At its own pace: no jumps, no nudges, until Catch up.
+                        if (in.rate != 1f) o.rate = 1f;
+                        o.button = "Catch up";
+                        o.act = "catchup";
+                        break;
+                    }
+                    long off = in.time - target; // ahead of the party: positive
+                    if (in.loading) {
+                        if (in.rate != 1f) o.rate = 1f;
+                    } else if (Math.abs(off) > FAR && in.now - in.lastCatch > 15000) {
+                        // Well off (and at most every 15 s: from afar a jump takes seconds to load): a jump a little
+                        // ahead, for the time the jump takes to load.
+                        o.seekTo = target + 1500;
+                        o.caught = true;
+                        if (in.rate != 1f) o.rate = 1f;
+                    } else if (Math.abs(off) <= FAR) {
+                        // A little off: a touch slower or faster, which nobody notices, until in step.
+                        float want = in.rate;
+                        if (Math.abs(off) > NUDGE) want = off > 0 ? SLOW : FAST;
+                        else if (Math.abs(off) < CLOSE || (in.rate == SLOW && off < 0) || (in.rate == FAST && off > 0)) want = 1f;
+                        if (want != in.rate) o.rate = want;
+                        o.next = in.rate != 1f || want != 1f ? 250 : 1000;
+                    }
                     break;
                 case "paused":
                     o.pause = true;
+                    String at = clock(in.pos);
                     if (in.waitName != null) {
                         String got = in.waitAhead >= 0 ? "\nLoading · " + (int) Math.min(AHEAD, Math.floor(in.waitAhead)) + " of " + (int) AHEAD + " s" : "";
                         o.text = (in.waitMe ? "Catching up…" : "Waiting for " + in.waitName + "…") + got;
                         o.next = 500;
+                    } else if (in.lost.equals("drive")) {
+                        o.text = "Paused at " + at + "\nThe NAS lost its drive · checking every 10 s";
+                    } else if (in.did.equals("drive back")) {
+                        o.text = "Paused at " + at + "\nDrive back · press play for everyone";
+                    } else if (in.did.equals("restarted")) {
+                        o.text = "Paused at " + at + "\nV-alt restarted · press play for everyone";
                     }
                     if (in.started && Math.abs(in.time - in.pos) > 1500 && !in.loading) o.seekTo = in.pos;
                     break;
@@ -2495,6 +3136,56 @@ public class PlayerActivity extends Activity {
                     break;
             }
             return o;
+        }
+
+        /** A line of the party's log in words; me: it was this person. */
+        static String line(String did, String who, String note, boolean me) {
+            String w = me ? "You" : who;
+            switch (did) {
+                case "invited": return w + " invited " + ("1".equals(note) ? "someone" : note + " people");
+                case "joined": return w + " joined";
+                case "declined": return w + " said not now";
+                case "started": return w + " started it";
+                case "ready": return note.isEmpty() ? "Everyone's ready" : "Started: not everyone loaded in time";
+                case "started without": return w + " started without " + note;
+                case "paused": return w + " paused";
+                case "played": return w + " pressed play";
+                case "skipped": {
+                    int n = 0;
+                    try { n = Integer.parseInt(note); } catch (NumberFormatException ignored) { }
+                    String by = Math.abs(n) >= 60 ? clock(Math.abs(n) * 1000L) : Math.abs(n) + " s";
+                    return w + (n < 0 ? " went back " : " skipped ") + by;
+                }
+                case "waiting": return "Waiting for " + (me ? "you" : who);
+                case "waited": return "Waited " + note + " s for " + (me ? "you" : who);
+                case "dropped": return w + (me ? " dropped" : " dropped · can rejoin");
+                case "back": return w + (me ? " are back" : " is back");
+                case "left": return w + " left";
+                case "moved": return w + " moved to another device";
+                case "failed": return w + (me ? " couldn't open it" : " couldn't open it");
+                case "behind": return w + (me ? " are watching behind" : " is watching behind");
+                case "caught up": return w + " caught up";
+                case "too late": return w + " pressed " + ("seek".equals(note) ? "skip" : note) + " too";
+                case "film": return w + " put on " + note;
+                case "restarted": return "V-alt restarted";
+                case "drive lost": return "The NAS lost its drive";
+                case "drive back": return "Drive back";
+                case "everyone dropped": return "Everyone dropped";
+                case "ended": return "Ended · " + note;
+                default: return w + " " + did;
+            }
+        }
+
+        /** Whether a line flashes up over the film when it happens (by someone else): what you'd want to know. */
+        static boolean flashes(String did) {
+            switch (did) {
+                case "paused": case "played": case "skipped": case "joined": case "left": case "dropped": case "back":
+                case "waited": case "behind": case "caught up": case "failed": case "started without": case "drive back":
+                case "moved": case "film":
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
 }
