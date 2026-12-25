@@ -45,7 +45,7 @@
     if (!p) party.leaving = false;
     // Started: each TV opens the film; the player follows the party from there. A phone only hears of invites.
     if (!document.documentElement.classList.contains("tv-shell")) return;
-    if (p && (p.state === "playing" || p.state === "paused") && !party.launched[p.id]) {
+    if (p && (p.state === "loading" || p.state === "playing" || p.state === "paused") && !party.launched[p.id]) {
       party.launched[p.id] = true;
       console.info("[party] starting the film");
       if (inApp) {

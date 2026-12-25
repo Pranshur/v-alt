@@ -6177,7 +6177,19 @@ func TestWatchTogether(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the waiting host wasn't told")
 	}
-	call(s.handlePartyAct, nil, "POST", "/api/party/act", `{"id":"`+id+`","act":"start","pos":0}`)
+	// Start: each TV loads first; the countdown begins only when both have.
+	_, v = call(s.handlePartyAct, nil, "POST", "/api/party/act", `{"id":"`+id+`","act":"start","pos":0}`)
+	if st := v["party"].(map[string]any)["state"]; st != "loading" {
+		t.Errorf("Start should load first, got %v", st)
+	}
+	_, v = call(s.handlePartyAct, nil, "POST", "/api/party/act", `{"id":"`+id+`","act":"loaded","pos":0}`)
+	if st := v["party"].(map[string]any)["state"]; st != "loading" {
+		t.Errorf("one TV loaded isn't everyone: %v", st)
+	}
+	_, v = call(s.handlePartyAct, &asha, "POST", "/api/party/act", `{"id":"`+id+`","act":"loaded","pos":0}`)
+	if p := v["party"].(map[string]any); p["state"] != "playing" || int64(p["at"].(float64)) <= time.Now().UnixMilli() {
+		t.Errorf("both loaded: the countdown should start: %v", p)
+	}
 	_, v = call(s.handlePartyAct, &asha, "POST", "/api/party/act", `{"id":"`+id+`","act":"pause","pos":612.5}`)
 	p := v["party"].(map[string]any)
 	if p["state"] != "paused" || p["pos"] != 612.5 || p["did"] != "paused" || p["by"] != "Asha" {
