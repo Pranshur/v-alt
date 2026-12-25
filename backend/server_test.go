@@ -6239,3 +6239,118 @@ func TestHelperAskedForNothing(t *testing.T) {
 		t.Errorf("the ask wasn't noted: %+v", all)
 	}
 }
+
+// A film converted in pieces: the NAS cuts its picture, a phone converts and sends back each piece, a stop in the
+// middle loses nothing already back (another phone carries on), and once all are back the NAS joins them and adds
+// the sound, as for a whole picture.
+func TestPiecesEndToEnd(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("no ffmpeg here")
+	}
+	s, h, root := setup(t)
+	calmPi(s)
+	pieceLeast, pieceMost = 40, 40
+	t.Cleanup(func() { pieceLeast, pieceMost = 60, 300 })
+	film := ".nas_movies/Long 2022/Long.2022.mkv"
+	_ = os.MkdirAll(filepath.Join(root, filepath.Dir(film)), 0o755)
+	if b, err := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=150:size=160x120:rate=10",
+		"-f", "lavfi", "-i", "sine=duration=150", "-c:v", "mpeg4", "-g", "10", "-c:a", "ac3", "-shortest", filepath.Join(root, film)).CombinedOutput(); err != nil {
+		t.Fatalf("sample: %v %s", err, b)
+	}
+	s.changed()
+	st0, _ := os.Stat(filepath.Join(root, film))
+	s.formatFor(context.Background(), film, st0)
+	join := func(device string) string {
+		w := post(h, "/api/helpers/join", `{"device":"`+device+`"}`)
+		var got struct{ Key string }
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return got.Key
+	}
+	k1, k2 := join("Pixel"), join("Bedroom TV")
+	call := func(method, target, key string, body io.Reader) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, target, body)
+		r.Host = host
+		r.Header.Set("Tailscale-User-Login", owner)
+		r.Header.Set("Origin", "https://"+host)
+		r.Header.Set("X-Vault", "1")
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	var job HelperJob
+	// Room for a piece is enough now (a TV with little space qualifies).
+	w := call("GET", fmt.Sprintf("/api/helper/next?pieces=1&room=%d", 3*maxPieceBytes+1), k1, nil)
+	_ = json.Unmarshal(w.Body.Bytes(), &job)
+	if job.Path != film || !job.Pieces {
+		t.Fatalf("handed out in pieces: %d %s", w.Code, w.Body)
+	}
+	type pieces struct {
+		Pieces []piece
+		Have   []int
+		Cut    bool
+	}
+	var ps pieces
+	for i := 0; i < 300 && !ps.Cut; i++ {
+		_ = json.Unmarshal(call("GET", "/api/helper/pieces?path="+url.QueryEscape(film), k1, nil).Body.Bytes(), &ps)
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ps.Cut || len(ps.Pieces) < 2 {
+		t.Fatalf("cut into pieces: %+v", ps)
+	}
+	tmp := t.TempDir()
+	send := func(key string, pc piece) *httptest.ResponseRecorder {
+		t.Helper()
+		src := filepath.Join(tmp, fmt.Sprintf("s%d.mkv", pc.I))
+		w := call("GET", fmt.Sprintf("/api/helper/piece?path=%s&i=%d", url.QueryEscape(film), pc.I), key, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("piece %d: %d %s", pc.I, w.Code, w.Body)
+		}
+		_ = os.WriteFile(src, w.Body.Bytes(), 0o644)
+		out := filepath.Join(tmp, fmt.Sprintf("o%d.mp4", pc.I))
+		if b, err := exec.Command("ffmpeg", "-v", "error", "-y", "-i", src, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", out).CombinedOutput(); err != nil {
+			t.Fatalf("converting piece %d: %v %s", pc.I, err, b)
+		}
+		b, _ := os.ReadFile(out)
+		return call("PUT", fmt.Sprintf("/api/helper/picture?path=%s&piece=%d&at=0&size=%d", url.QueryEscape(film), pc.I, len(b)), key, bytes.NewReader(b))
+	}
+	// The first phone sends the first piece, then stops (unplugged) and hands the film back.
+	if w := send(k1, ps.Pieces[0]); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"done":true`) {
+		t.Fatalf("first piece: %d %s", w.Code, w.Body)
+	}
+	call("POST", "/api/helper/release", k1, strings.NewReader(`{"path":"`+film+`"}`))
+	// The TV takes the film and is told the first piece is already back.
+	var job2 HelperJob
+	_ = json.Unmarshal(call("GET", fmt.Sprintf("/api/helper/next?pieces=1&room=%d", 3*maxPieceBytes+1), k2, nil).Body.Bytes(), &job2)
+	if job2.Path != film {
+		t.Fatalf("the TV carries on with the film: %+v", job2)
+	}
+	_ = json.Unmarshal(call("GET", "/api/helper/pieces?path="+url.QueryEscape(film), k2, nil).Body.Bytes(), &ps)
+	if len(ps.Have) != 1 || ps.Have[0] != ps.Pieces[0].I {
+		t.Fatalf("the piece already back is kept: %+v", ps)
+	}
+	var last *httptest.ResponseRecorder
+	for _, pc := range ps.Pieces[1:] {
+		last = send(k2, pc)
+		if last.Code != http.StatusOK {
+			t.Fatalf("piece %d: %d %s", pc.I, last.Code, last.Body)
+		}
+	}
+	if !strings.Contains(last.Body.String(), `"done":true`) {
+		t.Fatalf("the last piece finishes the film: %s", last.Body)
+	}
+	done := filepath.Join(root, ".nas_movies/Long 2022/Long.2022.mp4")
+	for i := 0; i < 400; i++ {
+		if _, err := os.Stat(done); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	f := readFormat(context.Background(), done)
+	if ok, _, why := ForCast(f.plays()); !ok || f.Audio != "aac" {
+		t.Fatalf("the joined film plays on an older Chromecast, with its sound: %s (%+v)", why, f)
+	}
+	if _, err := os.Stat(piecesDir(filepath.Join(root, film))); err == nil {
+		t.Error("the pieces are cleared once the film is finished")
+	}
+}

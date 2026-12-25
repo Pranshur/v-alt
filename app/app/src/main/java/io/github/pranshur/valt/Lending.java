@@ -370,11 +370,12 @@ public final class Lending {
         }
 
         /** A film handed out. */
-        private static final class Job {
+        static final class Job {
             String path;
             long size, mtime;
             double seconds;
             int rate, height;
+            boolean pieces;
         }
 
         @Override
@@ -492,6 +493,7 @@ public final class Lending {
         }
 
         private boolean work(Route r, Job j) throws Exception {
+            if (j.pieces) return workInPieces(r, j);
             long started = System.currentTimeMillis();
             Log.i(TAG, "[work] took " + j.path + " (" + (j.size >> 20) + " MB, " + (r.tailnet ? "over Tailscale" : "at home") + ")");
             File dir = workDir();
@@ -529,6 +531,145 @@ public final class Lending {
             File dir = new File(getExternalCacheDir() != null ? getExternalCacheDir() : getCacheDir(), "lend");
             dir.mkdirs();
             return dir;
+        }
+
+        /** A film in pieces (PieceRun): a stop loses at most the piece it was on, the rest stay on the NAS. */
+        private boolean workInPieces(Route r, Job j) throws Exception {
+            long started = System.currentTimeMillis();
+            Log.i(TAG, "[work] took " + j.path + " in pieces (" + (j.size >> 20) + " MB, " + (r.tailnet ? "over Tailscale" : "at home") + ")");
+            File dir = workDir();
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            PieceRun.Nas nas = new PieceRun.Nas() {
+                @Override public JSONObject pieces() throws Exception { return getJSON(r, "pieces?path=" + enc(j.path)); }
+                @Override public boolean fetch(int i, File to) throws Exception { return fetchPiece(r, j, i, to); }
+                @Override public String send(int i, File from) throws Exception { return sendPiece(r, j, i, from); }
+                @Override public void sleep(long ms) throws InterruptedException { for (long w = 0; w < ms && !stop; w += 500) Thread.sleep(500); }
+                @Override public boolean stopped() { return stop; }
+            };
+            PieceRun.Encoder enc = (pc, from, to) -> {
+                Job pj = copy(j);
+                pj.seconds = pc.end - pc.start;
+                pieceBase = pc.base;
+                pieceShare = pc.share;
+                Log.i(TAG, "[convert] piece " + pc.i + " (" + Math.round(pc.start) + "-" + Math.round(pc.end) + " s)");
+                return convert(r, pj, from, to);
+            };
+            try {
+                String result = new PieceRun(nas, enc, dir, (line) -> Log.i(TAG, "[pieces] " + line)).run();
+                if (result == null) {
+                    Log.i(TAG, "[work] " + j.path + " done in " + (System.currentTimeMillis() - started) / 60000 + " min");
+                    note("Sent", 1);
+                    return true;
+                }
+                if (stop) return false;
+                Log.w(TAG, "[work] " + j.path + ": " + result);
+                if (result.startsWith("couldn't convert: ")) { failed(r, j, result.substring(18)); return true; }
+                return false;
+            } finally {
+                pieceBase = pieceShare = 0;
+            }
+        }
+
+        private static Job copy(Job j) {
+            Job c = new Job();
+            c.path = j.path; c.size = j.size; c.mtime = j.mtime; c.seconds = j.seconds; c.rate = j.rate; c.height = j.height;
+            return c;
+        }
+
+        private JSONObject getJSON(Route r, String query) throws Exception {
+            HttpURLConnection c = connect(r, q(r, query), 10000, 30000);
+            try {
+                if (c.getResponseCode() != 200) throw new IOException("the NAS said " + c.getResponseCode());
+                try (InputStream in = c.getInputStream()) { return new JSONObject(new String(IO.readAll(in), StandardCharsets.UTF_8)); }
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        /** One piece as cut, into to, carrying on from what's there; waits out Wi-Fi blips. */
+        private boolean fetchPiece(Route r, Job j, int i, File to) throws Exception {
+            for (int tries = 0; tries < 5 && !stop; tries++) {
+                long have = to.exists() ? to.length() : 0;
+                try {
+                    HttpURLConnection c = connect(r, q(r, "piece?path=" + enc(j.path) + "&i=" + i), 10000, 60000);
+                    try {
+                        if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+                        int code = c.getResponseCode();
+                        if (code == 416) return true; // all of it was here
+                        if (code == 200) have = 0;
+                        else if (code != 206) return false;
+                        long t0 = System.currentTimeMillis(), b0 = have;
+                        try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(to, have > 0)) {
+                            byte[] buf = new byte[256 * 1024];
+                            int n;
+                            while ((n = in.read(buf)) > 0) {
+                                if (stop) return false;
+                                o.write(buf, 0, n);
+                                have += n;
+                            }
+                        }
+                        measure("down", !r.tailnet, have - b0, t0);
+                        return true;
+                    } finally {
+                        c.disconnect();
+                    }
+                } catch (IOException dropped) {
+                    if (stop) return false;
+                    if (!Lending.onFreeNetwork(this)) { tries--; if (!waitNet(r, j, "downloading", -1)) return false; continue; }
+                    Thread.sleep(5000);
+                }
+            }
+            return false;
+        }
+
+        /** One converted piece, sent in parts: null once the NAS has it, "done" once that finished the film, else why not. */
+        private String sendPiece(Route r, Job j, int i, File from) throws Exception {
+            long size = from.length(), at = 0;
+            for (int tries = 0; tries < 8 && !stop; ) {
+                int len = (int) Math.min(PIECE, size - at);
+                try {
+                    long t0 = System.currentTimeMillis();
+                    HttpURLConnection c = connect(r, q(r, "picture?path=" + enc(j.path) + "&piece=" + i + "&at=" + at + "&size=" + size), 10000, 300000);
+                    try {
+                        c.setRequestMethod("PUT");
+                        c.setDoOutput(true);
+                        c.setFixedLengthStreamingMode(len);
+                        try (FileInputStream in = new FileInputStream(from); OutputStream o = c.getOutputStream()) {
+                            long skip = at;
+                            while (skip > 0) skip -= in.skip(skip);
+                            byte[] buf = new byte[256 * 1024];
+                            int left = len;
+                            while (left > 0) {
+                                int n = in.read(buf, 0, Math.min(buf.length, left));
+                                if (n <= 0) break;
+                                o.write(buf, 0, n);
+                                left -= n;
+                            }
+                        }
+                        int code = c.getResponseCode();
+                        InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
+                        JSONObject o = new JSONObject(in == null ? "{}" : new String(IO.readAll(in), StandardCharsets.UTF_8));
+                        if (code == 200 || code == 409) {
+                            long had = at;
+                            at = o.optLong("have", at);
+                            if (at - had >= (4 << 20)) measure("up", !r.tailnet, at - had, t0);
+                            if (code == 200 && at >= size) return o.optBoolean("done") ? "done" : null;
+                            continue;
+                        }
+                        if (code == 422) return "couldn't convert: " + o.optString("error", "the NAS refused the piece");
+                        tries++;
+                    } finally {
+                        c.disconnect();
+                    }
+                } catch (IOException dropped) {
+                    if (stop) return "stopped";
+                    if (!Lending.onFreeNetwork(this)) { if (!waitNet(r, j, "uploading", -1)) return "stopped"; continue; }
+                    tries++;
+                    Thread.sleep(5000);
+                }
+            }
+            return "couldn't send it";
         }
 
         // --- the NAS ---
@@ -595,7 +736,7 @@ public final class Lending {
             String ask = "next?room=" + room + (r.tailnet ? "&near=0" : "") + "&budget=" + (unplugged ? (int) BUDGET : 0)
                     + "&down=" + (long) Lending.speed(this, "down", near) + "&up=" + (long) Lending.speed(this, "up", near)
                     + "&conv=" + Lending.speed(this, "conv", near) + "&ten=" + (tenBit() ? 1 : 0)
-                    + "&blocked=" + Lending.prefs(this).getLong("blocked", 0);
+                    + "&blocked=" + Lending.prefs(this).getLong("blocked", 0) + "&pieces=1";
             HttpURLConnection c = connect(r, ask, 8000, 60000);
             try {
                 int code = c.getResponseCode();
@@ -615,13 +756,18 @@ public final class Lending {
                 j.seconds = o.optDouble("seconds", 0);
                 j.rate = o.optInt("rate", 5000000);
                 j.height = o.optInt("height", 1080);
+                j.pieces = o.optBoolean("pieces");
                 return j.seconds > 0 ? j : null;
             } finally {
                 c.disconnect();
             }
         }
 
+        // While converting in pieces: where this piece starts in the whole film, and its share of it (0: not in pieces).
+        private volatile double pieceBase, pieceShare;
+
         private void report(Route r, Job j, String stage, double done, String paused) {
+            if (pieceShare > 0 && done < 1) done = pieceBase + done * pieceShare;
             // The rule says stop (unplugged at 15%): whatever's going stops. Off Wi-Fi is waited out a minute (netChanged).
             if (Lending.rule(this) == Go.STOP && Lending.onFreeNetwork(this)) halt();
             long now = System.currentTimeMillis();
@@ -1016,6 +1162,7 @@ public final class Lending {
                 if (dot > 0) film = film.substring(0, dot);
                 film = film.replace('.', ' ');
             }
+            if (pieceShare > 0 && done >= 0 && done < 1) done = pieceBase + done * pieceShare;
             Notification.Builder b = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(R.drawable.ic_bell)
                     .setContentTitle(film == null ? "Converting for your NAS" : film)
@@ -1037,6 +1184,87 @@ public final class Lending {
             StringBuilder b = new StringBuilder();
             for (int i = 0; i < 12; i++) b.append(String.format("%02x", d[i]));
             return b.toString();
+        }
+    }
+
+    /** Converting a film a piece at a time: what's left is asked of the NAS (which keeps the pieces back, so it is the
+     * checkpoint), each piece is fetched, converted and sent before the next. Plain Java, so it's tested on the JVM with
+     * a fake NAS and encoder. run() says null when the film is done, else why it stopped. */
+    static final class PieceRun {
+        interface Nas {
+            JSONObject pieces() throws Exception;          // {"pieces":[{i,start,end}], "have":[i], "cut":bool}
+            boolean fetch(int i, File to) throws Exception; // the piece as cut
+            String send(int i, File from) throws Exception; // null: kept; "done": that finished the film; else why not
+            void sleep(long ms) throws InterruptedException;
+            boolean stopped();
+        }
+
+        interface Encoder {
+            /** The piece's picture as H.264 into to: null when made, else why not. */
+            String convert(Piece pc, File from, File to) throws Exception;
+        }
+
+        static final class Piece {
+            int i;
+            double start, end, base, share; // base, share: where it starts in the film and how much of it, 0 to 1
+        }
+
+        interface Log { void line(String s); }
+
+        private final Nas nas;
+        private final Encoder enc;
+        private final File dir;
+        private final Log log;
+
+        PieceRun(Nas nas, Encoder enc, File dir, Log log) { this.nas = nas; this.enc = enc; this.dir = dir; this.log = log; }
+
+        String run() throws Exception {
+            int waits = 0;
+            while (!nas.stopped()) {
+                JSONObject o = nas.pieces();
+                org.json.JSONArray list = o.optJSONArray("pieces"), have = o.optJSONArray("have");
+                java.util.HashSet<Integer> back = new java.util.HashSet<>();
+                for (int k = 0; have != null && k < have.length(); k++) back.add(have.getInt(k));
+                double total = 0;
+                for (int k = 0; list != null && k < list.length(); k++) total = Math.max(total, list.getJSONObject(k).getDouble("end"));
+                Piece next = null;
+                for (int k = 0; list != null && k < list.length() && next == null; k++) {
+                    JSONObject p = list.getJSONObject(k);
+                    if (back.contains(p.getInt("i"))) continue;
+                    next = new Piece();
+                    next.i = p.getInt("i");
+                    next.start = p.getDouble("start");
+                    next.end = p.getDouble("end");
+                }
+                if (next == null) {
+                    // All cut and back: the NAS finishes it. Not all cut yet: wait for the cutting (at most 30 min).
+                    if (o.optBoolean("cut") && list != null && list.length() > 0) return null;
+                    if (++waits > 360) return "the NAS didn't cut the film";
+                    nas.sleep(5000);
+                    continue;
+                }
+                waits = 0;
+                // Where it is in the whole film, for the progress bar (the film's length is known once all are cut).
+                double len = o.optBoolean("cut") ? total : Math.max(total, next.end);
+                next.base = len > 0 ? next.start / len : 0;
+                next.share = len > 0 ? (next.end - next.start) / len : 0;
+                File from = new File(dir, "piece-" + next.i + ".mkv"), to = new File(dir, "piece-" + next.i + ".mp4");
+                try {
+                    log.line("piece " + next.i + ": fetching (" + back.size() + " of " + (list == null ? 0 : list.length()) + " back)");
+                    if (!nas.fetch(next.i, from)) return nas.stopped() ? "stopped" : "couldn't fetch piece " + next.i;
+                    String why = enc.convert(next, from, to);
+                    if (nas.stopped()) return "stopped";
+                    if (why != null) return "couldn't convert: " + why;
+                    String sent = nas.send(next.i, to);
+                    if ("done".equals(sent)) { log.line("piece " + next.i + " sent: the film is done"); return null; }
+                    if (sent != null) return sent;
+                    log.line("piece " + next.i + " sent");
+                } finally {
+                    from.delete();
+                    to.delete();
+                }
+            }
+            return "stopped";
         }
     }
 }
