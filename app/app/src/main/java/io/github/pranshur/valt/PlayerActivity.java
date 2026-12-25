@@ -489,6 +489,7 @@ public class PlayerActivity extends Activity {
     private String partyId = "", partyMe = "", partyNote = "";
     private JSONObject party;
     private long partyVer, partySkew, partyStall, partyWaited;
+    private long partyCaught; // when this TV last jumped to catch up with the party
     private volatile boolean partyOn;
     private boolean partyApplying;
     private TextView partyCount;
@@ -585,12 +586,19 @@ public class PlayerActivity extends Activity {
                 partyCount.setVisibility(View.GONE);
                 long target = pos + (serverNow - at);
                 if (!started) startAt = target / 1000.0;
-                else if (Math.abs(player.getTime() - target) > 1000) { Log.i(TAG, "[party] catching up " + (target - player.getTime()) + " ms"); player.setTime(target); }
+                // Caught up only when well off (3 s), not while still loading, and at most every 15 s: from afar a jump
+                // takes seconds to load, and jumping again meanwhile kept a TV loading forever (a blank screen).
+                else if (Math.abs(player.getTime() - target) > 3000 && loading.getVisibility() != View.VISIBLE
+                        && System.currentTimeMillis() - partyCaught > 15000) {
+                    partyCaught = System.currentTimeMillis();
+                    Log.i(TAG, "[party] catching up " + (target - player.getTime()) + " ms");
+                    player.setTime(target + 1500); // a little ahead, for the time the jump takes to load
+                }
                 if (!player.isPlaying() && !ended) player.play();
             } else if (state.equals("paused")) {
                 partyCount.setVisibility(View.GONE);
                 if (player.isPlaying()) player.pause();
-                if (started && Math.abs(player.getTime() - pos) > 1500) player.setTime(pos);
+                if (started && Math.abs(player.getTime() - pos) > 1500 && loading.getVisibility() != View.VISIBLE) player.setTime(pos);
             }
         } finally {
             partyApplying = false;
@@ -618,8 +626,9 @@ public class PlayerActivity extends Activity {
         if (!stuck) { partyStall = 0; return; }
         if (party == null || !party.optString("state").equals("playing")) return;
         long t = System.currentTimeMillis();
+        if (t - partyCaught < 15000) return; // loading after a catch-up jump isn't a stall to stop everyone for
         if (partyStall == 0) { partyStall = t; ui.postDelayed(() -> partyBuffering(loading.getVisibility() == View.VISIBLE), 2100); return; }
-        if (t - partyStall < 2000 || t - partyWaited < 20000) return;
+        if (t - partyStall < 2000 || t - partyWaited < 60000) return; // asks everyone to wait at most once a minute
         partyWaited = t;
         Log.i(TAG, "[party] stuck loading: everyone waits");
         partyTell("wait", player.getTime());
