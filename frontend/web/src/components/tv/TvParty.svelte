@@ -14,13 +14,14 @@
   let running = false;
 
   // The loop: asks, and is answered when something changes (or after 25 seconds of nothing).
-  export async function watchParties() {
+  // On a phone (tv false) it hears of invites the same way, without counting as a TV to invite.
+  export async function watchParties(tv = true) {
     if (running) return;
     running = true;
-    console.info("[party] listening");
+    console.info("[party] listening" + (tv ? " on the TV" : " on a phone"));
     while (running) {
       try {
-        const d = await get(`api/party?tv=1&since=${party.ver}`, { timeout: 35000 });
+        const d = await get(`api/party?${tv ? "tv=1&" : ""}since=${party.ver}`, { timeout: 35000 });
         took(d);
       } catch (err) {
         if (err?.status === 403) { running = false; return; } // without the library, no parties
@@ -42,7 +43,8 @@
     if (p && was?.id === p.id && p.did === "declined" && was.did !== "declined") toast(`${p.by} said not now`);
     if (!p && was && !party.leaving) toast(was.state === "lobby" ? "Nobody could join" : "The party is over");
     if (!p) party.leaving = false;
-    // Started: each TV opens the film; the player follows the party from there.
+    // Started: each TV opens the film; the player follows the party from there. A phone only hears of invites.
+    if (!document.documentElement.classList.contains("tv-shell")) return;
     if (p && (p.state === "playing" || p.state === "paused") && !party.launched[p.id]) {
       party.launched[p.id] = true;
       console.info("[party] starting the film");

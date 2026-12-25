@@ -2055,6 +2055,18 @@ await sleep(300); await shot("90-tv");
 
 await cdp("Page.navigate", { url: BASE }); await sleep(800);
 
+// Watch together on a phone: an invite shows over the page, and Join joins (the TV then opens the lobby).
+{
+  const hdr = (login) => ({ "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1", ...(login ? { "X-Dev-As": login } : {}) });
+  await cdp("Page.navigate", { url: BASE + "#/files/" }); await sleep(800);
+  const r = await (await fetch(BASE + "api/party/invite", { method: "POST", headers: hdr("asha@gmail.com"), body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", title: "Orbit Part Two", to: ["owner"] }) })).json();
+  await until(`!!document.querySelector(".party-inv")`, "the invite on the phone", 8000).catch(() => {});
+  check(await ev(`/Asha invites you/.test(document.querySelector(".party-inv")?.textContent||"") && /Orbit Part Two/.test(document.querySelector(".party-inv").textContent)`), "a phone shows an invite to watch together");
+  await shot("47z-party-invite-phone");
+  await clickText(".party-btns button", "Join"); await sleep(600);
+  const v = await (await fetch(BASE + "api/party", { headers: hdr() })).json();
+  check(!(await ev(`!!document.querySelector(".party-inv")`)) && v.party?.id === r.party?.id && v.party.people.find((x) => x.id === "owner")?.in, "Join on the phone joins the party", JSON.stringify(v.party?.people));
+}
 console.log("\n-- Page problems --");
 const swOK = await ev(`navigator.serviceWorker.getRegistration().then(r=>!!r)`);
 check(swOK, "app shell installed for instant start");

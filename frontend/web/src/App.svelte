@@ -32,7 +32,20 @@
   onMount(() => {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
     idle(() => Object.keys(pages).forEach(pageFor));
+    // Watch together: on a phone, an invite shows here (on a TV, its own screen does: TvParty).
+    setTimeout(() => {
+      if (document.documentElement.classList.contains("tv-shell") || !ui.me?.media) return;
+      import("./components/tv/TvParty.svelte").then((m) => { partyMod = m; m.watchParties(false); });
+    }, 3000);
   });
+  let partyMod = $state(null);
+  const invite = $derived(partyMod?.party.invite || null);
+  function answer(join) {
+    const id = invite.id;
+    partyMod.party.dismissed[id] = true;
+    partyMod.party.invite = null;
+    partyMod.act(join ? "join" : "decline", 0, id).then(() => { if (join) toast("Joined. Open V-alt on your TV to watch."); });
+  }
   import Files from "./components/files/Files.svelte";
   import Photos from "./components/photos/Photos.svelte";
   import Search from "./components/files/Search.svelte";
@@ -44,7 +57,7 @@
   import { isSelecting, selectAll, selectedEntries, selection, endSelect } from "./helpers/state.svelte.js";
   import { trashMany } from "./helpers/state.svelte.js";
   import { startRouter, route } from "./helpers/state.svelte.js";
-  import { every, get, load, post, ui } from "./helpers/state.svelte.js";
+  import { every, get, load, post, toast, ui } from "./helpers/state.svelte.js";
   import { addUploads, filesFromDrop, stopUploads, togglePause, uploads } from "./helpers/state.svelte.js";
   import { navigate, glow } from "./helpers/state.svelte.js";
   // Each tab's own light, for pages that don't take it from a picture or a lamp.
@@ -183,6 +196,12 @@
 {/key}
 
 <Nav />
+{#if invite}
+  <div class="party-inv" role="alertdialog" aria-label="Invite to watch together">
+    <div class="party-text"><b>{invite.by} invites you</b><span>Watch {invite.title} together</span></div>
+    <div class="party-btns"><button class="party-no" onclick={() => answer(false)}>Not now</button><button class="party-yes" onclick={() => answer(true)}>Join</button></div>
+  </div>
+{/if}
 {#if selecting}<SelectBar />{/if}
 <Layers />
 

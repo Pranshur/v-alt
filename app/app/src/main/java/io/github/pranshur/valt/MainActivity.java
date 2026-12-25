@@ -156,7 +156,8 @@ public class MainActivity extends Activity implements Downloads.Listener {
                     Downloads.sync(MainActivity.this);
                     // The notices job is scheduled again while it's on, in case an update renamed what it runs.
                     if (NoticeJob.enabled(MainActivity.this)) NoticeJob.set(MainActivity.this, true);
-                    new Thread(() -> NoticeJob.check(MainActivity.this)).start();
+                    else NoticeJob.keepForInvites(MainActivity.this);
+                    new Thread(() -> { NoticeJob.check(MainActivity.this); NoticeJob.invites(MainActivity.this); }).start();
                     new Thread(() -> {
                         Lending.ensure(MainActivity.this);
                         runOnUiThread(() -> { if (!isFinishing()) Lending.askToRun(MainActivity.this); });
@@ -1072,7 +1073,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
      */
     public static class NoticeJob extends JobService {
         private static final int JOB = 11;
-        private static final String CHANNEL = "notices", CHANNEL_ALERTS = "alerts";
+        private static final String CHANNEL = "notices", CHANNEL_ALERTS = "alerts", CHANNEL_PARTY = "party";
 
         static boolean enabled(Context c) {
             return c.getSharedPreferences("valt", MODE_PRIVATE).getBoolean("notices", false)
@@ -1097,6 +1098,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
         public boolean onStartJob(JobParameters params) {
             new Thread(() -> {
                 check(this);
+                invites(this);
                 Downloads.sync(this);
                 jobFinished(params, false);
             }).start();
@@ -1148,7 +1150,48 @@ public class MainActivity extends Activity implements Downloads.Listener {
             }
         }
 
+        /** The background check runs for invites to watch together too, even with V-alt's other notifications off. */
+        static void keepForInvites(Context c) {
+            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+            JobScheduler js = c.getSystemService(JobScheduler.class);
+            if (js.getPendingJob(JOB) != null) return;
+            js.schedule(new JobInfo.Builder(JOB, new ComponentName(c, NoticeJob.class))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(15 * 60 * 1000L)
+                    .setPersisted(true)
+                    .build());
+            Log.i(TAG, "[party] background check for invites on");
+        }
+
+        /** An invite to watch together, shown once: tapping it opens V-alt, where Join is. */
+        static void invites(Context c) {
+            if (c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+            String base = VaultApi.base(c);
+            if (base == null || base.isEmpty()) return;
+            try {
+                JSONObject inv = new JSONObject(VaultApi.get(base + "api/party", 8000, 15000)).optJSONObject("invite");
+                SharedPreferences p = c.getSharedPreferences("valt", MODE_PRIVATE);
+                if (inv == null || inv.optString("id").equals(p.getString("partySeen", ""))) return;
+                p.edit().putString("partySeen", inv.optString("id")).apply();
+                NotificationManager nm = c.getSystemService(NotificationManager.class);
+                channels(nm);
+                Intent open = new Intent(c, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse(base));
+                nm.notify(inv.optString("id").hashCode(), new Notification.Builder(c, CHANNEL_PARTY)
+                        .setSmallIcon(R.drawable.ic_bell)
+                        .setContentTitle(inv.optString("by") + " invites you")
+                        .setContentText("Watch " + inv.optString("title") + " together")
+                        .setAutoCancel(true)
+                        .setTimeoutAfter(10 * 60 * 1000L)
+                        .setContentIntent(PendingIntent.getActivity(c, inv.optString("id").hashCode(), open, PendingIntent.FLAG_IMMUTABLE))
+                        .build());
+                Log.i(TAG, "[party] invite shown");
+            } catch (Exception e) {
+                Log.i(TAG, "[party] not reachable: " + e);
+            }
+        }
+
         private static void channels(NotificationManager nm) {
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL_PARTY, "Watch together", NotificationManager.IMPORTANCE_HIGH));
             nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Updates", NotificationManager.IMPORTANCE_DEFAULT));
             nm.createNotificationChannel(new NotificationChannel(CHANNEL_ALERTS, "NAS alerts", NotificationManager.IMPORTANCE_HIGH));
         }
