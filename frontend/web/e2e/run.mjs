@@ -1919,8 +1919,12 @@ const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((
   check(await ev(`document.querySelector(".tv-btn.tv-focus")?.textContent.includes("Watch together")`), "a film's page has Watch together", await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.trim()).join("|")`));
   await tvKey("Enter", 13);
   await until(`[...document.querySelectorAll(".tvp-who")].some((w)=>/Asha/.test(w.textContent))`, "people to invite", 4000).catch(() => {});
-  check(await ev(`document.querySelector(".tvp-who")?.querySelector("b").textContent==="Asha" && /No V-alt on a TV yet/.test(document.querySelector(".tvp-who").textContent) && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited, and whether they have V-alt on a TV", await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.textContent).join("|")`));
-  check(await ev(`/\\d+ can be invited · \\d+ with V-alt on a TV/.test(document.querySelector(".tvp-sheet .tvp-sub")?.textContent||"")`), "the list says how many can be invited and how many have V-alt on a TV", await ev(`document.querySelector(".tvp-sheet .tvp-sub")?.textContent`));
+  check(await ev(`document.querySelector(".tvp-who")?.querySelector("b").textContent==="Asha" && /phone notification/.test(document.querySelector(".tvp-who").textContent) && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited, and where they'd hear of it", await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.textContent).join("|")`));
+  check(await ev(`/\\d+ can join/.test(document.querySelector(".tvp-sheet .tvp-sub")?.textContent||"")`), "the list says how many can join", await ev(`document.querySelector(".tvp-sheet .tvp-sub")?.textContent`));
+  // Several can be picked: OK ticks Asha, then Invite (at the end of the list) sends it.
+  await tvKey("Enter", 13);
+  check(await ev(`!!document.querySelector(".tvp-who.tv-focus .tvp-tick.on")`), "OK ticks the person");
+  for (let n = 0; n < 8 && !(await ev(`/Invite 1/.test(document.querySelector(".tvp-go .tv-btn.tv-focus")?.textContent||"")`)); n++) await tvKey("ArrowDown", 40);
   await tvShot("97-tv-party-pick");
   await tvKey("Enter", 13);
   await until(`document.querySelectorAll(".tvp-p").length===2`, "the lobby", 4000).catch(() => {});
@@ -1929,8 +1933,8 @@ const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((
   check(inv.invite?.title && /Orbit/.test(inv.invite.title) && inv.invite.by === "Owner", "Asha hears of the invite", JSON.stringify(inv.invite));
   await api("api/party/act", { id: inv.invite.id, act: "join" }, "asha@gmail.com");
   await api("api/party/act", { id: inv.invite.id, act: "ready" }, "asha@gmail.com");
-  await until(`[...document.querySelectorAll(".tvp-p")].every((p)=>/Ready/.test(p.textContent)) && /Start/.test(document.querySelector(".tvp-lobby .tv-btn.tv-focus")?.textContent||"")`, "everyone ready", 4000).catch(() => {});
-  check(await ev(`[...document.querySelectorAll(".tvp-p")].every((p)=>/Ready/.test(p.textContent)) && /Start/.test(document.querySelector(".tvp-lobby .tv-btn.tv-focus")?.textContent||"")`), "Asha joins: both ready, and Start in focus, at once");
+  await until(`[...document.querySelectorAll(".tvp-p")].every((p)=>/\\bIn\\b/.test(p.textContent)) && /Start/.test(document.querySelector(".tvp-lobby .tv-btn.tv-focus")?.textContent||"")`, "everyone in", 4000).catch(() => {});
+  check(await ev(`[...document.querySelectorAll(".tvp-p")].every((p)=>/\\bIn\\b/.test(p.textContent)) && /Start/.test(document.querySelector(".tvp-lobby .tv-btn.tv-focus")?.textContent||"")`), "Asha joins: both in, and Start in focus, at once");
   await tvShot("98-tv-party-lobby");
   await ev(`window.__played = []; window.__party = undefined`);
   await tvKey("Enter", 13);
@@ -2080,14 +2084,40 @@ await sleep(300); await shot("90-tv");
 {
   expectNoise = true;
   const hdr = (login) => ({ "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1", ...(login ? { "X-Dev-As": login } : {}) });
+  // From a film's page: Watch together, pick Asha, Invite 1; this phone watches, so its lobby shows here.
+  await cdp("Page.navigate", { url: BASE + "#/library/movies" }); await title("Media"); await sleep(3200);
+  await until(`[...document.querySelectorAll(".title-card")].some((c)=>/Orbit/.test(c.textContent))`, "Orbit in the library", 5000).catch(() => {});
+  await ev(`[...document.querySelectorAll(".title-card")].find((c)=>/Orbit/.test(c.textContent))?.click()`);
+  await until(`!!document.querySelector('.media-page [aria-label="More"]')`, "film page", 5000).catch(() => {});
+  await click('.media-page [aria-label="More"]'); await until(`!!document.querySelector(".sheet-btn")`, "title menu");
+  await clickText(".sheet-btn", "Watch together");
+  await until(`[...document.querySelectorAll(".pty-who")].some((w)=>/Asha/.test(w.textContent))`, "people to invite", 5000).catch(() => {});
+  check(await ev(`/Watch together/.test(document.querySelector(".pty-sheet h3")?.textContent||"") && [...document.querySelectorAll(".pty-who")].some((w)=>/Asha/.test(w.textContent) && !w.disabled)`), "a phone's film page has Watch together, listing who can join");
+  await ev(`[...document.querySelectorAll(".pty-who")].find((w)=>/Asha/.test(w.textContent)).click()`); await sleep(200);
+  await shot("47z0-party-sheet-phone");
+  await clickText(".pty-main", "Invite 1");
+  await until(`!!document.querySelector(".pty-lobby")`, "the phone's lobby", 5000).catch(() => {});
+  check(await ev(`/Orbit/.test(document.querySelector(".pty-lobby h3")?.textContent||"") && /Invited/.test(document.querySelector(".pty-lobby").textContent) && document.querySelector(".pty-lobby .pty-main").disabled`), "the phone's lobby: Asha invited, Start waits for her");
+  await shot("47z1-party-lobby-phone");
+  await clickText(".pty-row button", "Leave"); await sleep(600);
   await cdp("Page.navigate", { url: BASE + "#/files/" }); await sleep(800);
   const r = await (await fetch(BASE + "api/party/invite", { method: "POST", headers: hdr("asha@gmail.com"), body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", title: "Orbit Part Two", to: ["owner"] }) })).json();
-  await until(`!!document.querySelector(".party-inv")`, "the invite on the phone", 8000).catch(() => {});
-  check(await ev(`/Asha invites you/.test(document.querySelector(".party-inv")?.textContent||"") && /Orbit Part Two/.test(document.querySelector(".party-inv").textContent)`), "a phone shows an invite to watch together");
-  await shot("47z-party-invite-phone");
-  await clickText(".party-btns button", "Join"); await sleep(600);
+  await until(`!!document.querySelector(".pty-card")`, "the invite on the phone", 8000).catch(() => {});
+  check(await ev(`/Asha invites you/.test(document.querySelector(".pty-card")?.textContent||"") && /Orbit Part Two/.test(document.querySelector(".pty-card").textContent) && /Here/.test(document.querySelector(".pty-card .pty-yes")?.textContent||"")`), "a phone shows an invite to watch together, with Here");
+  await sleep(500); await shot("47z-party-invite-phone");
+  await clickText(".pty-btns button", "Here"); await sleep(800);
   const v = await (await fetch(BASE + "api/party", { headers: hdr() })).json();
-  check(!(await ev(`!!document.querySelector(".party-inv")`)) && v.party?.id === r.party?.id && v.party.people.find((x) => x.id === "owner")?.in, "Join on the phone joins the party", JSON.stringify(v.party?.people));
+  check(!(await ev(`!!document.querySelector(".pty-card")`)) && v.party?.id === r.party?.id && v.party.people.find((x) => x.id === "owner")?.in && /^web-/.test(v.party.people.find((x) => x.id === "owner")?.dev || ""), "Here joins the party, watching on this phone", JSON.stringify(v.party?.people));
+  check(await ev(`!!document.querySelector(".pty-lobby") && !document.querySelector(".pty-lobby .pty-main").disabled`), "the lobby shows on the phone, Start ready");
+  // Slow (it waits for the NAS to count this person gone), so only when asked: the party starts, nobody's player
+  // opens here (a browser), and after a while Rejoin shows.
+  if (process.env.PARTY_WAIT) {
+    await clickText(".pty-row button", "Start"); await sleep(500);
+    await until(`/still on/.test(document.querySelector(".pty-card")?.textContent||"")`, "Rejoin", 40000).catch(() => {});
+    check(await ev(`/Your party is still on/.test(document.querySelector(".pty-card")?.textContent||"") && /Rejoin/.test(document.querySelector(".pty-card .pty-yes")?.textContent||"")`), "a person who dropped gets Rejoin");
+    await shot("47z2-party-rejoin-phone");
+  }
+  await fetch(BASE + "api/party/act", { method: "POST", headers: hdr(), body: JSON.stringify({ id: r.party?.id, act: "leave" }) });
   await sleep(500); expectNoise = false;
 }
 console.log("\n-- Page problems --");

@@ -6547,8 +6547,11 @@ func TestPartyScenarios(t *testing.T) {
 	}
 
 	// A2: inviting two at once; A3: starting with one in, the other not answering.
-	_, v := call(nil, "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+asha.ID+`","`+bina.ID+`"]}`)
+	_, v := call(nil, "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+asha.ID+`","`+bina.ID+`"],"next":{"path":".nas_movies/Glass.Harbour.Two.2025.mkv","title":"Glass Harbour Two"},"dev":"tv1"}`)
 	id := v["party"].(map[string]any)["id"].(string)
+	if p := get(id); p.Next == nil || p.Next.Title != "Glass Harbour Two" {
+		t.Error("the next episode goes with the party")
+	}
 	if c, _ := act(&asha, id, "join", ""); c != 200 {
 		t.Fatalf("join: %d", c)
 	}
@@ -6611,13 +6614,19 @@ func TestPartyScenarios(t *testing.T) {
 		t.Error("waits and watching behind are logged")
 	}
 	act(&asha, id, "catchup", "")
+	// A5/D4: one device per person: rejoining on another moves them there, and the log says so.
+	act(&asha, id, "ready", `,"dev":"asha-tv"`)
+	act(&asha, id, "rejoin", `,"dev":"asha-phone"`)
+	if p := get(id); person(p, asha.ID).Dev != "asha-phone" || !logged(p, "moved") {
+		t.Errorf("moved device: %q", person(p, asha.ID).Dev)
+	}
 	if p := get(id); person(p, asha.ID).Behind {
 		t.Error("caught up")
 	}
 	// B2: the next film together; Asha's device is slow, and the owner starts without her.
 	act(nil, id, "film", `,"path":".nas_movies/Glass.Harbour.Two.2025.mkv","title":"Glass Harbour Two"`)
 	act(nil, id, "loaded", "")
-	if p := get(id); p.State != "loading" || p.Title != "Glass Harbour Two" {
+	if p := get(id); p.State != "loading" || p.Title != "Glass Harbour Two" || p.Next != nil {
 		t.Fatalf("next film: %s %s", p.State, p.Title)
 	}
 	act(nil, id, "startwithout", "")

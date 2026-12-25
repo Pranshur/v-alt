@@ -16,6 +16,7 @@
   import { askConfirm } from "../../helpers/state.svelte.js";
   import { arcEpisodes, arcsOf, asEntry, hours, knownPlaysHere, playItem, playsHere, runtimeOf, seasonDetails } from "../../helpers/media.svelte.js";
   import { tmdbDetails } from "../../helpers/media.svelte.js";
+  import { party } from "../tv/TvParty.svelte";
   const mine = $derived(ui.me?.role !== "member");
   // Conversions to play everywhere: this title's, shown to everyone as they go.
   $effect(() => watchConversions());
@@ -235,10 +236,19 @@
   // Whether it plays everywhere is the NAS's to say (package playable), not worked out again here.
   const everywhereNow = $derived(!!fmt?.everywhere);
 
+  // Watch together: what Play would play (the episode it's up to, for a series), and the episode after it.
+  function together() {
+    const it = series ? firstEpisode : first;
+    const items = title.items, nx = series ? items[items.indexOf(it) + 1] : null;
+    const t = (x) => (series ? `${name} · ${label(x, episodes?.get(absOf(x)))}` : name);
+    party.picking = { path: it.path, title: t(it), next: nx ? { path: nx.path, title: t(nx) } : null };
+  }
+
   function pageMenu() {
     openLayer("sheet", {
       title: name,
       items: [
+        ...(ui.me?.media ? [{ icon: "users", label: "Watch together", run: together }] : []),
         ...(!series && tvHere ? [{ icon: "tv", label: "Play on TV", run: () => onTV(first) }] : []),
         ...(!series && canFetch(first) ? [{ icon: "text", label: "Get subtitles", run: () => getSubs(first) }] : []),
         ...(!series ? [{ icon: "download", label: canDownload ? (downloadOf(first.path) ? "See in Downloads" : "Download") : "Download to this device", run: () => download(first) }] : []),

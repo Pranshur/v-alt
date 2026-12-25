@@ -3628,6 +3628,30 @@ type party struct {
 	CtrlAt int64        `json:"-"`
 	CtrlBy string       `json:"-"`
 	Log    []partyEvent `json:"log"`
+	// The episode after this one, if it's a series: offered to everyone at the end (Next episode together).
+	Next *partyNext `json:"next,omitempty"`
+}
+
+// partyNext is a film from the library to watch together next.
+type partyNext struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+// nextOf checks the next episode someone offers: from the library, with a short title; anything else is dropped.
+func (s *server) nextOf(n *partyNext) *partyNext {
+	if n == nil || n.Path == "" {
+		return nil
+	}
+	p, err := s.libraryFile(n.Path)
+	if err != nil {
+		return nil
+	}
+	t := strings.TrimSpace(n.Title)
+	if t == "" || len(t) > 120 {
+		t = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	}
+	return &partyNext{Path: p, Title: t}
 }
 
 const (
@@ -4055,7 +4079,9 @@ func partyView(me string, seen bool) map[string]any {
 			}
 		}
 	}
-	v := map[string]any{"ver": parties.ver, "now": time.Now().UnixMilli(), "me": me, "party": in, "invite": invite}
+	// tv: V-alt is open on their TV now (an invite can be taken there).
+	tv := time.Since(parties.seen[me]) < 70*time.Second
+	v := map[string]any{"ver": parties.ver, "now": time.Now().UnixMilli(), "me": me, "party": in, "invite": invite, "tv": tv}
 	if left != nil && in == nil {
 		v["left"] = left
 	}
@@ -4250,6 +4276,7 @@ func (s *server) handlePartyInvite(w http.ResponseWriter, r *http.Request) error
 	var req struct {
 		Path, Title, Dev string
 		To               []string
+		Next             *partyNext
 	}
 	if err := ReadJSON(r, &req); err != nil {
 		return err
@@ -4258,6 +4285,7 @@ func (s *server) handlePartyInvite(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	next := s.nextOf(req.Next)
 	parties.Lock()
 	defer parties.Unlock()
 	may := s.partyInvitable()
@@ -4294,7 +4322,7 @@ func (s *server) handlePartyInvite(w http.ResponseWriter, r *http.Request) error
 	if len(title) > 120 || title == "" {
 		title = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
 	}
-	pt := &party{ID: RandomID(), Path: p, Title: title, Host: me, People: people, State: "lobby", Made: now}
+	pt := &party{ID: RandomID(), Path: p, Title: title, Host: me, People: people, State: "lobby", Made: now, Next: next}
 	partyNote(pt, now, &pt.People[0], "invited", fmt.Sprint(len(people)-1))
 	parties.list = append(parties.list, pt)
 	partyChanged()
@@ -4376,8 +4404,9 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 		Buf         int64
 		Mbps        float64
 		App         string
-		To          []string // invite: who
-		Path, Title string   // film: the next one
+		To          []string   // invite: who
+		Path, Title string     // film: the next one
+		Next        *partyNext // film: the one after it
 	}
 	if err := ReadJSON(r, &req); err != nil {
 		return err
@@ -4399,11 +4428,12 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 			route = "home"
 		}
 	}
-	next := ""
+	next, after := "", (*partyNext)(nil)
 	if req.Act == "film" {
 		if next, err = s.libraryFile(req.Path); err != nil {
 			return err
 		}
+		after = s.nextOf(req.Next)
 	}
 	parties.Lock()
 	defer parties.Unlock()
@@ -4537,7 +4567,7 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 		s.partyRate(p)
 	case "film":
 		// The next episode (or another film) together: a new loading round for everyone, from the start.
-		p.Path, p.Rate, p.State, p.Pos, p.At, p.LoadAt, p.WaitFor = next, 0, "loading", 0, 0, now, ""
+		p.Path, p.Rate, p.State, p.Pos, p.At, p.LoadAt, p.WaitFor, p.Next = next, 0, "loading", 0, 0, now, "", after
 		if t := strings.TrimSpace(req.Title); t != "" && len(t) <= 120 {
 			p.Title = t
 		} else {
