@@ -413,7 +413,7 @@ func (s *server) routes() http.Handler {
 	api("GET /api/helpers", s.handleHelpers)
 	api("POST /api/helpers/join", s.handleHelperJoin)
 	api("POST /api/helpers/leave", s.handleHelperLeave)
-	for route, fn := range map[string]helperFn{"GET /api/helper/next": s.handleMacNext, "GET /api/helper/file": s.handleMacFile, "POST /api/helper/progress": s.handleMacProgress, "POST /api/helper/failed": s.handleMacFailed, "POST /api/helper/release": s.handleRelease, "PUT /api/helper/picture": s.handlePicture} {
+	for route, fn := range map[string]helperFn{"GET /api/helper/next": s.handleMacNext, "GET /api/helper/file": s.handleMacFile, "POST /api/helper/progress": s.handleMacProgress, "POST /api/helper/failed": s.handleMacFailed, "POST /api/helper/release": s.handleRelease, "PUT /api/helper/picture": s.handlePicture, "GET /api/helper/pieces": s.handlePieces, "GET /api/helper/piece": s.handlePiece} {
 		api(route, func(w http.ResponseWriter, r *http.Request) error {
 			id, me, mine := s.helperFor(r), who(r), false
 			for _, l := range s.lentDevices() {
@@ -1349,7 +1349,7 @@ var memberTorrentRoutes = map[string]bool{
 // answered by the owner's Vault.
 var memberHelperRoutes = map[string]bool{
 	"GET /api/helpers": true, "POST /api/helpers/join": true, "GET /api/helper/next": true, "GET /api/helper/file": true,
-	"POST /api/helper/progress": true, "POST /api/helper/failed": true, "POST /api/helper/release": true, "PUT /api/helper/picture": true,
+	"POST /api/helper/progress": true, "POST /api/helper/failed": true, "POST /api/helper/release": true, "PUT /api/helper/picture": true, "GET /api/helper/pieces": true, "GET /api/helper/piece": true,
 }
 
 // memberHomeRoutes (home.go): what someone given the house may use.

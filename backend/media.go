@@ -3559,6 +3559,14 @@ type partyPerson struct {
 	No    bool   `json:"no"`    // said not now
 	// Their TV has the film open and loaded at the start: the countdown waits for everyone (or 30 seconds).
 	Loaded bool `json:"loaded"`
+	// How their TV is doing, as it says every few seconds: seconds of film loaded ahead, how fast the film arrives
+	// (Mbit/s), how it reaches the NAS (home, direct, relay), its app, and when it last said.
+	Ahead  float64 `json:"ahead,omitempty"`
+	Mbps   float64 `json:"mbps,omitempty"`
+	Route  string  `json:"route,omitempty"`
+	App    string  `json:"app,omitempty"`
+	Slow   bool    `json:"slow,omitempty"` // the film arrives slower than it plays: everyone waits for them now and then
+	Health int64   `json:"health,omitempty"`
 }
 
 type party struct {
@@ -3575,6 +3583,102 @@ type party struct {
 	ByID   string        `json:"byId"`
 	Made   int64         `json:"made"`
 	Busy   int64         `json:"busy"` // last anything, for clearing away forgotten parties
+	// The film's bitrate (Mbit/s, picture and sound): a TV's loaded bytes in seconds, and whether its link keeps up.
+	Rate float64 `json:"rate,omitempty"`
+	// Who everyone's waiting for (stuck loading): the party plays again once their TV has enough loaded ahead.
+	WaitFor string `json:"waitFor,omitempty"`
+	Waited  int64  `json:"-"` // when the wait began
+}
+
+// A party waits for someone stuck loading until their TV has this much loaded ahead, or at most partyWaitMost (an
+// older app that doesn't say: partyWaitBlind).
+const (
+	partyAheadNeed = 6.0
+	partyWaitMost  = 60 * time.Second
+	partyWaitBlind = 5 * time.Second
+)
+
+// partyHealth takes in what a TV says of itself, and says whether the party changed: whether they're slow (the film
+// arrives slower than it plays) flipped, or everyone was waiting for them and they've now loaded enough to go on.
+// The one place the party's waits are decided; tested on its own (TestPartyHealth).
+func partyHealth(p *party, who *partyPerson, ahead, mbps float64, now int64) bool {
+	who.Ahead, who.Mbps, who.Health = ahead, mbps, now
+	changed := false
+	if p.Rate > 0 && mbps > 0 {
+		// Slow: under the film's rate by a margin; back to fine only well above it, so it doesn't flicker.
+		slow := who.Slow
+		if mbps < p.Rate*0.9 {
+			slow = true
+		} else if mbps > p.Rate*1.2 {
+			slow = false
+		}
+		if slow != who.Slow {
+			who.Slow, changed = slow, true
+			log.Printf("[party] %s's TV is %s (%.1f Mbit/s for a %.1f Mbit/s film, %s)", who.Name, map[bool]string{true: "slow", false: "keeping up"}[slow], mbps, p.Rate, who.Route)
+		}
+	}
+	if p.State == "paused" && p.Did == "waiting" && p.WaitFor == who.ID && ahead >= partyAheadNeed {
+		partyResume(p, now, fmt.Sprintf("%s loaded %.0f s ahead", who.Name, ahead))
+		changed = true
+	}
+	return changed
+}
+
+// partyResume plays a waiting party again, from where it waited, in step on every TV.
+func partyResume(p *party, now int64, why string) {
+	p.State, p.At, p.Did, p.WaitFor = "playing", now+1500, "resumed", ""
+	log.Printf("[party] playing again: %s", why)
+}
+
+// tailRoutes is how each Tailscale login's devices reach the NAS now, for the ones sending anything: "direct" (to
+// the NAS's address, peer to peer), "home" (direct, on the home network) or "relay" (through Tailscale's relay,
+// often slow). Asked of tailscale at most every 30 seconds.
+var tailRoutes = struct {
+	sync.Mutex
+	at  time.Time
+	got map[string]string
+}{}
+
+func routeOf(login string) string {
+	tailRoutes.Lock()
+	defer tailRoutes.Unlock()
+	if time.Since(tailRoutes.at) > 30*time.Second {
+		tailRoutes.at = time.Now()
+		out, _ := RunCommand(5*time.Second, "tailscale", "status", "--json")
+		var ts struct {
+			User map[string]struct{ LoginName string }
+			Peer map[string]struct {
+				UserID  int64
+				Active  bool
+				CurAddr string
+				Relay   string
+			}
+		}
+		got := map[string]string{}
+		if json.Unmarshal([]byte(out), &ts) == nil {
+			for _, pr := range ts.Peer {
+				if !pr.Active {
+					continue
+				}
+				who := ts.User[strconv.FormatInt(pr.UserID, 10)].LoginName
+				r := "relay"
+				if pr.CurAddr != "" {
+					r = "direct"
+					if ip := net.ParseIP(strings.Split(pr.CurAddr, ":")[0]); ip != nil && ip.IsPrivate() {
+						r = "home"
+					}
+				}
+				if got[who] != "direct" && got[who] != "home" {
+					got[who] = r
+				}
+			}
+		}
+		tailRoutes.got = got
+	}
+	if login == "" {
+		return ""
+	}
+	return tailRoutes.got[login]
 }
 
 const (
@@ -3859,12 +3963,27 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		ID, Act string
 		Pos     float64
+		// health: bytes loaded ahead, how fast the film arrives (Mbit/s), and the app's version
+		Buf  int64
+		Mbps float64
+		App  string
 	}
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
 	if req.Pos < 0 || req.Pos > 24*3600 {
 		return httpError{Code: http.StatusBadRequest, Msg: "That position doesn't look right."}
+	}
+	// How they reach the NAS, asked of tailscale outside the party's lock (a member through their own V-alt).
+	route := ""
+	if req.Act == "health" {
+		login := r.Header.Get("Tailscale-User-Login")
+		if m, ok := sharer(r); ok {
+			login = m.Login
+		}
+		if route = routeOf(login); route == "" && login == "" {
+			route = "home"
+		}
 	}
 	parties.Lock()
 	defer parties.Unlock()
@@ -3914,6 +4033,21 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 		}
 	case "ready":
 		who.Ready = true
+	case "health":
+		// Said every few seconds: only a change anyone sees wakes the other TVs.
+		if len(req.App) > 12 {
+			req.App = req.App[:12]
+		}
+		who.Route, who.App = route, req.App
+		ahead := 0.0
+		if p.Rate > 0 {
+			ahead = float64(req.Buf) * 8 / 1e6 / p.Rate
+		}
+		if partyHealth(p, who, ahead, req.Mbps, now) {
+			partyChanged()
+		}
+		WriteJSON(w, partyView(me))
+		return nil
 	case "start":
 		// Each TV opens the film and loads it first; the countdown starts once all have (one far away takes longer),
 		// or after 30 seconds, so one that never says (an older app) doesn't hold everyone.
@@ -3925,6 +4059,26 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 			p.People[i].Loaded = false
 		}
 		id := p.ID
+		if p.Rate == 0 {
+			// The film's bitrate, for each TV's loaded-ahead seconds and whether its link keeps up.
+			film := filepath.Join(s.cfg.root, p.Path)
+			go func() {
+				st, err := os.Stat(film)
+				pr, err2 := probe(context.Background(), film)
+				if err != nil || err2 != nil || pr.Seconds() <= 0 {
+					return
+				}
+				rate := float64(st.Size()) * 8 / 1e6 / pr.Seconds()
+				parties.Lock()
+				for _, x := range parties.list {
+					if x.ID == id {
+						x.Rate = rate
+					}
+				}
+				parties.Unlock()
+				log.Printf("[party] %s is %.1f Mbit/s", filepath.Base(film), rate)
+			}()
+		}
 		time.AfterFunc(30*time.Second, func() {
 			parties.Lock()
 			defer parties.Unlock()
@@ -3949,8 +4103,29 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 		}
 	case "pause", "wait":
 		p.State, p.Pos, p.At, did = "paused", req.Pos, now, map[string]string{"pause": "paused", "wait": "waiting"}[req.Act]
+		p.WaitFor = ""
+		if req.Act == "wait" {
+			// Everyone waits until this TV has loaded enough (partyHealth); one that doesn't say (an older app), a
+			// few seconds; and at most a minute whatever.
+			p.WaitFor, p.Waited = me, now
+			id, waited, most := p.ID, now, partyWaitMost
+			if who.Health == 0 {
+				most = partyWaitBlind
+			}
+			log.Printf("[party] waiting for %s (%.0f s loaded ahead, %s)", name, who.Ahead, who.Route)
+			time.AfterFunc(most, func() {
+				parties.Lock()
+				defer parties.Unlock()
+				for _, x := range parties.list {
+					if x.ID == id && x.State == "paused" && x.Did == "waiting" && x.Waited == waited {
+						partyResume(x, time.Now().UnixMilli(), "waited long enough")
+						partyChanged()
+					}
+				}
+			})
+		}
 	case "play":
-		p.State, p.Pos, p.At, did = "playing", req.Pos, now, "played"
+		p.State, p.Pos, p.At, did, p.WaitFor = "playing", req.Pos, now, "played", ""
 	case "seek":
 		if p.State == "lobby" {
 			return httpError{Code: http.StatusConflict, Msg: "Start it first."}

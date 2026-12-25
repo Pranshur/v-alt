@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -391,6 +392,8 @@ func (s *server) macHandler() http.Handler {
 	}
 	handle("PUT /mac/result", s.handleMacResult)
 	handle("PUT /helper/picture", s.handlePicture)
+	handle("GET /helper/pieces", s.handlePieces)
+	handle("GET /helper/piece", s.handlePiece)
 	handle("GET /helper/here", func(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
 		WriteJSON(w, map[string]any{"ok": true}) // a phone checking it's at home
 		return nil
@@ -515,6 +518,12 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 	pace := pace{down: num("down"), up: num("up"), conv: num("conv"), budget: num("budget")}
 	tenBit := r.URL.Query().Get("ten") != "0" // older phones say they can't decode 10-bit pictures
 	blocked, _ := strconv.ParseInt(r.URL.Query().Get("blocked"), 10, 64)
+	// A device that converts in pieces needs room for about one piece (not the whole film), and has no time budget:
+	// stopping loses at most the piece it was on.
+	inPieces := r.URL.Query().Get("pieces") == "1"
+	if inPieces {
+		pace.budget = 0
+	}
 	// Why films were passed over, counted, so a device that's never given one says why.
 	var noRoom, noTen, noTime int
 	p := d.pick(id, q, s.forHelper(q, id == macID || isNear(r)), func(p string) bool {
@@ -522,7 +531,7 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 		if err != nil {
 			return false
 		}
-		if room > 0 && 3*st.Size() > room { // the film, the picture and the copy, side by side
+		if need := 3 * st.Size(); room > 0 && (inPieces && 3*maxPieceBytes > room || !inPieces && need > room) { // the film (or a piece), the picture and the copy
 			noRoom++
 			return false
 		}
@@ -580,7 +589,7 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 		d.release(id)
 		return httpError{Code: http.StatusConflict, Msg: "That film isn't there any more."}
 	}
-	job := HelperJob{Path: p, Size: st.Size(), MTime: st.ModTime().Unix(), Left: len(q) - 1, Lang: preferredLang()}
+	job := HelperJob{Path: p, Size: st.Size(), MTime: st.ModTime().Unix(), Left: len(q) - 1, Lang: preferredLang(), Pieces: inPieces}
 	if id != macID {
 		// A phone has no ffprobe: the NAS says how long the film is and how dense to make its picture.
 		p, err := probe(r.Context(), src)
@@ -798,6 +807,9 @@ func (s *server) handlePicture(w http.ResponseWriter, r *http.Request, d *helper
 	if err != nil {
 		return errRewriteGone
 	}
+	if q.Has("piece") {
+		return s.pictureOfPiece(w, r, d, id, p, src, q.Get("piece"), at, size)
+	}
 	pic := rewriteTemp(src, phonePart)
 	have := int64(0)
 	if st, err := os.Stat(pic); err == nil && at > 0 {
@@ -879,6 +891,9 @@ func (s *server) finishInBackground(d *helperDesk, id, p, pic, device string) {
 			return
 		}
 		_ = os.Remove(pic)
+		if err == nil {
+			_ = os.RemoveAll(piecesDir(filepath.Join(s.cfg.root, p)))
+		}
 		d.finished(p)
 		s.setHelperNow(id, nil)
 		if err != nil {
@@ -955,6 +970,7 @@ func (s *server) skipFilm(p, why string) {
 	}
 	skip := s.macSkipped()
 	skip[p] = why + " (" + time.Now().Format("2 Jan") + ")"
+	_ = os.RemoveAll(piecesDir(filepath.Join(s.cfg.root, p)))
 	_ = WriteJSONFile(filepath.Join(s.cfg.state, macSkipFile), skip, 0o644)
 }
 
@@ -1143,6 +1159,8 @@ type HelperJob struct {
 	Seconds float64 `json:"seconds,omitempty"`
 	Rate    int     `json:"rate,omitempty"`
 	Height  int     `json:"height,omitempty"` // the picture's height: converting takes longer the bigger it is
+	// Pieces: the device converts the film a piece at a time (GET pieces, GET piece, PUT picture with piece=i).
+	Pieces bool `json:"pieces,omitempty"`
 }
 
 // Progress is POST /mac/progress: how far the Mac has got with a film.
@@ -1159,4 +1177,256 @@ type Progress struct {
 type Failed struct {
 	Path string `json:"path"`
 	Why  string `json:"why"`
+}
+
+// ---- Converting in pieces ----
+// A device converts a film a piece at a time: the NAS cuts the film's picture into pieces of a few minutes (copied,
+// not re-encoded, so cheap on the Pi), the device fetches one, converts it, sends it back, and takes the next. A stop
+// (unplugged, Wi-Fi gone, the TV switched on) loses at most the piece it was on: the pieces already back stay on the
+// NAS, and whoever takes the film next carries on from there. Once every piece is back, the NAS joins them and adds
+// the sound, as for a whole picture (finishInBackground).
+
+const (
+	maxPieceBytes = 120 << 20 // a piece is cut so it's at most about this big: what a device needs room for
+	pieceList     = "list.csv"
+	pieceCut      = "cut.done"
+)
+
+// piecesDir is where a film's pieces are kept, beside it, hidden: s0001.mkv as cut, o0001.mp4 as converted (and
+// o0001.ok once it's whole and checked).
+func piecesDir(src string) string { return rewriteTemp(src, ".pieces") }
+
+// How long a piece is: at most five minutes, at least one (tests make them shorter).
+var pieceLeast, pieceMost = 60.0, 300.0
+
+var (
+	cuttingMu sync.Mutex
+	cutting   = map[string]bool{}
+)
+
+type piece struct {
+	I     int     `json:"i"`
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+}
+
+// cutPieces starts cutting a film's picture into pieces, once, in the background, pausing whenever the Pi is wanted
+// (watchMux). The list grows as each piece is cut, so a device can start on the first while the rest are cut.
+func (s *server) cutPieces(p, src string) error {
+	dir := piecesDir(src)
+	if _, err := os.Stat(filepath.Join(dir, pieceCut)); err == nil {
+		return nil
+	}
+	cuttingMu.Lock()
+	defer cuttingMu.Unlock()
+	if cutting[p] {
+		return nil
+	}
+	st, err := os.Stat(src)
+	if err != nil {
+		return errRewriteGone
+	}
+	if !roomFor(filepath.Dir(src), st.Size()) {
+		return errNoRoom
+	}
+	pr, err := probe(context.Background(), src)
+	if err != nil || pr.Seconds() <= 0 {
+		return errRewriteUnreadable
+	}
+	// Each piece about maxPieceBytes of this film, between one and five minutes.
+	every := min(pieceMost, max(pieceLeast, float64(maxPieceBytes)/(float64(st.Size())/pr.Seconds())))
+	_ = os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	cutting[p] = true
+	go func() {
+		defer func() { cuttingMu.Lock(); delete(cutting, p); cuttingMu.Unlock() }()
+		ctx := s.life
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		args := Command(Background, "ffmpeg", "-nostdin", "-v", "error", "-i", src, "-map", "0:v:0", "-c", "copy",
+			"-f", "segment", "-segment_time", fmt.Sprintf("%.0f", every), "-reset_timestamps", "1",
+			"-segment_list", filepath.Join(dir, pieceList), "-segment_list_type", "csv", filepath.Join(dir, "s%04d.mkv"))
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		started := time.Now()
+		if err := cmd.Start(); err != nil {
+			log.Printf("[helper] cutting %s into pieces: %v", p, err)
+			return
+		}
+		watch, done := context.WithCancel(ctx)
+		go s.watchMux(watch, cmd.Process.Pid, src, func() { _ = cmd.Process.Kill() })
+		err := cmd.Wait()
+		done()
+		if err != nil {
+			log.Printf("[helper] cutting %s into pieces: %v", p, err)
+			_ = os.RemoveAll(dir) // cut again next time it's handed out
+			return
+		}
+		_ = os.WriteFile(filepath.Join(dir, pieceCut), nil, 0o644)
+		log.Printf("[helper] %s cut into %.0f-second pieces in %v", filepath.Base(src), every, time.Since(started).Round(time.Second))
+	}()
+	log.Printf("[helper] cutting %s into pieces of %.0f s", filepath.Base(src), every)
+	return nil
+}
+
+// piecesOf reads a film's pieces as cut so far, which are back, and whether the cutting has finished.
+func piecesOf(src string) (list []piece, have []int, cut bool) {
+	dir := piecesDir(src)
+	b, _ := os.ReadFile(filepath.Join(dir, pieceList))
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var name string
+		var pc piece
+		f := strings.Split(line, ",")
+		if len(f) != 3 {
+			continue
+		}
+		name = f[0]
+		if _, err := fmt.Sscanf(name, "s%04d.mkv", &pc.I); err != nil {
+			continue
+		}
+		pc.Start, _ = strconv.ParseFloat(f[1], 64)
+		pc.End, _ = strconv.ParseFloat(f[2], 64)
+		list = append(list, pc)
+		if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("o%04d.ok", pc.I))); err == nil {
+			have = append(have, pc.I)
+		}
+	}
+	_, err := os.Stat(filepath.Join(dir, pieceCut))
+	return list, have, err == nil
+}
+
+// GET pieces: the film's pieces cut so far, which are back, and whether all are cut (starting the cutting).
+func (s *server) handlePieces(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
+	p := r.URL.Query().Get("path")
+	if !d.holds(id, p) {
+		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
+	}
+	src := filepath.Join(s.cfg.root, p)
+	if err := s.cutPieces(p, src); err != nil {
+		return err
+	}
+	list, have, cut := piecesOf(src)
+	if list == nil {
+		list = []piece{}
+	}
+	if have == nil {
+		have = []int{}
+	}
+	WriteJSON(w, map[string]any{"pieces": list, "have": have, "cut": cut})
+	return nil
+}
+
+// GET piece: one piece as cut (Range for carrying on).
+func (s *server) handlePiece(w http.ResponseWriter, r *http.Request, d *helperDesk, id string) error {
+	p := r.URL.Query().Get("path")
+	if !d.holds(id, p) {
+		return httpError{Code: http.StatusForbidden, Msg: "That isn't the film handed out."}
+	}
+	i, err := strconv.Atoi(r.URL.Query().Get("i"))
+	if err != nil || i < 0 || i > 9999 {
+		return httpError{Code: http.StatusBadRequest, Msg: "Which piece?"}
+	}
+	src := filepath.Join(s.cfg.root, p)
+	list, _, _ := piecesOf(src)
+	if !slices.ContainsFunc(list, func(pc piece) bool { return pc.I == i }) {
+		return httpError{Code: http.StatusNotFound, Msg: "That piece isn't cut yet."}
+	}
+	f, err := os.Open(filepath.Join(piecesDir(src), fmt.Sprintf("s%04d.mkv", i)))
+	if err != nil {
+		return httpError{Code: http.StatusNotFound, Msg: "That piece is gone."}
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	w.Header().Set("Content-Type", "video/x-matroska")
+	http.ServeContent(w, r, "", st.ModTime(), f)
+	return nil
+}
+
+// pictureOfPiece takes a converted piece, in parts like a whole picture; whole, it's checked (one video, as long as
+// the piece) and kept, the piece as cut is let go, and once every piece is back they're joined and finished.
+func (s *server) pictureOfPiece(w http.ResponseWriter, r *http.Request, d *helperDesk, id, p, src, which string, at, size int64) error {
+	i, err := strconv.Atoi(which)
+	if err != nil || i < 0 || i > 9999 {
+		return httpError{Code: http.StatusBadRequest, Msg: "Which piece?"}
+	}
+	list, _, cut := piecesOf(src)
+	k := slices.IndexFunc(list, func(pc piece) bool { return pc.I == i })
+	if k < 0 {
+		return httpError{Code: http.StatusNotFound, Msg: "That piece isn't cut yet."}
+	}
+	dir := piecesDir(src)
+	out := filepath.Join(dir, fmt.Sprintf("o%04d.mp4", i))
+	have := int64(0)
+	if st, err := os.Stat(out); err == nil && at > 0 {
+		have = st.Size()
+	}
+	if at != have {
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "Carry on from where the NAS has got to.", "have": have})
+		return nil
+	}
+	if at == 0 && !roomFor(dir, 2*size) {
+		return errNoRoom
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if at == 0 {
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(out, flags, 0o644)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(f, http.MaxBytesReader(w, r.Body, min(maxPiece, size-at)))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	have = at + n
+	if err != nil {
+		WriteJSONStatus(w, http.StatusConflict, map[string]any{"error": "The piece didn't arrive whole.", "have": have})
+		return nil
+	}
+	if have < size {
+		WriteJSON(w, map[string]any{"have": have})
+		return nil
+	}
+	pc := list[k]
+	why := ""
+	if after, err := probe(r.Context(), out); err != nil {
+		why = "The piece couldn't be read."
+	} else if after.Count("video") != 1 || !CloseTo(after.Format.Duration, pc.End-pc.Start) {
+		why = fmt.Sprintf("Piece %d isn't as long as it should be.", i)
+	}
+	if why != "" {
+		_ = os.Remove(out)
+		log.Printf("[helper] helper %s: piece %d of %s refused: %s", id, i, p, why)
+		return httpError{Code: http.StatusUnprocessableEntity, Msg: why}
+	}
+	_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("o%04d.ok", i)), nil, 0o644)
+	_ = os.Remove(filepath.Join(dir, fmt.Sprintf("s%04d.mkv", i)))
+	_, back, _ := piecesOf(src)
+	log.Printf("[helper] piece %d of %s back from %s (%d of %d)", i, filepath.Base(p), s.deviceName(id), len(back), len(list))
+	if !cut || len(back) < len(list) {
+		WriteJSON(w, map[string]any{"have": have, "piece": true})
+		return nil
+	}
+	// Every piece is back: joined into one picture (copied, not re-encoded), then finished like any other.
+	pic := rewriteTemp(src, phonePart)
+	var b strings.Builder
+	for _, pc := range list {
+		fmt.Fprintf(&b, "file '%s'\n", filepath.Join(dir, fmt.Sprintf("o%04d.mp4", pc.I)))
+	}
+	listFile := filepath.Join(dir, "join.txt")
+	if err := os.WriteFile(listFile, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	args := Command(Background, "ffmpeg", "-nostdin", "-v", "error", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", "-movflags", "+faststart", "-y", pic)
+	if out, err := exec.CommandContext(r.Context(), args[0], args[1:]...).CombinedOutput(); err != nil {
+		log.Printf("[helper] joining the pieces of %s: %v %s", p, err, out)
+		return httpError{Code: http.StatusInternalServerError, Msg: "The pieces couldn't be joined."}
+	}
+	log.Printf("[helper] all %d pieces of %s back: joined, adding the sound", len(list), filepath.Base(p))
+	s.finishInBackground(d, id, p, pic, s.deviceName(id))
+	WriteJSON(w, map[string]any{"have": have, "piece": true, "done": true})
+	return nil
 }
