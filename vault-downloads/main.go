@@ -62,6 +62,7 @@ func main() {
 	flag.StringVar(&cfg.state, "state", defaultState, "V-alt's settings folder")
 	flag.StringVar(&cfg.addr, "addr", defaultAddr, "where to listen, on this machine")
 	flag.StringVar(&cfg.vault, "vault", defaultVault, "where V-alt listens")
+	every := flag.Duration("every", 15*time.Second, "how often finished downloads are looked for")
 	flag.Parse()
 	log.SetFlags(0) // journald stamps each line with the time already
 	root, err := os.OpenRoot(cfg.root)
@@ -94,7 +95,7 @@ func main() {
 		}
 	}()
 
-	// Finished downloads are looked for every 15 seconds while the add-on is on.
+	// Finished downloads are looked for every 15 seconds while the add-on is on (sooner in the browser tests).
 	go func() {
 		for {
 			var a struct{ Downloads bool }
@@ -104,7 +105,7 @@ func main() {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(15 * time.Second):
+			case <-time.After(*every):
 			}
 		}
 	}()

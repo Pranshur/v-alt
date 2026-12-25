@@ -1,7 +1,9 @@
 # Every change: the server's tests, the interface's build, and the browser tests against a real V-alt.
 name: CI
+# Pull requests, and main after a merge: a branch push with a pull request open isn't tested twice.
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -24,6 +26,17 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - run: cd app && ./gradlew --no-daemon -q testReleaseUnitTest
+  # The browser tests run beside the others, not after them.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: backend/go.mod }
+      - run: cd frontend/web && npm ci && npx vite build --logLevel warn
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
       # The browser tests: V-alt and the add-on built from this commit, driven in the runner's Chrome at phone size.
       - run: cd frontend/web && mkdir -p e2e-shots && SHOTS=$PWD/e2e-shots CHROME=$(command -v google-chrome) node e2e/run.mjs
       - if: failure()
