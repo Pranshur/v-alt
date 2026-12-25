@@ -11,8 +11,9 @@ REPO="${3:-Pranshur/v-alt}"
 STAMP="-s -w -X main.Version=$VERSION -X main.Repo=$REPO"
 rm -rf "$OUT" && mkdir -p "$OUT" && OUT="$(cd "$OUT" && pwd)"
 (cd frontend/web && npm ci --silent && npx vite build --logLevel warn)
-(cd backend && go vet ./... && go test -count=1 ./...)
-(cd vault-downloads && go vet ./... && go test -count=1 ./...)
+# The tests already ran in CI on this very commit before it was merged; only vet here, so a release isn't a minute slower.
+(cd backend && go vet ./...)
+(cd vault-downloads && go vet ./...)
 for target in armv6:arm:6 armv7:arm:7 arm64:arm64: amd64:amd64:; do
   IFS=: read -r name goarch goarm <<<"$target"
   dir="$OUT/valt-linux-$name"
