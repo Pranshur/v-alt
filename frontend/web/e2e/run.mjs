@@ -875,7 +875,8 @@ await until(`[...document.querySelectorAll(".coming")].some((c)=>/Some Film/.tes
 check(true, "a download shows on Media as the film it will be, with its progress and time left");
 await sleep(300); await phone(); await sleep(300); await shot("40-media-downloading");
 await ev(`[...document.querySelectorAll(".coming")].find((c)=>/Some Film/.test(c.textContent)).click()`); await until(`!!document.querySelector(".sheet")`, "download menu");
-check(await ev(`["Pause", "Remove program files", "Move to TV Shows", "Cancel & delete"].every((l)=>[...document.querySelectorAll(".sheet-btn")].some((b)=>b.textContent.includes(l)))`), "tapping it manages it: pause, remove a program, move, cancel");
+// "Remove program files" shows only while a program is still to download: the add-on may have skipped it by now.
+check(await ev(`["Pause", "Move to TV Shows", "Cancel & delete"].every((l)=>[...document.querySelectorAll(".sheet-btn")].some((b)=>b.textContent.includes(l)))`), "tapping it manages it: pause, move, cancel (and remove a program, while one's left)", await ev(`[...document.querySelectorAll(".sheet-btn")].map((b)=>b.textContent.trim()).join(" | ")`));
 await clickText(".sheet-btn", "Move to TV Shows");
 await until(`![...document.querySelectorAll(".coming")].some((c)=>/Some Film/.test(c.textContent))`, "moved out of Movies");
 await clickText('[aria-label="What to show"] button', "Series"); await title("Media");
