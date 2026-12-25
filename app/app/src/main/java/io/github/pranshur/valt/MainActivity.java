@@ -158,6 +158,7 @@ public class MainActivity extends Activity implements Downloads.Listener {
                     if (NoticeJob.enabled(MainActivity.this)) NoticeJob.set(MainActivity.this, true);
                     else NoticeJob.keepForInvites(MainActivity.this);
                     new Thread(() -> { NoticeJob.check(MainActivity.this); NoticeJob.invites(MainActivity.this); }).start();
+                    if (onTV(MainActivity.this)) tvUpdate();
                     new Thread(() -> {
                         Lending.ensure(MainActivity.this);
                         runOnUiThread(() -> { if (!isFinishing()) Lending.askToRun(MainActivity.this); });
@@ -362,10 +363,14 @@ public class MainActivity extends Activity implements Downloads.Listener {
         callPage("Resumed");
         // Back from allowing V-alt to install apps: the update carries on.
         if (updateAsked && Updater.resumeAfterAllow(this)) Updater.install(this, this::updateSaid);
+        inFront = true;
+        // A TV update downloaded while a film played is installed now, back on V-alt's screens.
+        if (tvUpdateReady) { tvUpdateReady = false; tvInstall(); }
     }
 
     @Override
     protected void onPause() {
+        inFront = false;
         Downloads.unlisten(this);
         web.onPause();
         super.onPause();
@@ -379,6 +384,42 @@ public class MainActivity extends Activity implements Downloads.Listener {
     }
 
     private boolean updateAsked;
+
+    // ---- A TV updates itself ----
+    // TVs have no update banner and fetching the app by hand on a remote is painful: when V-alt opens on a TV and the
+    // NAS has a newer app, it's downloaded at once and installed (Android asks to confirm with one OK on TVs older than
+    // Android 12; the very first time, it asks for V-alt to be allowed to install apps). Never during a film: it waits
+    // until V-alt's own screens are back in front.
+    private boolean inFront, tvUpdateReady;
+    private static volatile boolean tvChecked;
+
+    private void tvUpdate() {
+        if (tvChecked) return;
+        tvChecked = true;
+        String base = home.endsWith("/") ? home : home + "/";
+        new Thread(() -> {
+            try {
+                JSONObject a = new JSONObject(VaultApi.get(base + "api/app", 5000, 8000));
+                int v = a.optInt("version");
+                if (v <= BuildConfig.VERSION_CODE) { Log.i(TAG, "[update] TV is up to date (" + BuildConfig.VERSION_CODE + ")"); return; }
+                Log.i(TAG, "[update] TV: " + BuildConfig.VERSION_CODE + " -> " + v + ", downloading");
+                runOnUiThread(() -> Toast.makeText(this, "Updating V-alt to " + a.optString("name", "the new version") + "…", Toast.LENGTH_LONG).show());
+                Updater.download(base + (arm64() ? "app/vault.apk" : "app/vault-armv7.apk"), Updater.file(this), (st, pct) -> { });
+                runOnUiThread(() -> { if (inFront) tvInstall(); else tvUpdateReady = true; });
+            } catch (Exception e) {
+                Log.w(TAG, "[update] TV check failed: " + e);
+                tvChecked = false; // tried again next time V-alt opens
+            }
+        }, "valt-tv-update").start();
+    }
+
+    private void tvInstall() {
+        updateAsked = true;
+        Updater.install(this, (st, pct) -> {
+            if (st.equals("allow")) Toast.makeText(this, "Allow V-alt to install apps, then come back: it updates itself.", Toast.LENGTH_LONG).show();
+            else if (st.equals("failed")) Toast.makeText(this, "V-alt couldn't update. It tries again next time.", Toast.LENGTH_LONG).show();
+        });
+    }
 
     // ---- What's playing on a TV, for the bar above the tabs ----
 
