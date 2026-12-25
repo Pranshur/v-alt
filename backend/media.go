@@ -3557,6 +3557,8 @@ type partyPerson struct {
 	In    bool   `json:"in"`    // joined (the host from the start)
 	Ready bool   `json:"ready"` // their TV is on the party
 	No    bool   `json:"no"`    // said not now
+	// Their TV has the film open and loaded at the start: the countdown waits for everyone (or 30 seconds).
+	Loaded bool `json:"loaded"`
 }
 
 type party struct {
@@ -3565,7 +3567,7 @@ type party struct {
 	Title  string        `json:"title"`
 	Host   string        `json:"host"`
 	People []partyPerson `json:"people"`
-	State  string        `json:"state"` // lobby, playing, paused, ended
+	State  string        `json:"state"` // lobby, loading (each TV opens the film), playing, paused, ended
 	Pos    float64       `json:"pos"`
 	At     int64         `json:"at"`
 	By     string        `json:"by"`  // who last changed it (a name)
@@ -3843,6 +3845,12 @@ func partyLeave(me, name string) {
 
 // handlePartyAct is everything done in a party: answering an invite, being ready, starting, pausing, playing,
 // skipping, waiting for a slow connection and leaving.
+// partyGo starts the countdown: three seconds from now, the same on every TV. Called with parties held.
+func partyGo(p *party) {
+	p.State, p.At, p.Did = "playing", time.Now().UnixMilli()+3000, "started"
+	log.Printf("[party] everyone's loaded: starting")
+}
+
 func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 	me, name, err := s.partyMe(r)
 	if err != nil {
@@ -3907,8 +3915,38 @@ func (s *server) handlePartyAct(w http.ResponseWriter, r *http.Request) error {
 	case "ready":
 		who.Ready = true
 	case "start":
-		// Three seconds from now, for both: time to count down and for each TV to open the film.
-		p.State, p.Pos, p.At, did = "playing", req.Pos, now+3000, "started"
+		// Each TV opens the film and loads it first; the countdown starts once all have (one far away takes longer),
+		// or after 30 seconds, so one that never says (an older app) doesn't hold everyone.
+		if p.State != "lobby" {
+			break
+		}
+		p.State, p.Pos, p.At, did = "loading", req.Pos, 0, "started"
+		for i := range p.People {
+			p.People[i].Loaded = false
+		}
+		id := p.ID
+		time.AfterFunc(30*time.Second, func() {
+			parties.Lock()
+			defer parties.Unlock()
+			for _, x := range parties.list {
+				if x.ID == id && x.State == "loading" {
+					log.Printf("[party] not everyone loaded in 30 s: starting anyway")
+					partyGo(x)
+					partyChanged()
+				}
+			}
+		})
+	case "loaded":
+		who.Loaded = true
+		if p.State == "loading" {
+			all := true
+			for _, x := range p.People {
+				all = all && (!x.In || x.Loaded)
+			}
+			if all {
+				partyGo(p)
+			}
+		}
 	case "pause", "wait":
 		p.State, p.Pos, p.At, did = "paused", req.Pos, now, map[string]string{"pause": "paused", "wait": "waiting"}[req.Act]
 	case "play":

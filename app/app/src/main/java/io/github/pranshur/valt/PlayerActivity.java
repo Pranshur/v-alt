@@ -490,6 +490,7 @@ public class PlayerActivity extends Activity {
     private JSONObject party;
     private long partyVer, partySkew, partyStall, partyWaited;
     private long partyCaught; // when this TV last jumped to catch up with the party
+    private boolean partyLoaded, partyMuted; // loaded at the start (told the party), and kept silent while loading
     private volatile boolean partyOn;
     private boolean partyApplying;
     private TextView partyCount;
@@ -573,17 +574,37 @@ public class PlayerActivity extends Activity {
         long next = 1000;
         partyApplying = true;
         try {
-            if (state.equals("playing") && serverNow < at) {
+            if (state.equals("loading")) {
+                // Every TV loads the film first: it plays silently until the picture moves, stops there and says so.
+                // The countdown starts once every TV has (a TV far away takes longer to load).
+                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 34);
+                partyCount.setText("Loading for everyone…");
+                partyCount.setVisibility(View.VISIBLE);
+                if (!started) startAt = pos / 1000.0;
+                else if (!partyLoaded) {
+                    if (!partyMuted) { player.setVolume(0); partyMuted = true; }
+                    if (player.isPlaying() && player.getTime() > pos + 300 && loading.getVisibility() != View.VISIBLE) {
+                        player.pause();
+                        partyLoaded = true;
+                        Log.i(TAG, "[party] loaded at " + player.getTime() + " ms");
+                        ui.post(() -> partyTell("loaded", player.getTime()));
+                    } else if (!player.isPlaying()) player.play();
+                }
+                next = 300;
+            } else if (state.equals("playing") && serverNow < at) {
+                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 140);
+                if (partyMuted) { player.setVolume(100); partyMuted = false; }
                 // The count before it starts, the same on every TV.
                 long left = at - serverNow;
                 partyCount.setText(String.valueOf((int) Math.ceil(left / 1000.0)));
                 partyCount.setVisibility(View.VISIBLE);
                 if (player.isPlaying()) player.pause();
-                if (started && Math.abs(player.getTime() - pos) > 1000) player.setTime(pos);
+                if (started && Math.abs(player.getTime() - pos) > 3000 && loading.getVisibility() != View.VISIBLE) player.setTime(pos);
                 if (!started) startAt = pos / 1000.0;
                 next = Math.min(250, left);
             } else if (state.equals("playing")) {
                 partyCount.setVisibility(View.GONE);
+                if (partyMuted) { player.setVolume(100); partyMuted = false; }
                 long target = pos + (serverNow - at);
                 if (!started) startAt = target / 1000.0;
                 // Caught up only when well off (3 s), not while still loading, and at most every 15 s: from afar a jump
@@ -597,6 +618,7 @@ public class PlayerActivity extends Activity {
                 if (!player.isPlaying() && !ended) player.play();
             } else if (state.equals("paused")) {
                 partyCount.setVisibility(View.GONE);
+                if (partyMuted) { player.setVolume(100); partyMuted = false; }
                 if (player.isPlaying()) player.pause();
                 if (started && Math.abs(player.getTime() - pos) > 1500 && loading.getVisibility() != View.VISIBLE) player.setTime(pos);
             }

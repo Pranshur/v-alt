@@ -1929,8 +1929,13 @@ const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((
   await tvKey("Enter", 13);
   await until(`window.__party`, "the film opens with the party", 4000).catch(() => {});
   check(await ev(`window.__party`) === inv.invite.id && /Orbit/.test((await ev(`window.__played`) || [])[0] || "") && !(await ev(`!!document.querySelector(".tvp")`)), "Start opens the film on this TV, following the party");
+  const loading = await api("api/party", null, "asha@gmail.com");
+  check(loading.party?.state === "loading" && loading.party?.did === "started", "Start has every TV load the film first", JSON.stringify(loading.party));
+  // Both TVs say they've loaded (here, for them): then the countdown starts, a moment from now, for both.
+  await api("api/party/act", { id: inv.invite.id, act: "loaded", pos: 0 });
+  await api("api/party/act", { id: inv.invite.id, act: "loaded", pos: 0 }, "asha@gmail.com");
   const after = await api("api/party", null, "asha@gmail.com");
-  check(after.party?.state === "playing" && after.party?.did === "started" && after.party.at > after.now, "Start is for both: a moment from now, so each TV can count down", JSON.stringify(after.party));
+  check(after.party?.state === "playing" && after.party.at > after.now, "once every TV has loaded, the countdown starts for both", JSON.stringify(after.party));
   // Asha invites back; the card shows over whatever is on screen; Not now says no.
   const back = await api("api/party/invite", { path: after.party.path, title: "Orbit Part Two", to: ["owner"] }, "asha@gmail.com");
   await until(`!!document.querySelector(".tvp-card")`, "the invite card", 4000).catch(() => {});
