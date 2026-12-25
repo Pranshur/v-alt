@@ -65,7 +65,11 @@ type lent struct {
 	Install string `json:"install,omitempty"`
 	Added   int64  `json:"added"`
 	Done    int    `json:"done"` // films it converted
-	Seen    int64  `json:"seen"`
+	Seen    int64  `json:"seen"` // when it last asked for a film (whether or not one was handed out)
+	// Why is why it got nothing the last time it asked ("" when it got a film); Blocked is when Android last kept
+	// the app from starting in the background (0: never said), so a device that never works shows why.
+	Why     string `json:"why,omitempty"`
+	Blocked int64  `json:"blocked,omitempty"`
 }
 
 func lentDoc(state string) Doc[[]lent] {
@@ -510,20 +514,63 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 	num := func(k string) float64 { v, _ := strconv.ParseFloat(r.URL.Query().Get(k), 64); return v }
 	pace := pace{down: num("down"), up: num("up"), conv: num("conv"), budget: num("budget")}
 	tenBit := r.URL.Query().Get("ten") != "0" // older phones say they can't decode 10-bit pictures
+	blocked, _ := strconv.ParseInt(r.URL.Query().Get("blocked"), 10, 64)
+	// Why films were passed over, counted, so a device that's never given one says why.
+	var noRoom, noTen, noTime int
 	p := d.pick(id, q, s.forHelper(q, id == macID || isNear(r)), func(p string) bool {
 		st, err := s.root.Stat(p)
 		if err != nil {
 			return false
 		}
 		if room > 0 && 3*st.Size() > room { // the film, the picture and the copy, side by side
+			noRoom++
 			return false
 		}
 		if f, _ := s.knownFormat(p, st); !tenBit && strings.Contains(f.Profile, "10") {
+			noTen++
 			return false
 		}
-		return s.inTime(r.Context(), p, pace)
+		if !s.inTime(r.Context(), p, pace) {
+			noTime++
+			return false
+		}
+		return true
+	})
+	why := ""
+	if p == "" {
+		switch {
+		case len(q) == 0:
+			why = "nothing to convert"
+		case noRoom >= noTen && noRoom >= noTime && noRoom > 0:
+			why = "not enough free space"
+		case noTime >= noTen && noTime > 0:
+			why = "too long to finish on battery"
+		case noTen > 0:
+			why = "can't read 10-bit films"
+		default:
+			why = "others are converting the rest"
+		}
+	}
+	// Every ask is noted: when, and why nothing was given (at most every 5 minutes, unless the answer changed).
+	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
+		for i := range *l {
+			x := &(*l)[i]
+			if x.ID != id || (time.Since(time.Unix(x.Seen, 0)) < 5*time.Minute && x.Why == why && (blocked == 0 || x.Blocked == blocked)) {
+				continue
+			}
+			if why != x.Why && why != "" {
+				log.Printf("[helper] %s got nothing: %s", x.Device, why)
+			}
+			if blocked > x.Blocked {
+				log.Printf("[helper] %s: Android kept V-alt from starting in the background", x.Device)
+				x.Blocked = blocked
+			}
+			x.Seen, x.Why = time.Now().Unix(), why
+		}
+		return nil
 	})
 	if p == "" {
+		w.Header().Set("X-Why", why)
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}
@@ -542,14 +589,6 @@ func (s *server) handleMacNext(w http.ResponseWriter, r *http.Request, d *helper
 		}
 		job.Seconds, job.Rate, job.Height = p.Seconds(), PictureRate(p), height(p)
 	}
-	_ = lentDoc(s.cfg.state).Update(func(l *[]lent) error {
-		for i := range *l {
-			if (*l)[i].ID == id && time.Since(time.Unix((*l)[i].Seen, 0)) > 5*time.Minute {
-				(*l)[i].Seen = time.Now().Unix()
-			}
-		}
-		return nil
-	})
 	WriteJSON(w, job)
 	return nil
 }
@@ -982,7 +1021,7 @@ func (s *server) handleHelpers(w http.ResponseWriter, r *http.Request) error {
 	mine, all := []map[string]any{}, []map[string]any{}
 	names := shareNames(loadUsers(s.cfg.state))
 	for _, l := range s.lentDevices() {
-		row := map[string]any{"id": l.ID, "device": l.Device, "done": l.Done, "seen": l.Seen, "who": names[l.Who]}
+		row := map[string]any{"id": l.ID, "device": l.Device, "done": l.Done, "seen": l.Seen, "who": names[l.Who], "why": l.Why, "blocked": l.Blocked}
 		if l.Who == me {
 			mine = append(mine, row)
 		}

@@ -167,6 +167,7 @@ public final class Lending {
             Log.i(TAG, "[start] converting while the app is open");
         } catch (Exception notAllowed) {
             Log.i(TAG, "[start] Android held it back: " + notAllowed);
+            prefs(c).edit().putLong("blocked", System.currentTimeMillis() / 1000).apply();
         }
     }
 
@@ -306,7 +307,10 @@ public final class Lending {
                 try {
                     startForegroundService(new Intent(this, HelperService.class));
                 } catch (Exception notAllowed) {
-                    // Android held it back (the app isn't allowed to start in the background): next time.
+                    // Android held it back (the app isn't allowed to start in the background): noted, and said to the
+                    // NAS the next time it asks, so the device shows why it never converts.
+                    Log.w(TAG, "[job] Android kept the conversion from starting: " + notAllowed);
+                    Lending.prefs(this).edit().putLong("blocked", System.currentTimeMillis() / 1000).apply();
                 }
             }
             return false;
@@ -342,6 +346,12 @@ public final class Lending {
         private static final long SLOW_WAIT = 60_000;
 
         private volatile boolean stop;
+        // Handing a film back after a stop: the one message still sent (it used to be refused, so the NAS kept the film
+        // as "converting" for 45 minutes).
+        private volatile boolean leaving;
+        // When the free network went (0: it's here): a blip is waited out for a minute before anything stops.
+        private volatile long netGoneAt;
+        private static final long NET_WAIT = 60_000;
         private volatile HttpURLConnection open; // the transfer going now, cut when the phone must stop
         private PowerManager.WakeLock wake;
         private WifiManager.WifiLock wifi;
@@ -387,12 +397,11 @@ public final class Lending {
                 @Override public void onReceive(Context c, Intent i) { if (current == null && Lending.rule(c) != Go.START) halt(); }
             };
             registerReceiver(power, new IntentFilter(Intent.ACTION_POWER_DISCONNECTED));
-            // Off a free network (Wi-Fi gone, mobile data taking over): every transfer stops at once.
+            // Off a free network (Wi-Fi gone, mobile data taking over): nothing is sent over mobile data (connect refuses),
+            // and the work waits a minute for the Wi-Fi to come back before it stops; a blip no longer ends a film.
             onNetwork = new ConnectivityManager.NetworkCallback() {
-                @Override public void onLost(Network n) { if (!Lending.onFreeNetwork(HelperService.this)) halt(); }
-                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) {
-                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) halt();
-                }
+                @Override public void onLost(Network n) { netChanged(); }
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities caps) { netChanged(); }
             };
             getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(onNetwork);
         }
@@ -419,6 +428,29 @@ public final class Lending {
         }
 
         private static double pixels(Job j) { return j.height > 0 ? (double) j.height * j.height / (1080.0 * 1080.0) : 1; }
+
+        private void netChanged() {
+            if (Lending.onFreeNetwork(this)) {
+                if (netGoneAt != 0) Log.i(TAG, "[work] Wi-Fi back after " + (System.currentTimeMillis() - netGoneAt) / 1000 + " s");
+                netGoneAt = 0;
+                return;
+            }
+            if (netGoneAt != 0) return;
+            long gone = netGoneAt = System.currentTimeMillis();
+            Log.i(TAG, "[work] off Wi-Fi: waiting up to a minute");
+            new Thread(() -> {
+                try { Thread.sleep(NET_WAIT); } catch (InterruptedException ignored) { }
+                if (netGoneAt == gone && !Lending.onFreeNetwork(this)) { Log.i(TAG, "[work] no Wi-Fi for a minute: stopping"); halt(); }
+            }, "valt-lend-net").start();
+        }
+
+        /** Waits for the free network to come back (at most a minute from when it went); false if it didn't. */
+        private boolean waitNet(Route r, Job j, String stage, double done) throws InterruptedException {
+            if (Lending.onFreeNetwork(this)) return true;
+            note("Waiting · no Wi-Fi", done);
+            while (!stop && !Lending.onFreeNetwork(this)) Thread.sleep(1000);
+            return !stop;
+        }
 
         private void halt() {
             stop = true;
@@ -532,7 +564,7 @@ public final class Lending {
         }
 
         private HttpURLConnection connect(Route r, String path, int connectMs, int readMs) throws IOException {
-            if (stop || !Lending.onFreeNetwork(this)) throw new IOException("stopped");
+            if ((stop && !leaving) || !Lending.onFreeNetwork(this)) throw new IOException("stopped");
             URL u = new URL(r.base + path);
             HttpURLConnection c = (HttpURLConnection) (r.net != null ? r.net.openConnection(u) : u.openConnection());
             c.setConnectTimeout(connectMs);
@@ -562,7 +594,8 @@ public final class Lending {
             boolean unplugged = Lending.hasBattery(this) && !Lending.charging(this);
             String ask = "next?room=" + room + (r.tailnet ? "&near=0" : "") + "&budget=" + (unplugged ? (int) BUDGET : 0)
                     + "&down=" + (long) Lending.speed(this, "down", near) + "&up=" + (long) Lending.speed(this, "up", near)
-                    + "&conv=" + Lending.speed(this, "conv", near) + "&ten=" + (tenBit() ? 1 : 0);
+                    + "&conv=" + Lending.speed(this, "conv", near) + "&ten=" + (tenBit() ? 1 : 0)
+                    + "&blocked=" + Lending.prefs(this).getLong("blocked", 0);
             HttpURLConnection c = connect(r, ask, 8000, 60000);
             try {
                 int code = c.getResponseCode();
@@ -571,6 +604,7 @@ public final class Lending {
                     Lending.prefs(this).edit().remove("key").apply();
                     return null;
                 }
+                if (code == 204) Log.i(TAG, "[work] nothing for this device: " + c.getHeaderField("X-Why"));
                 if (code != 200) return null;
                 JSONObject o;
                 try (InputStream in = c.getInputStream()) { o = new JSONObject(new String(IO.readAll(in), StandardCharsets.UTF_8)); }
@@ -588,8 +622,8 @@ public final class Lending {
         }
 
         private void report(Route r, Job j, String stage, double done, String paused) {
-            // The rule says stop (unplugged at 15%, or off a free network): whatever's going stops.
-            if (Lending.rule(this) == Go.STOP) halt();
+            // The rule says stop (unplugged at 15%): whatever's going stops. Off Wi-Fi is waited out a minute (netChanged).
+            if (Lending.rule(this) == Go.STOP && Lending.onFreeNetwork(this)) halt();
             long now = System.currentTimeMillis();
             if (now - lastReport < 10000 && done < 1) return;
             lastReport = now;
@@ -603,10 +637,15 @@ public final class Lending {
         }
 
         private void release(Route r, Job j) {
+            leaving = true;
             try {
                 post(r, "release", new JSONObject().put("path", j.path));
-            } catch (Exception ignored) {
-                // Not reachable: the NAS lets it go by itself after a while.
+                Log.i(TAG, "[work] handed " + j.path + " back to the NAS");
+            } catch (Exception e) {
+                // Not reachable (no Wi-Fi): the NAS lets it go by itself after a while.
+                Log.w(TAG, "[work] couldn't hand it back: " + e);
+            } finally {
+                leaving = false;
             }
         }
 
@@ -698,6 +737,7 @@ public final class Lending {
                     waitSlow(r, j, "downloading", (double) src.length() / j.size);
                 } catch (IOException dropped) {
                     if (stop) return false;
+                    if (!Lending.onFreeNetwork(this)) { tries--; if (!waitNet(r, j, "downloading", (double) src.length() / j.size)) return false; continue; }
                     Thread.sleep(5000);
                 }
             }
@@ -956,6 +996,7 @@ public final class Lending {
                     }
                 } catch (IOException dropped) {
                     if (stop) return false;
+                    if (!Lending.onFreeNetwork(this)) { if (!waitNet(r, j, "uploading", (double) at / size)) return false; continue; }
                     tries++;
                     Thread.sleep(5000);
                 }

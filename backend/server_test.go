@@ -6213,3 +6213,29 @@ func TestWatchTogether(t *testing.T) {
 		t.Errorf("declined, yet still on: %v", v["party"])
 	}
 }
+
+// A lent device that's given nothing is still noted as asking, with why, and with Android's refusals: so a device
+// that never converts shows why instead of "never seen".
+func TestHelperAskedForNothing(t *testing.T) {
+	s, h, _ := setup(t)
+	calmPi(s)
+	w := post(h, "/api/helpers/join", `{"device":"Pixel"}`)
+	var got struct{ Key, ID string }
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	if w.Code != http.StatusOK {
+		t.Fatalf("join: %d %s", w.Code, w.Body)
+	}
+	r := httptest.NewRequest("GET", "/api/helper/next?near=0&blocked=1700000000", nil)
+	r.Host = host
+	r.Header.Set("Tailscale-User-Login", owner)
+	r.Header.Set("Authorization", "Bearer "+got.Key)
+	rw := httptest.NewRecorder()
+	h.ServeHTTP(rw, r)
+	if rw.Code != http.StatusNoContent || rw.Header().Get("X-Why") != "nothing to convert" {
+		t.Fatalf("nothing to convert: %d %q", rw.Code, rw.Header().Get("X-Why"))
+	}
+	all := s.lentDevices()
+	if len(all) != 1 || all[0].Seen == 0 || all[0].Why != "nothing to convert" || all[0].Blocked != 1700000000 {
+		t.Errorf("the ask wasn't noted: %+v", all)
+	}
+}
