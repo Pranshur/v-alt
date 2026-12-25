@@ -133,6 +133,8 @@ const transmission = createServer((req, res) => {
     const { method, arguments: a } = JSON.parse(body);
     if (method === "torrent-add") torrentAdds.push(a);
     if (method.startsWith("queue-move") || (method === "torrent-set" && "queuePosition" in a) || method === "torrent-stop") queueCalls.push({ method, ...a });
+    // Like the real client: files set unwanted stay unwanted (so a skipped program is announced once, not every check).
+    if (method === "torrent-set" && a["files-unwanted"]) for (const t of fakeTorrents) if (a.ids.includes(t.id)) for (const i of a["files-unwanted"]) if (t.fileStats?.[i]) t.fileStats[i].wanted = false;
     if (method === "torrent-set-location") for (const t of fakeTorrents) if (a.ids.includes(t.id)) t.downloadDir = a.location;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ result: "success", arguments: method === "torrent-get" ? { torrents: fakeTorrents } : {} }));
