@@ -103,7 +103,7 @@
   $effect(() => {
     if (!party.picking) return;
     at = 0;
-    get("api/party/people").then((d) => { people = [...d].sort((a, b) => b.onTV - a.onTV); }).catch((err) => toast(err.message));
+    get("api/party/people").then((d) => { people = d; }).catch((err) => toast(err.message));
   });
   // In the lobby, this TV is ready.
   $effect(() => {
@@ -122,7 +122,11 @@
         const inv = party.invite;
         if (at === 0) act("join");
         else { party.dismissed[inv.id] = true; party.invite = null; act("decline", 0, inv.id); }
-      } else if (mode === "pick") { if (people[at]) invite(party.picking, [people[at].id]); }
+      } else if (mode === "pick") {
+        const x = people[at];
+        if (x && !x.can) toast(`${x.name} needs the film library first: turn it on in People.`);
+        else if (x) invite(party.picking, [x.id]);
+      }
       else if (mode === "lobby") {
         if (at === 0 && ready) act("start", 0);
         else if (at === 1 || !ready) act("leave");
@@ -137,6 +141,11 @@
   }
   // Each person their own colour, the same on every TV.
   const hue = (name) => { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360; return `linear-gradient(135deg, hsl(${h} 75% 62%), hsl(${(h + 30) % 360} 55% 38%))`; };
+  // Who can be invited and who's on a TV, in a line above the list.
+  const summary = (list) => {
+    const can = list.filter((x) => x.can), now = can.filter((x) => x.tv === "now").length, has = can.filter((x) => x.tv).length;
+    return [`${can.length} can be invited`, `${has} with V-alt on a TV`, now ? `${now} on it now` : ""].filter(Boolean).join(" · ");
+  };
   const status = (x) => x.no ? "Not now" : !x.in ? "Invited…" : x.ready ? "Ready" : "Joining…";
 </script>
 
@@ -161,14 +170,12 @@
       <div class="tvp-left"><p class="tvp-k">Film</p><h1>{party.picking.title}</h1></div>
       <div class="tvp-sheet" in:fly={{ x: 30, duration: 320, easing: cubicOut }}>
         <h3>Watch together</h3>
-        <p class="tvp-sub">They get an invite on their TV.</p>
+        <p class="tvp-sub">{people.length ? summary(people) : "Nobody else is on this NAS yet."}</p>
         {#each people as x, i (x.id)}
-          <div class="tvp-who" class:tv-focus={at === i}>
+          <div class="tvp-who" class:tv-focus={at === i} class:off={!x.can}>
             <span class="tvp-av" style:background={hue(x.name)}>{x.name.slice(0, 1).toUpperCase()}</span>
-            <span><b>{x.name}</b><small>{#if x.onTV}<i class="tvp-dot"></i>On their TV now{:else}V-alt not open{/if}</small></span>
+            <span><b>{x.name}</b><small>{#if !x.can}Needs the film library{:else if x.tv === "now"}<i class="tvp-dot"></i>On their TV now{:else if x.tv === "has"}Has V-alt on a TV{:else}No V-alt on a TV yet{/if}</small></span>
           </div>
-        {:else}
-          <p class="tvp-sub">Nobody else has the film library yet.</p>
         {/each}
       </div>
 
@@ -216,6 +223,8 @@
   .tvp-who b { display: block; font-size: 1.25vw; }
   .tvp-who small { font-size: .95vw; opacity: .7; }
   .tvp-who.tv-focus { background: #fff; color: #000; transform: scale(1.03); }
+  .tvp-who.off { opacity: .55; }
+  .tvp-who.off.tv-focus { opacity: .85; }
   .tvp-av { width: 3.4vw; height: 3.4vw; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 1.4vw;
     background: linear-gradient(135deg, #ff7aa2, #b03a6a); color: #fff; }
   .tvp-av.big { width: 5.6vw; height: 5.6vw; font-size: 2.2vw; }

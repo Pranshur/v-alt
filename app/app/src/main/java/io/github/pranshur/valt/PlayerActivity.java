@@ -192,7 +192,12 @@ public class PlayerActivity extends Activity {
         base = getIntent().getStringExtra("base");
 
         ArrayList<String> options = new ArrayList<>();
-        options.add("--network-caching=2000"); // the NAS is a small Pi on Wi-Fi: a little more buffer
+        // The NAS is a small Pi: a little more buffer at home, and much more from another house, where the film comes over
+        // the internet and a moment's slowness otherwise stalls it (and VLC may jump while it recovers).
+        String host = Uri.parse(base == null ? "" : base).getHost();
+        boolean home = host != null && (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("127.") || host.startsWith("172.") || host.endsWith(".local"));
+        options.add("--network-caching=" + (home ? 2000 : 8000));
+        Log.i(TAG, "[play] buffer " + (home ? "2 s (home)" : "8 s (from afar)"));
         options.add("--audio-time-stretch");   // speech stays natural at other speeds
         vlc = new LibVLC(this, options);
         player = new MediaPlayer(vlc);

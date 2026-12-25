@@ -3031,6 +3031,13 @@ func (s *server) handleTrick(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	trickMu.Lock()
+	// A film whose scrubbing pictures couldn't be made isn't tried again for each player that asks: each try reads the
+	// whole film on the Pi, which starves everyone watching (two TVs on one film stuttered and jumped).
+	if trickFailed[p] {
+		trickMu.Unlock()
+		WriteJSON(w, map[string]any{"ready": false})
+		return nil
+	}
 	start := !trickBusy[p]
 	trickBusy[p] = true
 	trickMu.Unlock()
@@ -3040,7 +3047,13 @@ func (s *server) handleTrick(w http.ResponseWriter, r *http.Request) error {
 			ctx, cancel := context.WithTimeout(s.life, 2*time.Hour)
 			defer cancel()
 			if _, err := s.thumbs.MakeTrick(ctx, p, st, false, nil); err != nil {
-				log.Printf("[trickplay] trickplay %s: %v", p, err)
+				log.Printf("[trickplay] trickplay %s: %v (not tried again)", p, err)
+				if ctx.Err() == nil {
+					trickMu.Lock()
+					Cap(trickFailed, 1000)
+					trickFailed[p] = true
+					trickMu.Unlock()
+				}
 			}
 		}()
 	}

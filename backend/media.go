@@ -3587,7 +3587,19 @@ var parties = struct {
 	wake  chan struct{}
 	seen  map[string]time.Time // who has V-alt open on a TV now (asking for parties)
 	names map[string]string
+	tvs   map[string]int64 // who has V-alt on a TV at all: when it was last seen there (kept on the drive)
 }{wake: make(chan struct{}), seen: map[string]time.Time{}, names: map[string]string{}}
+
+const partyTVFile = "party-tvs.json"
+
+// partyTVs is who has V-alt on a TV, read once from the drive; called with parties held.
+func (s *server) partyTVs() map[string]int64 {
+	if parties.tvs == nil {
+		parties.tvs = map[string]int64{}
+		ReadJSONFile(filepath.Join(s.ownerState(), partyTVFile), &parties.tvs)
+	}
+	return parties.tvs
+}
 
 // partyChanged wakes everyone waiting; called with parties held.
 func partyChanged() {
@@ -3668,6 +3680,13 @@ func (s *server) handleParty(w http.ResponseWriter, r *http.Request) error {
 	parties.names[me] = name
 	if r.URL.Query().Get("tv") == "1" {
 		parties.seen[me] = time.Now()
+		// Kept on the drive at most once an hour per person, so the card isn't written for every question.
+		if tvs := s.partyTVs(); time.Now().Unix()-tvs[me] > 3600 {
+			tvs[me] = time.Now().Unix()
+			if err := WriteJSONFile(filepath.Join(s.ownerState(), partyTVFile), tvs, 0o600); err != nil {
+				log.Printf("[party] noting %s's TV: %v", me, err)
+			}
+		}
 	}
 	if partyTidy(time.Now()) {
 		partyChanged()
@@ -3692,7 +3711,9 @@ func (s *server) handleParty(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// handlePartyPeople lists who can be invited: everyone with the library, and whether they have V-alt open on a TV.
+// handlePartyPeople lists everyone on the NAS but the asker: who can be invited (they have the film library), and
+// whether they have V-alt on a TV (open on it now, or seen on one before). Those who can be invited come first, those
+// on a TV now first of them.
 func (s *server) handlePartyPeople(w http.ResponseWriter, r *http.Request) error {
 	me, _, err := s.partyMe(r)
 	if err != nil {
@@ -3700,24 +3721,37 @@ func (s *server) handlePartyPeople(w http.ResponseWriter, r *http.Request) error
 	}
 	parties.Lock()
 	defer parties.Unlock()
+	tvs := s.partyTVs()
 	out := []map[string]any{}
-	add := func(id, name string) {
+	add := func(id, name string, can bool) {
 		if id == me {
 			return
 		}
 		seen, ok := parties.seen[id]
-		out = append(out, map[string]any{"id": id, "name": name, "onTV": ok && time.Since(seen) < 70*time.Second})
+		tv := ""
+		if ok && time.Since(seen) < 70*time.Second {
+			tv = "now"
+		} else if tvs[id] > 0 {
+			tv = "has"
+		}
+		out = append(out, map[string]any{"id": id, "name": name, "can": can, "tv": tv, "onTV": tv == "now"})
 	}
 	owner := parties.names[ownerID]
 	if owner == "" {
 		owner = "Owner"
 	}
-	add(ownerID, owner)
+	add(ownerID, owner, true)
 	for _, m := range loadMembers(s.ownerState()) {
-		if m.Media {
-			add(m.ID, m.Name)
-		}
+		add(m.ID, m.Name, m.Media)
 	}
+	rank := func(x map[string]any) int {
+		n := 0
+		if !x["can"].(bool) {
+			n += 10
+		}
+		return n + map[string]int{"now": 0, "has": 1, "": 2}[x["tv"].(string)]
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) < rank(out[j]) })
 	WriteJSON(w, out)
 	return nil
 }

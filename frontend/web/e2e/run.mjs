@@ -1904,7 +1904,8 @@ const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((
   check(await ev(`document.querySelector(".tv-btn.tv-focus")?.textContent.includes("Watch together")`), "a film's page has Watch together", await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.trim()).join("|")`));
   await tvKey("Enter", 13);
   await until(`[...document.querySelectorAll(".tvp-who")].some((w)=>/Asha/.test(w.textContent))`, "people to invite", 4000).catch(() => {});
-  check(await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.querySelector("b").textContent).join(",")==="Asha" && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited: everyone with the library");
+  check(await ev(`document.querySelector(".tvp-who")?.querySelector("b").textContent==="Asha" && /No V-alt on a TV yet/.test(document.querySelector(".tvp-who").textContent) && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited, and whether they have V-alt on a TV", await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.textContent).join("|")`));
+  check(await ev(`/\\d+ can be invited · \\d+ with V-alt on a TV/.test(document.querySelector(".tvp-sheet .tvp-sub")?.textContent||"")`), "the list says how many can be invited and how many have V-alt on a TV", await ev(`document.querySelector(".tvp-sheet .tvp-sub")?.textContent`));
   await tvShot("97-tv-party-pick");
   await tvKey("Enter", 13);
   await until(`document.querySelectorAll(".tvp-p").length===2`, "the lobby", 4000).catch(() => {});
