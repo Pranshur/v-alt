@@ -178,6 +178,7 @@ public class PlayerActivity extends Activity {
             } else {
                 JSONObject o = new JSONObject(getIntent().getStringExtra("item"));
                 current = new Item(o);
+                partyId = o.optString("party", "");
                 about = o.optJSONObject("about");
                 similar = o.optJSONArray("similar");
             }
@@ -200,7 +201,9 @@ public class PlayerActivity extends Activity {
         findTVs();
         boolean fromCast = getIntent().getStringExtra("item") == null;
         startCast(fromCast);
+        if (!partyId.isEmpty()) queue.clear(); // together, it's the one film: nothing plays on by itself
         if (!fromCast) load(current, getIntent().getDoubleExtra("start", 0));
+        if (!partyId.isEmpty()) partyStart();
         wire();
         findViewById(R.id.fit).setOnClickListener(v -> toggleFullscreen());
         arrange();
@@ -329,6 +332,7 @@ public class PlayerActivity extends Activity {
                 break;
             case MediaPlayer.Event.Buffering:
                 loading.setVisibility(e.getBuffering() < 100f && started ? View.VISIBLE : View.GONE);
+                if (!partyId.isEmpty()) partyBuffering(e.getBuffering() < 100f && started);
                 break;
             case MediaPlayer.Event.LengthChanged:
                 length = e.getLengthChanged();
@@ -453,10 +457,11 @@ public class PlayerActivity extends Activity {
 
     private void toggle() {
         if (remote != null) { remote.togglePlayback(); return; }
-        if (player.isPlaying()) player.pause();
+        if (player.isPlaying()) { player.pause(); partyTell("pause", player.getTime()); }
         else {
             if (ended) { player.setTime(0); ended = false; }
             player.play();
+            partyTell("play", player.getTime());
         }
     }
 
@@ -465,7 +470,165 @@ public class PlayerActivity extends Activity {
             remote.seek(new MediaSeekOptions.Builder().setPosition(Math.max(0, ms)).build());
             return;
         }
-        player.setTime(Math.max(0, length > 0 ? Math.min(ms, length - 1000) : ms));
+        long to = Math.max(0, length > 0 ? Math.min(ms, length - 1000) : ms);
+        player.setTime(to);
+        partyTell("seek", to);
+    }
+
+    // ---- Watch together ----
+    // A party (TvParty on the TV's page, the NAS keeps it): this player asks the NAS what changed and is answered the
+    // moment anything does, then plays, pauses or moves to where the party is. Its own presses go to the NAS for
+    // everyone. Every second it checks it's within a second of where the party is (the NAS's clock, not this TV's),
+    // and quietly moves if not. A slow connection pauses everyone a moment. Leaving the player leaves the party; the
+    // last one in carries on alone.
+    private String partyId = "", partyMe = "", partyNote = "";
+    private JSONObject party;
+    private long partyVer, partySkew, partyStall, partyWaited;
+    private volatile boolean partyOn;
+    private boolean partyApplying;
+    private TextView partyCount;
+    private final Runnable partyTick = this::partySync;
+    // After a wait this TV asked for: on again, unless someone has paused meanwhile.
+    private final Runnable partyResume = () -> {
+        if (party != null && party.optString("did").equals("waiting") && partyMe.equals(party.optString("byId"))) partyTell("play", player.getTime());
+    };
+
+    private void partyStart() {
+        partyOn = true;
+        Log.i(TAG, "[party] following " + partyId);
+        partyCount = new TextView(this);
+        partyCount.setTextColor(0xFFFFFFFF);
+        partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 140);
+        partyCount.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        partyCount.setShadowLayer(40, 0, 12, 0x99000000);
+        partyCount.setGravity(Gravity.CENTER);
+        partyCount.setVisibility(View.GONE);
+        ((FrameLayout) findViewById(R.id.frame)).addView(partyCount, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        new Thread(() -> {
+            int fails = 0;
+            while (partyOn) {
+                try {
+                    String body = VaultApi.get(base + "api/party?since=" + partyVer, 6000, 35000);
+                    JSONObject d = new JSONObject(body);
+                    fails = 0;
+                    ui.post(() -> partyApply(d));
+                    // Don't ask again before this answer is taken in.
+                    long v = d.optLong("ver");
+                    for (int i = 0; i < 50 && partyOn && partyVer < v; i++) Thread.sleep(20);
+                } catch (Exception e) {
+                    fails++;
+                    Log.i(TAG, "[party] not reachable (" + fails + "): " + e);
+                    try { Thread.sleep(Math.min(10000, 1000L * fails)); } catch (InterruptedException ie) { return; }
+                }
+            }
+        }, "party").start();
+        ui.postDelayed(partyTick, 1000);
+    }
+
+    private void partyApply(JSONObject d) {
+        if (!partyOn) return;
+        partyVer = d.optLong("ver");
+        partySkew = d.optLong("now") - System.currentTimeMillis();
+        partyMe = d.optString("me");
+        JSONObject p = d.optJSONObject("party");
+        if (p == null || !partyId.equals(p.optString("id"))) {
+            // Everyone else left: carrying on alone, from here.
+            partyOn = false;
+            party = null;
+            ui.removeCallbacks(partyTick);
+            if (partyCount != null) partyCount.setVisibility(View.GONE);
+            flash(null, "Watching on your own now");
+            Log.i(TAG, "[party] over");
+            return;
+        }
+        party = p;
+        // Who did what, when it wasn't this TV.
+        String note = p.optString("by") + "|" + p.optString("did") + "|" + p.optLong("at");
+        if (!note.equals(partyNote) && !partyMe.equals(p.optString("byId"))) {
+            String by = p.optString("by"), did = p.optString("did"), say = null;
+            if (did.equals("paused")) say = by + " paused";
+            else if (did.equals("played")) say = by + " pressed play";
+            else if (did.equals("skipped")) say = by + " skipped to " + clock((long) (p.optDouble("pos") * 1000));
+            else if (did.equals("waiting")) say = "Waiting for " + by + "…";
+            else if (did.equals("left")) say = by + " left";
+            if (say != null) flash(null, say);
+        }
+        partyNote = note;
+        partySync();
+    }
+
+    /** Plays, pauses or moves to where the party is. */
+    private void partySync() {
+        ui.removeCallbacks(partyTick);
+        if (!partyOn || party == null || player == null || remote != null) return;
+        long serverNow = System.currentTimeMillis() + partySkew, at = party.optLong("at");
+        long pos = (long) (party.optDouble("pos") * 1000);
+        String state = party.optString("state");
+        long next = 1000;
+        partyApplying = true;
+        try {
+            if (state.equals("playing") && serverNow < at) {
+                // The count before it starts, the same on every TV.
+                long left = at - serverNow;
+                partyCount.setText(String.valueOf((int) Math.ceil(left / 1000.0)));
+                partyCount.setVisibility(View.VISIBLE);
+                if (player.isPlaying()) player.pause();
+                if (started && Math.abs(player.getTime() - pos) > 1000) player.setTime(pos);
+                if (!started) startAt = pos / 1000.0;
+                next = Math.min(250, left);
+            } else if (state.equals("playing")) {
+                partyCount.setVisibility(View.GONE);
+                long target = pos + (serverNow - at);
+                if (!started) startAt = target / 1000.0;
+                else if (Math.abs(player.getTime() - target) > 1000) { Log.i(TAG, "[party] catching up " + (target - player.getTime()) + " ms"); player.setTime(target); }
+                if (!player.isPlaying() && !ended) player.play();
+            } else if (state.equals("paused")) {
+                partyCount.setVisibility(View.GONE);
+                if (player.isPlaying()) player.pause();
+                if (started && Math.abs(player.getTime() - pos) > 1500) player.setTime(pos);
+            }
+        } finally {
+            partyApplying = false;
+        }
+        ui.postDelayed(partyTick, next);
+    }
+
+    /** Tells the party what was pressed here. */
+    private void partyTell(String act, long ms) {
+        if (partyApplying || !partyOn || party == null) return;
+        // Pressed play while the party waits to start: nothing to tell.
+        if (party.optString("state").equals("playing") && System.currentTimeMillis() + partySkew < party.optLong("at")) return;
+        String body = "{\"id\":" + JSONObject.quote(partyId) + ",\"act\":\"" + act + "\",\"pos\":" + Math.max(0, ms) / 1000.0 + "}";
+        net.execute(() -> {
+            try {
+                VaultApi.Answer a = VaultApi.post(base + "api/party/act", body, 6000, 10000);
+                if (a.ok()) { JSONObject d = new JSONObject(a.body); ui.post(() -> partyApply(d)); }
+                else Log.w(TAG, "[party] " + act + ": " + a.code);
+            } catch (Exception e) { Log.w(TAG, "[party] " + act + ": " + e); }
+        });
+    }
+
+    /** Stuck loading for two seconds while playing: everyone waits a moment, then carries on together. */
+    private void partyBuffering(boolean stuck) {
+        if (!stuck) { partyStall = 0; return; }
+        if (party == null || !party.optString("state").equals("playing")) return;
+        long t = System.currentTimeMillis();
+        if (partyStall == 0) { partyStall = t; ui.postDelayed(() -> partyBuffering(loading.getVisibility() == View.VISIBLE), 2100); return; }
+        if (t - partyStall < 2000 || t - partyWaited < 20000) return;
+        partyWaited = t;
+        Log.i(TAG, "[party] stuck loading: everyone waits");
+        partyTell("wait", player.getTime());
+        ui.removeCallbacks(partyResume);
+        ui.postDelayed(partyResume, 4000);
+    }
+
+    private void partyLeave() {
+        if (partyId.isEmpty() || !partyOn) return;
+        partyOn = false;
+        String body = "{\"id\":" + JSONObject.quote(partyId) + ",\"act\":\"leave\"}", url = base + "api/party/act";
+        new Thread(() -> {
+            try { VaultApi.post(url, body, 4000, 6000); Log.i(TAG, "[party] left"); } catch (Exception e) { Log.w(TAG, "[party] leaving: " + e); }
+        }).start();
     }
 
     private void skip(int seconds) {
@@ -2127,6 +2290,7 @@ public class PlayerActivity extends Activity {
         if (remote != null) { remote.removeProgressListener(remoteProgress); if (remoteState != null) remote.unregisterCallback(remoteState); }
         for (RendererDiscoverer d : discoverers) { d.stop(); d.release(); }
         for (RendererItem t : tvs) t.release();
+        partyLeave();
         if (player != null) {
             report(true);
             player.stop();

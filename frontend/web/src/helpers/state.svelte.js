@@ -230,7 +230,7 @@ export async function playInApp(e) {
     still: x.still ? new URL(x.still, location.href).href : "" });
   // langWords: the owner's languages, when known; without them the app keeps the last it was given.
   // Upright, the player shows what it is below the film, and what's next or like it.
-  bridge.play(JSON.stringify({ ...item(e), start, langWords: ui.me?.langWords, base: new URL(".", location.href).href, queue: (e.queue || []).map(item), about: e.about || null, similar: e.similar || [] }));
+  bridge.play(JSON.stringify({ ...item(e), start, ...(e.party ? { party: e.party } : {}), langWords: ui.me?.langWords, base: new URL(".", location.href).href, queue: (e.queue || []).map(item), about: e.about || null, similar: e.similar || [] }));
 }
 
 if (inApp) {

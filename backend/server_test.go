@@ -6095,3 +6095,100 @@ func TestConvQueue(t *testing.T) {
 	change(`{"path":".nas_movies/Nope/x.mkv","action":"top"}`, 404)
 	change(`{"path":".nas_movies/Gamma (2022)/c.mkv","action":"convert"}`, 400)
 }
+
+// Watching together: the owner invites someone with the library, they join, and a pause by either is the party's;
+// someone waiting for news hears of it at once. Leaving with one person left ends it.
+func TestWatchTogether(t *testing.T) {
+	s, h, root := setup(t)
+	_ = os.MkdirAll(filepath.Join(root, ".nas_movies"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, ".nas_movies/Glass.Harbour.2024.mkv"), []byte("x"), 0o644)
+	post(h, "/api/people/add", `{"login":"a@x.com","name":"Asha"}`)
+	post(h, "/api/people/add", `{"login":"b@x.com","name":"Bina"}`)
+	_ = UsersFile(s.cfg.state).Update(func(u *Users) error { u.Members[0].Media = true; return nil })
+	asha, bina := loadMembers(s.cfg.state)[0], loadMembers(s.cfg.state)[1]
+	call := func(fn func(http.ResponseWriter, *http.Request) error, m *member, method, path, body string) (int, map[string]any) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if m != nil {
+			r = withMember(r, *m)
+		} else {
+			r.Header.Set("Tailscale-User-Name", "Pranshur Test")
+		}
+		w := httptest.NewRecorder()
+		if err := fn(w, r); err != nil {
+			var he httpError
+			if errors.As(err, &he) {
+				return he.Code, nil
+			}
+			return 500, nil
+		}
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	// Only people with the library can be invited, and only to films from it.
+	if c, _ := call(s.handlePartyInvite, nil, "POST", "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+bina.ID+`"]}`); c == 200 {
+		t.Error("invited someone without the library")
+	}
+	if c, _ := call(s.handlePartyInvite, nil, "POST", "/api/party/invite", `{"path":"Pictures/a.mkv","to":["`+asha.ID+`"]}`); c == 200 {
+		t.Error("a party for a file outside the library")
+	}
+	if c, _ := call(s.handlePartyInvite, &bina, "POST", "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["owner"]}`); c != http.StatusForbidden {
+		t.Errorf("someone without the library started a party: %d", c)
+	}
+	c, v := call(s.handlePartyInvite, nil, "POST", "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","title":"Glass Harbour","to":["`+asha.ID+`"]}`)
+	if c != 200 || v["party"] == nil {
+		t.Fatalf("invite: %d %v", c, v)
+	}
+	id := v["party"].(map[string]any)["id"].(string)
+	// Asha's TV hears of it, and sees who's in it.
+	_, v = call(s.handleParty, &asha, "GET", "/api/party?tv=1", "")
+	inv, _ := v["invite"].(map[string]any)
+	if inv == nil || inv["id"] != id || inv["by"] != "Pranshur" || v["party"] != nil {
+		t.Fatalf("Asha's invite: %v", v)
+	}
+	_, ppl := call(s.handlePartyPeople, nil, "GET", "/api/party/people", "")
+	_ = ppl
+	// Someone waiting is answered the moment Asha joins.
+	ver := int64(v["ver"].(float64))
+	got := make(chan map[string]any, 1)
+	go func() {
+		_, out := call(s.handleParty, nil, "GET", "/api/party?since="+strconv.FormatInt(ver, 10), "")
+		got <- out
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if c, _ := call(s.handlePartyAct, &asha, "POST", "/api/party/act", `{"id":"`+id+`","act":"join"}`); c != 200 {
+		t.Fatalf("join: %d", c)
+	}
+	select {
+	case out := <-got:
+		p := out["party"].(map[string]any)
+		if p["did"] != "joined" || p["by"] != "Asha" {
+			t.Errorf("the host heard: %v", p)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the waiting host wasn't told")
+	}
+	call(s.handlePartyAct, nil, "POST", "/api/party/act", `{"id":"`+id+`","act":"start","pos":0}`)
+	_, v = call(s.handlePartyAct, &asha, "POST", "/api/party/act", `{"id":"`+id+`","act":"pause","pos":612.5}`)
+	p := v["party"].(map[string]any)
+	if p["state"] != "paused" || p["pos"] != 612.5 || p["did"] != "paused" || p["by"] != "Asha" {
+		t.Errorf("Asha's pause: %v", p)
+	}
+	// Bina isn't in it, so can't change it.
+	if c, _ := call(s.handlePartyAct, &bina, "POST", "/api/party/act", `{"id":"`+id+`","act":"play","pos":0}`); c == 200 {
+		t.Error("someone outside the party changed it")
+	}
+	// Asha leaves: the host carries on alone, and the party is over.
+	call(s.handlePartyAct, &asha, "POST", "/api/party/act", `{"id":"`+id+`","act":"leave"}`)
+	_, v = call(s.handleParty, nil, "GET", "/api/party", "")
+	if v["party"] != nil {
+		t.Errorf("the party should be over: %v", v["party"])
+	}
+	// A declined invite with nobody else to come ends the party too.
+	_, v = call(s.handlePartyInvite, nil, "POST", "/api/party/invite", `{"path":".nas_movies/Glass.Harbour.2024.mkv","to":["`+asha.ID+`"]}`)
+	id = v["party"].(map[string]any)["id"].(string)
+	call(s.handlePartyAct, &asha, "POST", "/api/party/act", `{"id":"`+id+`","act":"decline"}`)
+	if _, v = call(s.handleParty, nil, "GET", "/api/party", ""); v["party"] != nil {
+		t.Errorf("declined, yet still on: %v", v["party"])
+	}
+}
