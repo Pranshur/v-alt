@@ -495,10 +495,6 @@ public class PlayerActivity extends Activity {
     private boolean partyApplying;
     private TextView partyCount;
     private final Runnable partyTick = this::partySync;
-    // After a wait this TV asked for: on again, unless someone has paused meanwhile.
-    private final Runnable partyResume = () -> {
-        if (party != null && party.optString("did").equals("waiting") && partyMe.equals(party.optString("byId"))) partyTell("play", player.getTime());
-    };
 
     private void partyStart() {
         partyOn = true;
@@ -530,6 +526,7 @@ public class PlayerActivity extends Activity {
             }
         }, "party").start();
         ui.postDelayed(partyTick, 1000);
+        ui.postDelayed(partyHealth, 3000);
     }
 
     private void partyApply(JSONObject d) {
@@ -564,69 +561,90 @@ public class PlayerActivity extends Activity {
         partySync();
     }
 
-    /** Plays, pauses or moves to where the party is. */
+    /** Plays, pauses or moves to where the party is: PartySync decides, this carries it out. */
     private void partySync() {
         ui.removeCallbacks(partyTick);
         if (!partyOn || party == null || player == null || remote != null) return;
-        long serverNow = System.currentTimeMillis() + partySkew, at = party.optLong("at");
-        long pos = (long) (party.optDouble("pos") * 1000);
-        String state = party.optString("state");
-        long next = 1000;
+        PartySync.In in = new PartySync.In();
+        in.state = party.optString("state");
+        in.serverNow = System.currentTimeMillis() + partySkew;
+        in.at = party.optLong("at");
+        in.pos = (long) (party.optDouble("pos") * 1000);
+        in.started = started;
+        in.playing = player.isPlaying();
+        in.time = player.getTime();
+        in.loading = loading.getVisibility() == View.VISIBLE;
+        in.moved = partyMoved;
+        in.loaded = partyLoaded;
+        in.muted = partyMuted;
+        in.lastCatch = partyCaught;
+        in.now = System.currentTimeMillis();
+        in.ahead = partyAhead;
+        if (in.state.equals("loading") && partyLoadingSince == 0) partyLoadingSince = in.now;
+        in.loadingSince = partyLoadingSince;
+        PartySync.Out o = PartySync.decide(in);
         partyApplying = true;
         try {
-            if (state.equals("loading")) {
-                // Every TV loads the film first: it plays silently until the picture moves, stops there and says so.
-                // The countdown starts once every TV has (a TV far away takes longer to load).
-                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 34);
-                partyCount.setText("Loading for everyone…");
+            if (o.text == null) partyCount.setVisibility(View.GONE);
+            else {
+                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, o.big ? 140 : 34);
+                partyCount.setText(o.text);
                 partyCount.setVisibility(View.VISIBLE);
-                if (!started) startAt = pos / 1000.0;
-                else if (!partyLoaded) {
-                    if (!partyMuted) { player.setVolume(0); partyMuted = true; }
-                    if (player.isPlaying() && player.getTime() > pos + 300 && loading.getVisibility() != View.VISIBLE) {
-                        player.pause();
-                        partyLoaded = true;
-                        Log.i(TAG, "[party] loaded at " + player.getTime() + " ms");
-                        ui.post(() -> partyTell("loaded", player.getTime()));
-                    } else if (!player.isPlaying()) player.play();
-                }
-                next = 300;
-            } else if (state.equals("playing") && serverNow < at) {
-                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 140);
-                if (partyMuted) { player.setVolume(100); partyMuted = false; }
-                // The count before it starts, the same on every TV.
-                long left = at - serverNow;
-                partyCount.setText(String.valueOf((int) Math.ceil(left / 1000.0)));
-                partyCount.setVisibility(View.VISIBLE);
-                if (player.isPlaying()) player.pause();
-                if (started && Math.abs(player.getTime() - pos) > 3000 && loading.getVisibility() != View.VISIBLE) player.setTime(pos);
-                if (!started) startAt = pos / 1000.0;
-                next = Math.min(250, left);
-            } else if (state.equals("playing")) {
-                partyCount.setVisibility(View.GONE);
-                if (partyMuted) { player.setVolume(100); partyMuted = false; }
-                long target = pos + (serverNow - at);
-                if (!started) startAt = target / 1000.0;
-                // Caught up only when well off (3 s), not while still loading, and at most every 15 s: from afar a jump
-                // takes seconds to load, and jumping again meanwhile kept a TV loading forever (a blank screen).
-                else if (Math.abs(player.getTime() - target) > 3000 && loading.getVisibility() != View.VISIBLE
-                        && System.currentTimeMillis() - partyCaught > 15000) {
-                    partyCaught = System.currentTimeMillis();
-                    Log.i(TAG, "[party] catching up " + (target - player.getTime()) + " ms");
-                    player.setTime(target + 1500); // a little ahead, for the time the jump takes to load
-                }
-                if (!player.isPlaying() && !ended) player.play();
-            } else if (state.equals("paused")) {
-                partyCount.setVisibility(View.GONE);
-                if (partyMuted) { player.setVolume(100); partyMuted = false; }
-                if (player.isPlaying()) player.pause();
-                if (started && Math.abs(player.getTime() - pos) > 1500 && loading.getVisibility() != View.VISIBLE) player.setTime(pos);
             }
+            if (o.volume >= 0) { player.setVolume(o.volume); partyMuted = o.volume == 0; }
+            if (!Double.isNaN(o.startAt)) startAt = o.startAt;
+            if (o.seekTo >= 0) {
+                if (o.caught) { partyCaught = in.now; Log.i(TAG, "[party] catching up " + (o.seekTo - in.time) + " ms"); }
+                player.setTime(o.seekTo);
+            }
+            if (o.pause && player.isPlaying()) player.pause();
+            if (o.play && !player.isPlaying() && !ended) player.play();
+            if (o.moved) partyMoved = true;
+            if (o.tell != null) {
+                partyLoaded = true;
+                Log.i(TAG, "[party] loaded at " + in.time + " ms, " + Math.round(partyAhead) + " s ahead");
+                long t = in.time;
+                ui.post(() -> partyTell("loaded", t));
+            }
+            if (!in.state.equals("loading")) partyLoadingSince = 0;
         } finally {
             partyApplying = false;
         }
-        ui.postDelayed(partyTick, next);
+        ui.postDelayed(partyTick, o.next);
     }
+
+    // How this TV is doing, said to the party every 3 s: bytes loaded ahead (as VLC has them, read but not yet
+    // played), how fast the film arrives, and the app. The NAS works out the seconds ahead and whether it keeps up.
+    private int lastRead = -1;
+    private long lastReadAt;
+    private double partyAhead = -1;
+    private boolean partyMoved;
+    private long partyLoadingSince;
+    private final Runnable partyHealth = new Runnable() {
+        @Override public void run() {
+            if (!partyOn || player == null) return;
+            ui.postDelayed(this, 3000);
+            org.videolan.libvlc.interfaces.IMedia m = player.getMedia();
+            org.videolan.libvlc.interfaces.IMedia.Stats st = m == null ? null : m.getStats();
+            if (m != null) m.release();
+            if (st == null || party == null) return;
+            long now = System.currentTimeMillis();
+            int buf = Math.max(0, st.readBytes - st.demuxReadBytes); // int subtraction: right even past 2 GB
+            double rate = party.optDouble("rate", 0);
+            partyAhead = rate > 0 ? buf * 8 / 1e6 / rate : -1;
+            // Speed only while it's still filling (a full cache reads nothing, which isn't a slow link).
+            double mbps = 0;
+            if (lastRead >= 0 && now > lastReadAt && (partyAhead < 0 || partyAhead < PartySync.AHEAD - 0.5 || loading.getVisibility() == View.VISIBLE))
+                mbps = (st.readBytes - lastRead) * 8 / 1e6 / ((now - lastReadAt) / 1000.0);
+            lastRead = st.readBytes;
+            lastReadAt = now;
+            String body = "{\"id\":" + JSONObject.quote(partyId) + ",\"act\":\"health\",\"buf\":" + buf
+                    + ",\"mbps\":" + Math.max(0, Math.round(mbps * 100) / 100.0) + ",\"app\":" + JSONObject.quote(BuildConfig.VERSION_NAME) + "}";
+            net.execute(() -> {
+                try { VaultApi.post(base + "api/party/act", body, 6000, 10000); } catch (Exception ignored) { }
+            });
+        }
+    };
 
     /** Tells the party what was pressed here. */
     private void partyTell(String act, long ms) {
@@ -650,12 +668,11 @@ public class PlayerActivity extends Activity {
         long t = System.currentTimeMillis();
         if (t - partyCaught < 15000) return; // loading after a catch-up jump isn't a stall to stop everyone for
         if (partyStall == 0) { partyStall = t; ui.postDelayed(() -> partyBuffering(loading.getVisibility() == View.VISIBLE), 2100); return; }
-        if (t - partyStall < 2000 || t - partyWaited < 60000) return; // asks everyone to wait at most once a minute
+        // Everyone waits until this TV has loaded enough again (the NAS says when, from its health); at most every 20 s.
+        if (t - partyStall < 2000 || t - partyWaited < 20000) return;
         partyWaited = t;
-        Log.i(TAG, "[party] stuck loading: everyone waits");
+        Log.i(TAG, "[party] stuck loading: everyone waits (" + Math.round(partyAhead) + " s ahead)");
         partyTell("wait", player.getTime());
-        ui.removeCallbacks(partyResume);
-        ui.postDelayed(partyResume, 4000);
     }
 
     private void partyLeave() {
@@ -2334,5 +2351,82 @@ public class PlayerActivity extends Activity {
             player.release();
         }
         if (vlc != null) vlc.release();
+    }
+
+    /** How a TV follows its party, decided from the party's state and the player's: the one place the rules live,
+     *  plain Java so they're tested on the JVM (PartySyncTest). The player carries out what it says. */
+    static final class PartySync {
+        static final double AHEAD = 6; // seconds loaded ahead a TV wants before it says it's ready, and before a wait ends
+        static final long LOAD_MOST = 20000; // a TV that can't load that much in 20 s says it's ready anyway
+
+        static final class In {
+            String state = "";
+            long serverNow, at, pos, time, lastCatch, now, loadingSince;
+            boolean started, playing, loading, moved, loaded, muted;
+            double ahead = -1; // seconds loaded ahead; -1 not known
+        }
+
+        static final class Out {
+            String text;          // what's shown over the film, or null
+            boolean big;          // the countdown's big digits
+            boolean pause, play, caught, moved;
+            long seekTo = -1;
+            int volume = -1;      // 0 silent, 100 back on, -1 as it is
+            String tell;          // "loaded"
+            double startAt = Double.NaN;
+            long next = 1000;
+        }
+
+        static Out decide(In in) {
+            Out o = new Out();
+            if (in.muted) o.volume = 100;
+            switch (in.state) {
+                case "loading":
+                    // Every TV loads the film first: it plays silently until the picture moves, then waits there until
+                    // it has AHEAD seconds loaded (or 20 s have passed) and says so. The countdown starts once all have.
+                    o.volume = in.muted ? -1 : 0;
+                    o.text = "Loading for everyone…";
+                    o.next = 300;
+                    if (!in.started) { o.startAt = in.pos / 1000.0; break; }
+                    if (in.loaded) { o.pause = true; break; }
+                    if (!in.moved) {
+                        if (in.playing && in.time > in.pos + 300 && !in.loading) { o.pause = true; o.moved = true; }
+                        else if (!in.playing) o.play = true;
+                        break;
+                    }
+                    o.pause = true;
+                    if (in.ahead < 0 || in.ahead >= AHEAD || in.now - in.loadingSince > LOAD_MOST) o.tell = "loaded";
+                    break;
+                case "playing":
+                    if (in.serverNow < in.at) {
+                        // The count before it starts, the same on every TV.
+                        long left = in.at - in.serverNow;
+                        o.text = String.valueOf((int) Math.ceil(left / 1000.0));
+                        o.big = true;
+                        o.pause = true;
+                        if (in.started && Math.abs(in.time - in.pos) > 3000 && !in.loading) o.seekTo = in.pos;
+                        if (!in.started) o.startAt = in.pos / 1000.0;
+                        o.next = Math.min(250, left);
+                        break;
+                    }
+                    long target = in.pos + (in.serverNow - in.at);
+                    if (!in.started) o.startAt = target / 1000.0;
+                    // Caught up only when well off (3 s), not while still loading, and at most every 15 s: from afar a
+                    // jump takes seconds to load, and jumping again meanwhile kept a TV loading forever.
+                    else if (Math.abs(in.time - target) > 3000 && !in.loading && in.now - in.lastCatch > 15000) {
+                        o.seekTo = target + 1500; // a little ahead, for the time the jump takes to load
+                        o.caught = true;
+                    }
+                    o.play = true;
+                    break;
+                case "paused":
+                    o.pause = true;
+                    if (in.started && Math.abs(in.time - in.pos) > 1500 && !in.loading) o.seekTo = in.pos;
+                    break;
+                default:
+                    break;
+            }
+            return o;
+        }
     }
 }

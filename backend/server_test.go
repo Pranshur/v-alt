@@ -6354,3 +6354,36 @@ func TestPiecesEndToEnd(t *testing.T) {
 		t.Error("the pieces are cleared once the film is finished")
 	}
 }
+
+// A party waiting for a TV stuck loading plays again once that TV has loaded enough, not before; a TV whose link
+// is slower than the film is marked slow, and only marked fine again well above it.
+func TestPartyHealth(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		state, did, wait  string
+		ahead, mbps, rate float64
+		slowBefore        bool
+		wantState         string
+		wantSlow, changed bool
+	}{
+		{"still loading: waits on", "paused", "waiting", "ana", 3, 5, 1.6, false, "paused", false, false},
+		{"loaded enough: plays", "paused", "waiting", "ana", 7, 5, 1.6, false, "playing", false, true},
+		{"someone else's wait isn't hers to end", "paused", "waiting", "bob", 9, 5, 1.6, false, "paused", false, false},
+		{"paused by a person: stays paused", "paused", "paused", "", 9, 5, 1.6, false, "paused", false, false},
+		{"slower than the film: slow", "playing", "played", "", 2, 0.2, 1.6, false, "playing", true, true},
+		{"just above: still slow (no flicker)", "playing", "played", "", 2, 1.7, 1.6, true, "playing", true, false},
+		{"well above: keeping up", "playing", "played", "", 8, 2.5, 1.6, true, "playing", false, true},
+		{"rate unknown yet: nothing said", "playing", "played", "", 0, 0.2, 0, false, "playing", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := &party{State: c.state, Did: c.did, WaitFor: c.wait, Rate: c.rate, People: []partyPerson{{ID: "ana", Name: "Ana", In: true, Slow: c.slowBefore}}}
+			changed := partyHealth(p, &p.People[0], c.ahead, c.mbps, 1000)
+			if p.State != c.wantState || p.People[0].Slow != c.wantSlow || changed != c.changed {
+				t.Errorf("state %s slow %v changed %v; want %s %v %v", p.State, p.People[0].Slow, changed, c.wantState, c.wantSlow, c.changed)
+			}
+			if c.wantState == "playing" && c.state == "paused" && (p.At != 2500 || p.WaitFor != "") {
+				t.Errorf("plays in step 1.5 s on, the wait over: at %d waitFor %q", p.At, p.WaitFor)
+			}
+		})
+	}
+}
