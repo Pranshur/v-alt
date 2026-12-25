@@ -15,8 +15,8 @@ android {
         applicationId 'io.github.pranshur.valt'
         minSdk 26
         targetSdk 34
-        versionCode 37
-        versionName '1.36'
+        versionCode 39
+        versionName '1.38'
         // A V-alt address to start with, for one's own builds (build.sh passes it from deploy.env); empty in a
         // public build, which asks, or is given it by the web app.
         buildConfigField 'String', 'VAULT_URL', "\"${project.findProperty('valtServer') ?: ''}\""

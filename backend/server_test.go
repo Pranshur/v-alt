@@ -6146,8 +6146,17 @@ func TestWatchTogether(t *testing.T) {
 	if inv == nil || inv["id"] != id || inv["by"] != "Pranshur" || v["party"] != nil {
 		t.Fatalf("Asha's invite: %v", v)
 	}
-	_, ppl := call(s.handlePartyPeople, nil, "GET", "/api/party/people", "")
-	_ = ppl
+	// The owner's list: Asha on a TV now and invitable, Bina listed but needing the library.
+	pr := httptest.NewRequest("GET", "/api/party/people", nil)
+	pw := httptest.NewRecorder()
+	if err := s.handlePartyPeople(pw, pr); err != nil {
+		t.Fatal(err)
+	}
+	var ppl []map[string]any
+	_ = json.Unmarshal(pw.Body.Bytes(), &ppl)
+	if len(ppl) != 2 || ppl[0]["name"] != "Asha" || ppl[0]["tv"] != "now" || ppl[0]["can"] != true || ppl[1]["name"] != "Bina" || ppl[1]["can"] != false || ppl[1]["tv"] != "" {
+		t.Errorf("who can be invited: %v", ppl)
+	}
 	// Someone waiting is answered the moment Asha joins.
 	ver := int64(v["ver"].(float64))
 	got := make(chan map[string]any, 1)

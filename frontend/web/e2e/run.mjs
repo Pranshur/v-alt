@@ -1904,7 +1904,8 @@ const btns = () => ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((
   check(await ev(`document.querySelector(".tv-btn.tv-focus")?.textContent.includes("Watch together")`), "a film's page has Watch together", await ev(`[...document.querySelectorAll(".tv-title .tv-btn")].map((b)=>b.textContent.trim()).join("|")`));
   await tvKey("Enter", 13);
   await until(`[...document.querySelectorAll(".tvp-who")].some((w)=>/Asha/.test(w.textContent))`, "people to invite", 4000).catch(() => {});
-  check(await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.querySelector("b").textContent).join(",")==="Asha" && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited: everyone with the library");
+  check(await ev(`document.querySelector(".tvp-who")?.querySelector("b").textContent==="Asha" && /No V-alt on a TV yet/.test(document.querySelector(".tvp-who").textContent) && !!document.querySelector(".tvp-who.tv-focus") && /Orbit/.test(document.querySelector(".tvp-left h1")?.textContent||"")`), "OK shows who can be invited, and whether they have V-alt on a TV", await ev(`[...document.querySelectorAll(".tvp-who")].map((w)=>w.textContent).join("|")`));
+  check(await ev(`/\\d+ can be invited · \\d+ with V-alt on a TV/.test(document.querySelector(".tvp-sheet .tvp-sub")?.textContent||"")`), "the list says how many can be invited and how many have V-alt on a TV", await ev(`document.querySelector(".tvp-sheet .tvp-sub")?.textContent`));
   await tvShot("97-tv-party-pick");
   await tvKey("Enter", 13);
   await until(`document.querySelectorAll(".tvp-p").length===2`, "the lobby", 4000).catch(() => {});
@@ -2055,6 +2056,18 @@ await sleep(300); await shot("90-tv");
 
 await cdp("Page.navigate", { url: BASE }); await sleep(800);
 
+// Watch together on a phone: an invite shows over the page, and Join joins (the TV then opens the lobby).
+{
+  const hdr = (login) => ({ "Content-Type": "application/json", Origin: BASE.replace(/\/$/, ""), "X-Vault": "1", ...(login ? { "X-Dev-As": login } : {}) });
+  await cdp("Page.navigate", { url: BASE + "#/files/" }); await sleep(800);
+  const r = await (await fetch(BASE + "api/party/invite", { method: "POST", headers: hdr("asha@gmail.com"), body: JSON.stringify({ path: ".nas_movies/Orbit.Part.Two.2024.1080p.WEB-DL.mkv", title: "Orbit Part Two", to: ["owner"] }) })).json();
+  await until(`!!document.querySelector(".party-inv")`, "the invite on the phone", 8000).catch(() => {});
+  check(await ev(`/Asha invites you/.test(document.querySelector(".party-inv")?.textContent||"") && /Orbit Part Two/.test(document.querySelector(".party-inv").textContent)`), "a phone shows an invite to watch together");
+  await shot("47z-party-invite-phone");
+  await clickText(".party-btns button", "Join"); await sleep(600);
+  const v = await (await fetch(BASE + "api/party", { headers: hdr() })).json();
+  check(!(await ev(`!!document.querySelector(".party-inv")`)) && v.party?.id === r.party?.id && v.party.people.find((x) => x.id === "owner")?.in, "Join on the phone joins the party", JSON.stringify(v.party?.people));
+}
 console.log("\n-- Page problems --");
 const swOK = await ev(`navigator.serviceWorker.getRegistration().then(r=>!!r)`);
 check(swOK, "app shell installed for instant start");
