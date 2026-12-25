@@ -156,8 +156,27 @@ public final class Lending {
 
     static boolean charging(Context c) { return c.getSystemService(BatteryManager.class).isCharging(); }
 
-    /** Converting may begin now. */
-    static boolean mayStart(Context c) { return rule(c) == Go.START; }
+    /** Converting may begin now: the rule allows it and, on a TV, nobody's watching. */
+    static boolean mayStart(Context c) { return rule(c) == Go.START && tvFree(c); }
+
+    static final long TV_QUIET = 10 * 60 * 1000L;
+
+    /** Whether a TV is free to convert: in standby, or on with nothing playing (no sound from any app) for ten
+     *  minutes (left on with a menu showing). A phone is always free: its rule is the battery. */
+    static boolean tvFree(Context c) {
+        if (hasBattery(c)) return true;
+        if (!c.getSystemService(PowerManager.class).isInteractive()) return true;
+        SharedPreferences p = prefs(c);
+        long now = System.currentTimeMillis(), quiet = p.getLong("tvQuiet", 0);
+        if (c.getSystemService(android.media.AudioManager.class).isMusicActive()) {
+            if (quiet != 0) p.edit().putLong("tvQuiet", 0).apply();
+            return false;
+        }
+        if (quiet == 0) { p.edit().putLong("tvQuiet", now).apply(); return false; }
+        if (now - quiet < TV_QUIET) return false;
+        Log.i(TAG, "[start] TV on but idle for " + (now - quiet) / 60000 + " min: converting");
+        return true;
+    }
 
     /** Starts the conversion now if it may run: the app is open, so Android lets it start. */
     static void startIfAllowed(Context c) {
@@ -303,6 +322,8 @@ public final class Lending {
     public static class HelperJob extends JobService {
         @Override
         public boolean onStartJob(JobParameters params) {
+            // A TV switched off: its quiet clock starts again next time it's on.
+            if (!getSystemService(PowerManager.class).isInteractive()) Lending.prefs(this).edit().putLong("tvQuiet", 0).apply();
             if (Lending.joined(this) && !HelperService.running && Lending.mayStart(this)) {
                 try {
                     startForegroundService(new Intent(this, HelperService.class));
@@ -424,6 +445,7 @@ public final class Lending {
         public void onDestroy() {
             halt();
             try { unregisterReceiver(power); } catch (Exception ignored) { }
+            try { if (screen != null) unregisterReceiver(screen); } catch (Exception ignored) { }
             try { getSystemService(ConnectivityManager.class).unregisterNetworkCallback(onNetwork); } catch (Exception ignored) { }
             super.onDestroy();
         }
@@ -459,7 +481,22 @@ public final class Lending {
             if (c != null) c.disconnect();
         }
 
+        // When this run began, and when the TV's screen last came on: switched on during a run, someone's about to watch.
+        private volatile long runStart, screenOnAt;
+        private BroadcastReceiver screen;
+
+        /** A TV someone's watching (or about to): something playing, or switched on since the run began. */
+        private boolean tvBusy() {
+            if (Lending.hasBattery(this) || !getSystemService(PowerManager.class).isInteractive()) return false;
+            return screenOnAt > runStart || getSystemService(android.media.AudioManager.class).isMusicActive();
+        }
+
         private void work() {
+            runStart = System.currentTimeMillis();
+            screen = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) { screenOnAt = System.currentTimeMillis(); }
+            };
+            registerReceiver(screen, new IntentFilter(Intent.ACTION_SCREEN_ON));
             wake.acquire(12 * 3600 * 1000L);
             wifi.acquire();
             try {
@@ -967,8 +1004,10 @@ public final class Lending {
                 while (!ended.await(2, TimeUnit.SECONDS)) {
                     if (stop) return null;
                     active += 2000;
-                    // A TV gives its chip back as soon as someone watches: the film goes back to the NAS for later.
-                    if (!Lending.hasBattery(this) && getSystemService(PowerManager.class).isInteractive()) {
+                    // A TV gives its chip back as soon as someone watches: the film goes back to the NAS, with every
+                    // piece already sent kept.
+                    if (tvBusy()) {
+                        Log.i(TAG, "[convert] someone's watching the TV: stopping");
                         halt();
                         return null;
                     }
@@ -1071,7 +1110,7 @@ public final class Lending {
             // A film it started goes on to the end, whoever picks the phone up; a TV waits while someone's watching, as
             // converting would make what they watch stutter.
             boolean tv = !Lending.hasBattery(this);
-            if (tv) return getSystemService(PowerManager.class).isInteractive() ? "TV on" : null;
+            if (tv) return tvBusy() ? "TV on" : null;
             Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             float t = b == null ? 0 : b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
             if (t >= WARM) warm = true;
