@@ -1036,8 +1036,18 @@ func (s *server) handleHelpers(w http.ResponseWriter, r *http.Request) error {
 	me := who(r)
 	mine, all := []map[string]any{}, []map[string]any{}
 	names := shareNames(loadUsers(s.cfg.state))
+	var now map[string]macNow
+	_ = ReadJSONFile(filepath.Join(s.cfg.state, helpersNowFile), &now)
 	for _, l := range s.lentDevices() {
 		row := map[string]any{"id": l.ID, "device": l.Device, "done": l.Done, "seen": l.Seen, "who": names[l.Who], "why": l.Why, "blocked": l.Blocked}
+		// What it's doing now (no film's name: only how far), and which piece, for one converting in pieces.
+		if n, ok := now[l.ID]; ok && time.Since(time.Unix(n.At, 0)) <= macStatusLife {
+			st := map[string]any{"stage": n.Stage, "done": n.Done, "paused": n.Paused, "why": n.Why}
+			if list, back, _ := piecesOf(filepath.Join(s.cfg.root, n.Path)); len(list) > 0 {
+				st["piece"], st["pieces"] = min(len(back)+1, len(list)), len(list)
+			}
+			row["now"] = st
+		}
 		if l.Who == me {
 			mine = append(mine, row)
 		}

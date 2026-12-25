@@ -1730,8 +1730,15 @@ await clickText(".ms-nm", "Subtitles"); await title("Subtitles"); await sleep(50
 check(await ev(`document.querySelectorAll(".ms-field input").length===3 && /More/.test(document.querySelector(".ms-chips").textContent) && document.querySelectorAll(".ms-chips button").length===11`), "Subtitles has the account on three short lines and a few languages until More", await ev(`document.querySelectorAll(".ms-field input").length+" "+document.querySelectorAll(".ms-chips button").length`));
 await noOverflow("subtitles"); await shot("60b-media-settings-end");
 await back(); await until(`!!document.querySelector(".ms-queue")`, "back again");
+// Two devices lent: a TV that has asked for a film (nothing to convert here: Ready), and a phone never heard from (Away).
+await ev(`(async()=>{const h={"Content-Type":"application/json","X-Vault":"1"};
+  const tv=await (await fetch("api/helpers/join",{method:"POST",headers:h,body:JSON.stringify({device:"Living Room TV"})})).json();
+  await fetch("api/helpers/join",{method:"POST",headers:h,body:JSON.stringify({device:"Spare Phone"})});
+  await fetch("api/helper/next?near=0&room=1",{headers:{...h,Authorization:"Bearer "+tv.key}});})()`);
 await clickText(".ms-nm", "Phones helping"); await title("Phones helping"); await sleep(500);
 check(await ev(`location.hash==="#/mediasettings/phones" && document.querySelectorAll(".ms-grp .ms-r").length>=1`), "Phones helping lists the lent phones", await ev(`document.querySelector("main")?.textContent.slice(0,200)`));
+check(await ev(`[...document.querySelectorAll(".ms-grp .ms-r .ms-v")].every(v => /^(Ready|Away|Blocked|No space|Low battery|No 10-bit|Waiting|Finishing|Piece \\d+ of \\d+|\\d+%)$/.test(v.textContent.trim()))`), "each lent phone says its state in a word or two", await ev(`[...document.querySelectorAll(".ms-grp .ms-r .ms-v")].map(v=>v.textContent).join("|")`));
+await shot("media-phones");
 await back(); await until(`!!document.querySelector(".ms-queue")`, "back once more");
 await click('[aria-label="Get on every title"]'); await sleep(600);
 await cdp("Page.navigate", { url: BASE + "#/library/discover" }); await title("Media");

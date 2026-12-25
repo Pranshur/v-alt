@@ -144,6 +144,22 @@
     return m < 2 ? "Now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
   };
 
+  // A lent device's state in a word or two, with the line said when it's tapped: what it's doing now, else why
+  // it isn't (no space, Android stopping it, gone a while), else ready.
+  const lendState = (d) => {
+    const now = Date.now() / 1000, n = d.now;
+    if (n) {
+      const stage = n.paused ? "Waiting" : n.stage === "finishing" ? "Finishing" : n.pieces ? `Piece ${n.piece} of ${n.pieces}` : `${Math.round(n.done * 100)}%`;
+      return { ok: true, warn: !!n.paused, label: stage, bar: n.done, why: n.paused ? `Waiting: ${n.why || "paused"}` : n.stage === "finishing" ? "The NAS is adding the sound" : "Converting a film" };
+    }
+    if (d.blocked && now - d.blocked < 86400 && d.blocked >= d.seen - 3600)
+      return { ok: false, warn: false, label: "Blocked", bar: -1, why: "Android stopped V-alt starting: allow it to run in the background on the device" };
+    if (!d.seen || now - d.seen > 86400) return { ok: false, warn: true, label: "Away", bar: -1, why: d.seen ? "Not heard from in over a day" : "Not seen yet" };
+    const why = { "not enough free space": ["No space", "Not enough free space for a piece"], "too long to finish on battery": ["Low battery", "Waits for more battery or a charger"], "can't read 10-bit films": ["No 10-bit", "Its chip can't read the films left"] }[d.why];
+    if (why) return { ok: false, warn: true, label: why[0], bar: -1, why: why[1] };
+    return { ok: true, warn: false, label: "Ready", bar: -1, why: d.why === "others are converting the rest" ? "Others are converting the rest" : d.why ? "Nothing to convert" : "Ready" };
+  };
+
   const remove = (what, url, name) => askConfirm({
     title: `Remove ${name}?`, text: what, action: "Remove",
     run: async () => { await post(url, { remove: true }); toast(`${name} removed`); refresh(); },
@@ -181,8 +197,11 @@
   {@render top("Phones helping")}
   <div class="ms-grp">
     {#each lent as d (d.id)}
-      <div class="ms-r"><span class="ms-ic"><Icon name="phone" /></span><span class="ms-t"><span class="ms-nm">{d.device}</span>
-        <span class="ms-sub">{[d.who, d.done ? `${d.done} converted` : "", ago(d.seen)].filter(Boolean).join(" · ")}</span></span></div>
+      {@const st = lendState(d)}
+      <button class="ms-r" onclick={() => toast(st.why)}><span class="ms-ic"><Icon name="phone" /></span><span class="ms-t"><span class="ms-nm">{d.device}</span>
+        <span class="ms-sub">{[d.who, d.done ? `${d.done} converted` : "", ago(d.seen)].filter(Boolean).join(" · ")}</span>
+        {#if st.bar >= 0}<span class="ms-lbar"><i style="width:{Math.round(st.bar * 100)}%"></i></span>{/if}</span>
+        {@render status(st.ok, st.warn, st.label)}</button>
     {:else}
       <div class="ms-r"><span class="ms-t"><span class="ms-sub">None yet. Phones with the app join by themselves.</span></span></div>
     {/each}
@@ -294,4 +313,6 @@
   .ms-qbar { display: block; height: 4px; margin: 8px 0 5px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; }
   .ms-qbar i { display: block; height: 100%; border-radius: 4px; background: #fff; }
   label.ms-r { cursor: pointer; }
+  .ms-lbar { display: block; height: 3px; margin-top: 6px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+  .ms-lbar i { display: block; height: 100%; background: #fff; }
 </style>

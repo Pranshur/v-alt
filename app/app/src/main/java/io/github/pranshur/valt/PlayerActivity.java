@@ -553,7 +553,6 @@ public class PlayerActivity extends Activity {
             if (did.equals("paused")) say = by + " paused";
             else if (did.equals("played")) say = by + " pressed play";
             else if (did.equals("skipped")) say = by + " skipped to " + clock((long) (p.optDouble("pos") * 1000));
-            else if (did.equals("waiting")) say = "Waiting for " + by + "…";
             else if (did.equals("left")) say = by + " left";
             if (say != null) flash(null, say);
         }
@@ -582,10 +581,32 @@ public class PlayerActivity extends Activity {
         in.ahead = partyAhead;
         if (in.state.equals("loading") && partyLoadingSince == 0) partyLoadingSince = in.now;
         in.loadingSince = partyLoadingSince;
+        // Who everyone's waiting for (stuck loading), and how far they've got.
+        String waitFor = party.optString("did").equals("waiting") ? party.optString("waitFor") : "";
+        if (!waitFor.isEmpty()) {
+            in.waitMe = waitFor.equals(partyMe);
+            org.json.JSONArray ppl = party.optJSONArray("people");
+            for (int k = 0; ppl != null && k < ppl.length(); k++) {
+                JSONObject x = ppl.optJSONObject(k);
+                if (x != null && waitFor.equals(x.optString("id"))) { in.waitName = x.optString("name"); in.waitAhead = x.optDouble("ahead", -1); }
+            }
+            if (in.waitMe) in.waitAhead = partyAhead;
+        }
+        partySlowLine();
         PartySync.Out o = PartySync.decide(in);
         partyApplying = true;
         try {
             if (o.text == null) partyCount.setVisibility(View.GONE);
+            else if (!o.big && o.text.contains("\n")) {
+                // A title and a smaller line under it.
+                int nl = o.text.indexOf('\n');
+                android.text.SpannableString sp = new android.text.SpannableString(o.text);
+                sp.setSpan(new android.text.style.RelativeSizeSpan(0.65f), nl, o.text.length(), 0);
+                sp.setSpan(new android.text.style.ForegroundColorSpan(0xB3EBEBF5), nl, o.text.length(), 0);
+                partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 34);
+                partyCount.setText(sp);
+                partyCount.setVisibility(View.VISIBLE);
+            }
             else {
                 partyCount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, o.big ? 140 : 34);
                 partyCount.setText(o.text);
@@ -611,6 +632,45 @@ public class PlayerActivity extends Activity {
             partyApplying = false;
         }
         ui.postDelayed(partyTick, o.next);
+    }
+
+    private TextView partySlow;
+
+    /** A chip at the top while someone's link is slower than the film: who, and how they reach the NAS. */
+    private void partySlowLine() {
+        String line = null;
+        org.json.JSONArray ppl = party.optJSONArray("people");
+        for (int k = 0; ppl != null && k < ppl.length() && line == null; k++) {
+            JSONObject x = ppl.optJSONObject(k);
+            if (x == null || !x.optBoolean("in") || !x.optBoolean("slow")) continue;
+            String route = x.optString("route");
+            line = (x.optString("id").equals(partyMe) ? "Slow connection here" : x.optString("name") + " · slow connection")
+                    + (route.isEmpty() ? "" : " · " + route);
+        }
+        if (line == null) { if (partySlow != null) partySlow.setVisibility(View.GONE); return; }
+        if (partySlow == null) {
+            partySlow = new TextView(this);
+            partySlow.setTextColor(0xFFFFFFFF);
+            partySlow.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 15);
+            float d = getResources().getDisplayMetrics().density;
+            partySlow.setPadding((int) (16 * d), (int) (8 * d), (int) (18 * d), (int) (8 * d));
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(999 * d);
+            bg.setColor(0x8C1E1E21);
+            bg.setStroke((int) Math.max(1, d), 0x1FFFFFFF);
+            partySlow.setBackground(bg);
+            android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+            dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            dot.setColor(0xFFFFD60A);
+            dot.setSize((int) (8 * d), (int) (8 * d));
+            partySlow.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
+            partySlow.setCompoundDrawablePadding((int) (10 * d));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+            lp.setMargins((int) (28 * d), (int) (22 * d), 0, 0);
+            ((FrameLayout) findViewById(R.id.frame)).addView(partySlow, lp);
+        }
+        partySlow.setText(line);
+        partySlow.setVisibility(View.VISIBLE);
     }
 
     // How this TV is doing, said to the party every 3 s: bytes loaded ahead (as VLC has them, read but not yet
@@ -2364,6 +2424,9 @@ public class PlayerActivity extends Activity {
             long serverNow, at, pos, time, lastCatch, now, loadingSince;
             boolean started, playing, loading, moved, loaded, muted;
             double ahead = -1; // seconds loaded ahead; -1 not known
+            String waitName;   // who everyone's waiting for, if anyone
+            boolean waitMe;    // it's this TV
+            double waitAhead = -1;
         }
 
         static final class Out {
@@ -2421,6 +2484,11 @@ public class PlayerActivity extends Activity {
                     break;
                 case "paused":
                     o.pause = true;
+                    if (in.waitName != null) {
+                        String got = in.waitAhead >= 0 ? "\nLoading · " + (int) Math.min(AHEAD, Math.floor(in.waitAhead)) + " of " + (int) AHEAD + " s" : "";
+                        o.text = (in.waitMe ? "Catching up…" : "Waiting for " + in.waitName + "…") + got;
+                        o.next = 500;
+                    }
                     if (in.started && Math.abs(in.time - in.pos) > 1500 && !in.loading) o.seekTo = in.pos;
                     break;
                 default:
