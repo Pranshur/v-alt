@@ -208,7 +208,7 @@ public class PlayerActivity extends Activity {
         startCast(fromCast);
         // Together, it's the one film: nothing plays on by itself (the next episode is offered at the end, for everyone).
         if (!partyId.isEmpty()) { partyQueue.addAll(queue); partyNext = queue.isEmpty() ? null : queue.get(0); queue.clear(); }
-        if (!fromCast) load(current, getIntent().getDoubleExtra("start", 0));
+        if (!fromCast) { double from = getIntent().getDoubleExtra("start", 0); whenPicture(() -> load(current, from)); }
         if (!partyId.isEmpty()) partyStart();
         wire();
         findViewById(R.id.fit).setOnClickListener(v -> toggleFullscreen());
@@ -289,6 +289,9 @@ public class PlayerActivity extends Activity {
 
     private void load(Item it, double from) {
         Log.i(TAG, "[play] " + it.path + (from > 0 ? " from " + clock((long) (from * 1000)) : ""));
+        ui.removeCallbacks(pictureCheck);
+        vouts = 0;
+        if (!it.path.equals(noPictureFor)) { noPictureFor = it.path; noPicture = 0; }
         current = it;
         started = false;
         ended = false;
@@ -322,12 +325,17 @@ public class PlayerActivity extends Activity {
                 playPause.setImageResource(R.drawable.ic_pause);
                 if (!started) {
                     started = true;
+                    ui.postDelayed(pictureCheck, 4000);
                     ui.postDelayed(this::autoSubtitles, 800);
                     ui.postDelayed(this::autoSubtitles, 3000);
                     if (startAt > 5) player.setTime((long) (startAt * 1000));
                     player.setRate(rate);
                     player.setSpuDelay(DELAYS[delayIndex] * 1000);
                 }
+                break;
+            case MediaPlayer.Event.Vout:
+                vouts = e.getVoutCount();
+                Log.i(TAG, "[play] drawing the picture in " + vouts + " place(s)");
                 break;
             case MediaPlayer.Event.Paused:
                 pipState(false);
@@ -1712,6 +1720,34 @@ public class PlayerActivity extends Activity {
     private boolean attached;
     private int videoW, videoH, sarNum = 1, sarDen = 1;
 
+    // Sound but a black picture, now and then (1 in 5 on a Sansui TV), fixed by opening the film again: the film was
+    // started before Android had made the picture's surface, and the decoder came up with nowhere to draw. So the
+    // first film waits for the surface (2 s at most), and if a film with a picture still has nowhere to show it 4 s
+    // after it starts, it's opened again where it is (twice at most for a film).
+    private boolean surfaceReady;
+    private Runnable afterSurface;
+    private final Runnable surfaceLate = () -> {
+        Runnable r = afterSurface; afterSurface = null;
+        if (r != null) { Log.w(TAG, "[play] picture surface not ready after 2 s: starting anyway"); r.run(); }
+    };
+    private int noPicture, vouts; // vouts: where VLC is drawing the picture (0: nowhere), from its Vout event
+    private String noPictureFor = "";
+
+    private void whenPicture(Runnable r) {
+        if (surfaceReady) { r.run(); return; }
+        afterSurface = r;
+        ui.postDelayed(surfaceLate, 2000);
+    }
+
+    private final Runnable pictureCheck = () -> {
+        if (player == null || !player.isPlaying() || player.getVideoTracksCount() <= 0 || vouts > 0) return;
+        if (noPicture >= 2) { Log.w(TAG, "[play] still no picture in " + current.path + " after 2 reopens"); return; }
+        noPicture++;
+        long at = player.getTime();
+        Log.w(TAG, "[play] sound but no picture in " + current.path + " at " + clock(at) + ": opening it again (" + noPicture + ")");
+        load(current, at / 1000.0);
+    };
+
     private void attachVideo(boolean up) {
         if (player == null || attached) return;
         android.view.SurfaceView pic = findViewById(R.id.videoSurface), subs = findViewById(R.id.subsSurface);
@@ -1720,6 +1756,15 @@ public class PlayerActivity extends Activity {
         org.videolan.libvlc.interfaces.IVLCVout vout = player.getVLCVout();
         vout.setVideoView(pic);
         vout.setSubtitlesView(subs);
+        vout.addCallback(new org.videolan.libvlc.interfaces.IVLCVout.Callback() {
+            @Override public void onSurfacesCreated(org.videolan.libvlc.interfaces.IVLCVout o) {
+                surfaceReady = true;
+                Log.i(TAG, "[play] picture surface ready");
+                Runnable r = afterSurface; afterSurface = null;
+                if (r != null) { ui.removeCallbacks(surfaceLate); r.run(); }
+            }
+            @Override public void onSurfacesDestroyed(org.videolan.libvlc.interfaces.IVLCVout o) { surfaceReady = false; }
+        });
         vout.attachViews((v, width, height, visibleWidth, visibleHeight, num, den) -> {
             videoW = visibleWidth > 0 ? visibleWidth : width;
             videoH = visibleHeight > 0 ? visibleHeight : height;
