@@ -325,7 +325,7 @@ func (s *server) handleFile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	defer s.work.Streaming()()
+	defer s.work.Streaming(p)()
 	return serveFile(w, r, s.root, p, ForApp)
 }
 
@@ -1156,6 +1156,7 @@ func (s *server) moved(ms []move) {
 	if len(ms) == 0 {
 		return
 	}
+	partyMoved(ms)
 	for _, m := range ms {
 		if m.To == "" {
 			s.stars.drop(m.From)

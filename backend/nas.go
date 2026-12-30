@@ -3668,6 +3668,9 @@ const (
 // between requests.
 const watchingFor = 2 * time.Minute
 
+// filmInUseFor is how long after anyone last had a film open its file may be replaced (by a converted copy).
+const filmInUseFor = 10 * time.Minute
+
 // Sensors are what the rules read. Each says false when it can't tell, and the rules then don't hold anything back.
 type Sensors struct {
 	CPUTempC    func() (float64, bool)
@@ -3676,11 +3679,12 @@ type Sensors struct {
 	DriveTempC  func() (int, bool) // as the health check last read it
 	DriveAsleep func() bool        // spun down, as the health check last saw it
 	// Every V-alt on the Pi (the owner's and each person's) runs its own heavy work: each notes when it's sending a
-	// film (Stamp, every 30 s while it is), and each one's work steps aside while any of them is (OthersWatching).
-	Stamp          func()
+	// film (Stamp, every 30 s while it is, with the films sent in the last filmInUseFor), and each one's work steps
+	// aside while any of them is (OthersWatching).
+	Stamp          func(films []string)
 	OthersWatching func() bool
-	Previews    func() int64       // thumbnails being made now for someone browsing
-	Night       func() bool        // the night window (1 to 7 in the morning) the nightly jobs keep to
+	Previews       func() int64 // thumbnails being made now for someone browsing
+	Night          func() bool  // the night window (1 to 7 in the morning) the nightly jobs keep to
 }
 
 // Workload holds the heavy lane and who is watching, and answers the rules.
@@ -3692,6 +3696,7 @@ type Workload struct {
 	heavy      chan struct{}
 	streams    atomic.Int64
 	lastStream atomic.Int64
+	sent       sync.Map // library path → when it was last being sent (unix seconds)
 }
 
 func NewWorkload(s Sensors) *Workload {
@@ -3736,22 +3741,42 @@ func (w *Workload) Take(ctx context.Context) (release func(), ok bool) {
 	}, true
 }
 
-// Streaming notes that a film is being sent to someone, until done is called.
-func (w *Workload) Streaming() (done func()) {
+// Streaming notes that a file (a library path, or "") is being sent to someone, until done is called.
+func (w *Workload) Streaming(film string) (done func()) {
+	if film != "" {
+		w.sent.Store(film, time.Now().Unix())
+	}
 	if w.streams.Add(1) == 1 && w.Sensors.Stamp != nil {
 		// Said to the other V-alts while anything is being sent, every 30 s (and once more when it ends).
 		go func() {
 			for w.streams.Load() > 0 {
-				w.Sensors.Stamp()
+				w.Sensors.Stamp(w.recentFilms())
 				time.Sleep(30 * time.Second)
 			}
-			w.Sensors.Stamp()
+			w.Sensors.Stamp(w.recentFilms())
 		}()
 	}
 	return func() {
+		if film != "" {
+			w.sent.Store(film, time.Now().Unix())
+		}
 		w.streams.Add(-1)
 		w.lastStream.Store(time.Now().Unix())
 	}
+}
+
+// recentFilms is what was sent in the last filmInUseFor.
+func (w *Workload) recentFilms() []string {
+	out := []string{}
+	w.sent.Range(func(k, v any) bool {
+		if time.Since(time.Unix(v.(int64), 0)) < filmInUseFor {
+			out = append(out, k.(string))
+		} else {
+			w.sent.Delete(k)
+		}
+		return true
+	})
+	return out
 }
 
 // Watching says someone is playing or downloading a file, or was a moment ago.

@@ -882,6 +882,20 @@ func (s *server) finishInBackground(d *helperDesk, id, p, pic, device string) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		// Never under someone watching it: the film's file is replaced once nobody has had it open for a while.
+		for told := false; filmInUse(s.cfg.state, p); told = true {
+			if !told {
+				log.Printf("[helper] %s is being watched: finished once nobody has had it open for %v", p, filmInUseFor)
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Minute):
+			}
+			if ctx.Err() != nil {
+				log.Printf("[helper] finishing %s waits for the restart", p)
+				return
+			}
+		}
 		np, err := s.finishPicture(ctx, p, pic, func(f float64) {
 			s.setHelperNow(id, &macNow{Progress: Progress{Path: p, Stage: "finishing", Done: f, Device: device}})
 		})

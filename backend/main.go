@@ -258,7 +258,7 @@ func newServer(cfg config) (*server, error) {
 			}
 			return s.thumbs.Foreground.Load()
 		},
-		Night: NightWindow,
+		Night:          NightWindow,
 		Stamp:          stampOf(cfg.state),
 		OthersWatching: othersWatching(cfg.state, cfg.member),
 	})
@@ -391,6 +391,8 @@ func (s *server) routes() http.Handler {
 	api("GET /api/party/people", s.handlePartyPeople)
 	api("POST /api/party/invite", s.handlePartyInvite)
 	api("POST /api/party/act", s.handlePartyAct)
+	api("GET /api/party/events", s.handlePartyEvents)
+	api("GET /api/party/time", s.handlePartyTime)
 	api("POST /api/people/add", s.handlePeopleAdd)
 	api("POST /api/people/change", s.handlePeopleChange)
 	api("GET /api/shares", s.handleShares)
@@ -511,7 +513,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 		defer func() {
 			took := time.Since(start)
 			tag, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/"), "/"), "/")
-			streams := r.URL.Path == "/api/file" || r.URL.Path == "/api/zip" || r.URL.Path == "/api/subtitle.vtt" || r.URL.Path == "/api/party"
+			streams := r.URL.Path == "/api/file" || r.URL.Path == "/api/zip" || r.URL.Path == "/api/subtitle.vtt" || strings.HasPrefix(r.URL.Path, "/api/party")
 			change := r.Method != http.MethodGet && r.Method != http.MethodHead
 			failed := sw.code >= 500 || (sw.code >= 400 && sw.code != http.StatusNotFound)
 			if change || failed || (took > time.Second && !streams) {
@@ -854,6 +856,8 @@ func main() {
 			}()
 			s.collapseLent()
 			s.resumeFinishing()
+			s.loadParties()
+			go s.partyLoop(ctx)
 		}
 	}
 	if !cfg.member {
@@ -1370,6 +1374,7 @@ var memberShareRoutes = map[string]bool{"GET /api/shares": true, "GET /api/share
 	"GET /api/links": true, "POST /api/links": true, "POST /api/links/remove": true, "POST /api/links/change": true,
 	// Watching together: every party is the owner's V-alt's, so people on different V-alts meet in one.
 	"GET /api/party": true, "GET /api/party/people": true, "POST /api/party/invite": true, "POST /api/party/act": true,
+	"GET /api/party/events": true, "GET /api/party/time": true,
 	// The Android app, for everyone let in: one copy, on the owner's side.
 	"GET /api/app": true, "GET /app/vault.apk": true, "GET /app/vault-armv7.apk": true}
 
@@ -1899,9 +1904,37 @@ const watchingStamp = "watching"
 // heavyLane is the file, in the owner's state folder, whose lock is the Pi's one heavy job at a time.
 const heavyLane = "heavy.lock"
 
-// stampOf notes, in this V-alt's own state folder (the only place a person's V-alt may write), that it's sending a film.
-func stampOf(state string) func() {
-	return func() { _ = os.WriteFile(filepath.Join(state, watchingStamp), nil, 0o644) }
+// stampOf notes, in this V-alt's own state folder (the only place a person's V-alt may write), that it's sending a
+// film, and which films it sent lately (one library path a line).
+func stampOf(state string) func([]string) {
+	return func(films []string) {
+		_ = os.WriteFile(filepath.Join(state, watchingStamp), []byte(strings.Join(films, "\n")), 0o644)
+	}
+}
+
+// filmInUse says whether anyone had a film open in the last filmInUseFor, on any V-alt on the Pi (from every stamp,
+// the owner's state folder down), or it's in a party: its file mustn't be replaced under them.
+func filmInUse(ownerState, film string) bool {
+	parties.Lock()
+	for _, p := range parties.list {
+		if p.State != "ended" && p.Path == film {
+			parties.Unlock()
+			return true
+		}
+	}
+	parties.Unlock()
+	stamps, _ := filepath.Glob(filepath.Join(ownerState, "users", "*", watchingStamp))
+	for _, f := range append(stamps, filepath.Join(ownerState, watchingStamp)) {
+		st, err := os.Stat(f)
+		if err != nil || time.Since(st.ModTime()) > filmInUseFor {
+			continue
+		}
+		b, _ := os.ReadFile(f)
+		if slices.Contains(strings.Split(string(b), "\n"), film) {
+			return true
+		}
+	}
+	return false
 }
 
 // othersWatching says another V-alt on the Pi sent a film a moment ago: every V-alt reads all the stamps, from the
