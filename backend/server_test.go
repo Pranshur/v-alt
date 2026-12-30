@@ -4224,17 +4224,39 @@ func TestPeopleShare(t *testing.T) {
 	if b := get(h, "/api/list?path=").Body.String(); strings.Contains(b, `"name":"Shared"`) || strings.Contains(b, `"name":"Users"`) {
 		t.Errorf("Shared has its own tab and people's spaces are under People, not folders at the top: %s", b)
 	}
-	// What a person keeps is theirs: the owner sees how much, never what.
-	for _, u := range []string{"/api/list?path=.nas_users/asha", "/api/file?path=.nas_users/asha/Trip/a.txt", "/api/thumb?path=.nas_users/asha/Trip/a.jpg",
-		"/api/zip?paths=.nas_users/asha"} {
-		if w := get(h, u); w.Code == 200 || strings.Contains(w.Body.String(), "Trip") {
+	// What a person keeps is theirs: the owner sees how much, never what, but for what they share with the owner.
+	mk := func(rel, body string) {
+		full := filepath.Join(s.cfg.root, rel)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte(body), 0o644)
+	}
+	mk(".nas_users/asha/Trip/a.txt", "beach")
+	mk(".nas_users/asha/Trip/.secret", "x")
+	mk(".nas_users/asha/Diary/b.txt", "mine")
+	for _, u := range []string{"/api/list?path=.nas_users/asha", "/api/list?path=.nas_users/asha/Diary", "/api/file?path=.nas_users/asha/Diary/b.txt",
+		"/api/file?path=.nas_users/asha/Trip/.secret", "/api/zip?paths=.nas_users/asha"} {
+		if w := get(h, u); w.Code == 200 {
 			t.Errorf("the owner reached a person's files: %s → %d %s", u, w.Code, w.Body.String())
 		}
 	}
-	for _, body := range []string{`{"paths":[".nas_users/asha"]}`, `{"paths":[".nas_users/asha/Trip"]}`} {
-		if w := post(h, "/api/zip", body); w.Code == 200 {
-			t.Errorf("the owner zipped a person's files: %s → %d", body, w.Code)
+	if w := post(h, "/api/zip", `{"paths":[".nas_users/asha"]}`); w.Code == 200 {
+		t.Errorf("the owner zipped a person's space: %d", w.Code)
+	}
+	// Trip, shared with the owner: opened from the Shared tab, to look at but not change.
+	if w := get(h, "/api/list?path=.nas_users/asha/Trip"); w.Code != 200 || !strings.Contains(w.Body.String(), `"a.txt"`) || strings.Contains(w.Body.String(), "secret") {
+		t.Errorf("the owner opens Trip: %d %s", w.Code, w.Body.String())
+	}
+	if w := get(h, "/api/file?path=.nas_users/asha/Trip/a.txt"); w.Code != 200 || w.Body.String() != "beach" {
+		t.Errorf("the owner opens a.txt in Trip: %d %s", w.Code, w.Body.String())
+	}
+	for _, c := range [][2]string{{"/api/mkdir", `{"path":".nas_users/asha/Trip/New"}`}, {"/api/rename", `{"path":".nas_users/asha/Trip/a.txt","name":"b.txt"}`},
+		{"/api/copy", `{"paths":["Photos"],"dest":".nas_users/asha/Trip"}`}} {
+		if w := post(h, c[0], c[1]); w.Code != http.StatusForbidden {
+			t.Errorf("the owner changed Trip, shared only to open: %s → %d", c[0], w.Code)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.root, ".nas_users/asha/Trip/a.txt")); err != nil {
+		t.Errorf("Trip changed: %v", err)
 	}
 	// Someone removed: what they shared stops being shared.
 	post(h, "/api/people/change", `{"id":"asha","remove":true}`)

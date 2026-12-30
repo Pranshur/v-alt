@@ -901,7 +901,7 @@ func (s *server) handleShareSave(w http.ResponseWriter, r *http.Request) error {
 	sh := share{Name: req.Name, Members: members, Editors: editors}
 	switch {
 	case isMember:
-		rel, err := safePath(req.Path)
+		rel, err := s.safePath(req.Path)
 		if err != nil || rel == "." || !validSharePath(rel) {
 			return httpError{Code: http.StatusBadRequest, Msg: "That folder can't be shared."}
 		}
@@ -1035,7 +1035,7 @@ func (s *server) askBeforeTrash(w http.ResponseWriter, r *http.Request, drive fu
 	}
 	var paths []string
 	for _, p := range append(req.Paths, req.Path) {
-		if c, err := safePath(p); err == nil && c != "." {
+		if c, err := s.safePath(p); err == nil && c != "." {
 			paths = append(paths, drive(c))
 		}
 	}

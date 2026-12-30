@@ -84,7 +84,7 @@ func (p progress) resumeAt() float64 {
 
 // libraryFile checks that a path is a video in the film or series library.
 func (s *server) libraryFile(p string) (string, error) {
-	p, err := safePath(p)
+	p, err := s.safePath(p)
 	if err != nil {
 		return "", err
 	}
@@ -240,7 +240,7 @@ func (s *server) handleCast(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if req.Subtitle != nil && *req.Subtitle != "" {
-		sp, err := safePath(*req.Subtitle)
+		sp, err := s.safePath(*req.Subtitle)
 		if err != nil || !subtitleExts[strings.ToLower(path.Ext(sp))] {
 			return httpError{Code: http.StatusBadRequest, Msg: "That isn't a subtitle file."}
 		}
@@ -1912,7 +1912,7 @@ func (s *server) handleEverywhereAsk(w http.ResponseWriter, r *http.Request) err
 		}
 	} else {
 		for _, raw := range req.Paths {
-			p, err := safePath(raw)
+			p, err := s.safePath(raw)
 			if err != nil || Kind(p) == "" {
 				return errBadPath
 			}
@@ -2384,7 +2384,7 @@ func (s *server) handleCastPrepare(w http.ResponseWriter, r *http.Request) error
 }
 
 func (s *server) handleCastPrepareState(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -2566,7 +2566,7 @@ func subtitlesFor(root *os.Root, video string) []subtitle {
 }
 
 func (s *server) handleSubtitles(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -2612,7 +2612,7 @@ func srtToVTT(b []byte) []byte {
 }
 
 func (s *server) handleSubtitleVTT(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}

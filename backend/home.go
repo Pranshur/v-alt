@@ -570,6 +570,10 @@ func (h *homeServer) routes() http.Handler {
 			d.Buttons[i].Code = ""
 		}
 		lights := slices.Clone(d.Lights)
+		// Copies of every list the answer sends: a look for lights (merge) edits them in place meanwhile.
+		d.Remotes = slices.Clone(d.Remotes)
+		d.Schedules = slices.Clone(d.Schedules)
+		d.Saved = slices.Clone(d.Saved)
 		h.mu.Unlock()
 		states := make([]lookState, len(lights))
 		var wg sync.WaitGroup

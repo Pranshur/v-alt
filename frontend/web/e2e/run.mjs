@@ -51,6 +51,24 @@ writeFileSync(join(root, "Docs/page.html"), "<script>window.PWNED=1</script>");
   pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
   writeFileSync(join(root, "Docs/report.pdf"), pdf);
 }
+// A scan: one JPEG 2000 picture filling the page, as phone scanners and many ID-card PDFs make them. Drawn only with
+// pdf.js's own decoders (pdfjs/wasm), which the page must serve.
+{
+  const img = Buffer.from("AAAADGpQICANCocKAAAAFGZ0eXBqcDIgAAAAAGpwMiAAAAAtanAyaAAAABZpaGRyAAAAMAAAADAAAwcHAAAAAAAPY29scgEAAAAAABAAAADUanAyY/9P/1EALwAAAAAAMAAAADAAAAAAAAAAAAAAADAAAAAwAAAAAAAAAAAAAwcBAQcBAQcBAf9SAAwAAAABAAUEBAAA/1wAI0J3IHbwdvB2wG8AbwBu4GdQZ1BnaFAFUAVQR1fTV9NXYv9kACUAAUNyZWF0ZWQgYnkgT3BlbkpQRUcgdmVyc2lvbiAyLjQuMP+QAAoAAAAAAD0AAf+Tx/gIAc1gTYY8Dn/H+AgIhXRNhjwOf8B+AMAIhXRNhj+AgICAgICAgICAgICAgID/2Q==", "base64");
+  const parts = [Buffer.from("%PDF-1.4\n")], offs = [];
+  let len = parts[0].length;
+  const add = (b) => { parts.push(b); len += b.length; };
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>"];
+  const draw = "q 200 0 0 200 0 0 cm /Im1 Do Q";
+  objs.forEach((o, i) => { offs.push(len); add(Buffer.from(`${i + 1} 0 obj\n${o}\nendobj\n`)); });
+  offs.push(len); add(Buffer.from(`4 0 obj\n<< /Length ${draw.length} >>\nstream\n${draw}\nendstream\nendobj\n`));
+  offs.push(len); add(Buffer.from(`5 0 obj\n<< /Type /XObject /Subtype /Image /Width 48 /Height 48 /Filter /JPXDecode /Length ${img.length} >>\nstream\n`));
+  add(img); add(Buffer.from("\nendstream\nendobj\n"));
+  const x = len;
+  add(Buffer.from(`xref\n0 6\n0000000000 65535 f \n` + offs.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("") + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`));
+  writeFileSync(join(root, "Docs/scan.pdf"), Buffer.concat(parts));
+}
 mkdirSync(join(root, "Albums/Camera"), { recursive: true });
 copyFileSync(icon, join(root, "Albums/Camera/IMG_20170604_061945.png"));
 copyFileSync(icon, join(root, "Albums/Camera/IMG_20190101_120000.png"));
@@ -610,6 +628,12 @@ check((await ev(`document.querySelector('.doc pre').textContent`)) === "hello", 
 await back(); check(!(await ev(`!!document.querySelector('.viewer')`)) && (await h1()) === "Docs", "Back closes a preview");
 await openRow("report.pdf"); await until(`!!document.querySelector('.pdf-page canvas')`, "pdf page drawn", 15000);
 check(true, "PDFs render in the app"); await sleep(300); await shot("30-pdf");
+await back(); await title("Docs");
+// Closing a PDF used to break the page (pdf.js 6 has no doc.destroy): the next file wouldn't open.
+await openRow("scan.pdf"); await until(`!!document.querySelector('.viewer')`, "a file opens after a PDF was closed");
+await until(`!!document.querySelector('.pdf-page canvas')`, "scan drawn", 15000); await sleep(500);
+const ink = await ev(`(()=>{const c=document.querySelector('.pdf-page canvas'); const d=c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data; return [d[0],d[1],d[2]];})()`);
+check(ink[0] > 150 && ink[1] < 110, "scanned PDFs (JPEG 2000) render", JSON.stringify(ink));
 await back(); await title("Docs");
 const menuFor = (name) => ev(`[...document.querySelectorAll('.row')].find(r=>r.querySelector('.row-name')?.textContent.endsWith(${q(name)})).querySelector('.more').click()`);
 await menuFor("a.txt"); await until(`!!document.querySelector('.sheet')`, "menu");

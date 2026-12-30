@@ -17,9 +17,13 @@
   import { loadMarks } from "../../helpers/state.svelte.js";
 
   const path = route.path;
-  const parts = path ? path.split("/") : [];
-  const title = path ? baseOf(path) : "Files";
   let raw = $state(null);
+  // A folder someone shared with the owner sits in their hidden space: shown from the share down, never the way there.
+  let share = $state(null);
+  const inShare = $derived(share && (path === share.root || path.startsWith(share.root + "/")));
+  const shown = $derived(inShare ? [share.name, ...path.slice(share.root.length).split("/").filter(Boolean)] : path ? path.split("/") : []);
+  const crumbPath = (i) => (inShare ? [share.root, ...shown.slice(1, i + 1)].join("/") : shown.slice(0, i + 1).join("/"));
+  const title = $derived(shown.length ? shown[shown.length - 1] : "Files");
   let stats = $state(null);
   let health = $state(null);
   let starred = $state([]);
@@ -90,6 +94,7 @@
     try {
       await load(listURL(path), (data, cached) => {
         raw = data.entries;
+        share = data.share || null;
         error = null;
         spinner = false;
         restore();
@@ -98,7 +103,7 @@
       stale = false;
     } catch (err) {
       spinner = false;
-      if (err.status === 404 || err.status === 400) {
+      if (err.status === 404) {
         navigate("#/files/", { replace: true, from: null });
         return;
       }
@@ -167,14 +172,15 @@
 </script>
 
 <header class="top">
-  {#if path}<button class="square" aria-label="Back to {parentOf(path) ? baseOf(parentOf(path)) : 'Files'}" onclick={goUp}><Icon name="back" /></button>{/if}
+  {#if path && inShare && path === share.root}<button class="square" aria-label="Back to Shared" onclick={() => navigate("#/shared")}><Icon name="back" /></button>
+  {:else if path}<button class="square" aria-label="Back to {inShare ? shown[shown.length - 2] : parentOf(path) ? baseOf(parentOf(path)) : 'Files'}" onclick={goUp}><Icon name="back" /></button>{/if}
   <div class="top-title">
     <h1>{title}</h1>
     {#if path}
       <nav class="crumbs" aria-label="Path">
-        <button onclick={() => navigate("#/files/")}>Root</button>
-        {#each parts.slice(0, -1) as name, i (i)}
-          <span>/</span><button onclick={() => navigate(folderHash(parts.slice(0, i + 1).join("/")))}>{name}</button>
+        {#if inShare}<button onclick={() => navigate("#/shared")}>Shared</button>{:else}<button onclick={() => navigate("#/files/")}>Root</button>{/if}
+        {#each shown.slice(0, -1) as name, i (i)}
+          <span>/</span><button onclick={() => navigate(folderHash(crumbPath(i)))}>{name}</button>
         {/each}
       </nav>
     {:else}
