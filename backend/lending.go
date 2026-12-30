@@ -1226,7 +1226,10 @@ var pieceLeast, pieceMost = 60.0, 300.0
 var (
 	cuttingMu sync.Mutex
 	cutting   = map[string]bool{}
+	cutFailed = map[string]time.Time{} // a film that couldn't be cut: not tried again for cutRetry, so it can't loop
 )
+
+const cutRetry = 6 * time.Hour
 
 type piece struct {
 	I     int     `json:"i"`
@@ -1245,6 +1248,9 @@ func (s *server) cutPieces(p, src string) error {
 	defer cuttingMu.Unlock()
 	if cutting[p] {
 		return nil
+	}
+	if at, ok := cutFailed[p]; ok && time.Since(at) < cutRetry {
+		return errRewriteUnreadable
 	}
 	st, err := os.Stat(src)
 	if err != nil {
@@ -1270,7 +1276,8 @@ func (s *server) cutPieces(p, src string) error {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		args := Command(Background, "ffmpeg", "-nostdin", "-v", "error", "-i", src, "-map", "0:v:0", "-c", "copy",
+		// +genpts: old AVIs (XviD) carry frames without timestamps, which the MKV pieces can't take.
+		args := Command(Background, "ffmpeg", "-nostdin", "-v", "error", "-fflags", "+genpts", "-i", src, "-map", "0:v:0", "-c", "copy",
 			"-f", "segment", "-segment_time", fmt.Sprintf("%.0f", every), "-reset_timestamps", "1",
 			"-segment_list", filepath.Join(dir, pieceList), "-segment_list_type", "csv", filepath.Join(dir, "s%04d.mkv"))
 		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
@@ -1284,10 +1291,21 @@ func (s *server) cutPieces(p, src string) error {
 		err := cmd.Wait()
 		done()
 		if err != nil {
-			log.Printf("[helper] cutting %s into pieces: %v", p, err)
-			_ = os.RemoveAll(dir) // cut again next time it's handed out
+			_ = os.RemoveAll(dir)
+			// Killed (paused for someone watching, or the NAS stopping): cut again next time. ffmpeg's own error: wait.
+			if ctx.Err() != nil || cmd.ProcessState != nil && !cmd.ProcessState.Exited() {
+				log.Printf("[helper] cutting %s into pieces stopped: %v (cut again next time it's handed out)", p, err)
+				return
+			}
+			cuttingMu.Lock()
+			cutFailed[p] = time.Now()
+			cuttingMu.Unlock()
+			log.Printf("[helper] cutting %s into pieces failed: %v (not tried again for %v)", p, err, cutRetry)
 			return
 		}
+		cuttingMu.Lock()
+		delete(cutFailed, p)
+		cuttingMu.Unlock()
 		_ = os.WriteFile(filepath.Join(dir, pieceCut), nil, 0o644)
 		log.Printf("[helper] %s cut into %.0f-second pieces in %v", filepath.Base(src), every, time.Since(started).Round(time.Second))
 	}()

@@ -6426,7 +6426,8 @@ func TestWatchingOnAnotherVAlt(t *testing.T) {
 	if ownerWork.Watching() {
 		t.Error("a while after Dad stopped, the owner's work carries on")
 	}
-	ownerWork.Streaming("")
+	stop := ownerWork.Streaming("")
+	defer func() { stop(); time.Sleep(50 * time.Millisecond) }() // its stamp writer stops before the folder goes
 	for i := 0; i < 100 && !dadWork.Watching(); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
