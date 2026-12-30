@@ -222,8 +222,12 @@ public class MainActivity extends Activity implements Downloads.Listener {
 
         String preset = VaultApi.base(this);
         String linked = linkedServer(getIntent());
-        if (linked != null) useServer(linked);
-        else if (preset != null && !preset.isEmpty()) useServer(preset);
+        if (preset != null && !preset.isEmpty()) useServer(preset);
+        // A link to another V-alt than this one: asked first (any web page can open such a link).
+        if (linked != null && !linked.equals(home)) {
+            if (home.isEmpty()) useServer(linked);
+            else if (saved == null) askSwitch(linked); // not again when Android rebuilds the screen
+        }
         if (home.isEmpty()) setup(null);
         // Brought back after Android closed it in the background: where it was, or V-alt afresh when that can't be had
         // (a blank page otherwise).
@@ -243,11 +247,32 @@ public class MainActivity extends Activity implements Downloads.Listener {
         super.onNewIntent(i);
         String linked = linkedServer(i);
         if (linked != null) {
-            useServer(linked);
-            web.loadUrl(startPage());
+            if (home.isEmpty() || linked.equals(home)) {
+                useServer(linked);
+                web.loadUrl(startPage());
+            } else {
+                askSwitch(linked);
+            }
         } else if (i.getData() != null && secure(i.getData().getScheme()) && host.equals(i.getData().getHost())) {
             web.loadUrl(i.getData().toString()); // a notification's page
         }
+    }
+
+    /** A valt://connect link to a V-alt other than this one's: switching only if they say so, as any website or
+     *  message can open such a link and a page there would get the app's bridge. */
+    private void askSwitch(String url) {
+        String to = Uri.parse(url).getHost(), from = host;
+        Log.i(TAG, "[connect] a link to " + to + " (this app uses " + from + "): asking");
+        new android.app.AlertDialog.Builder(this, R.style.Vault_Dialog)
+                .setTitle("Switch V-alt?")
+                .setMessage("A link wants this app to use " + to + " instead of " + from + ".\n\nSwitch only if it's a V-alt you trust.")
+                .setPositiveButton("Switch", (d, w) -> {
+                    Log.i(TAG, "[connect] switched to " + to);
+                    useServer(url);
+                    web.loadUrl(startPage());
+                })
+                .setNegativeButton("Stay", (d, w) -> Log.i(TAG, "[connect] stayed on " + from))
+                .show();
     }
 
     // First start, with no address yet: one field for it.
