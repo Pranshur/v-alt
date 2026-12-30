@@ -134,6 +134,96 @@ func safePath(p string) (string, error) {
 	return "", errBadPath
 }
 
+// safePath is SafePath for this server: for the NAS's owner it also lets in a folder someone shared with them, which
+// sits in that person's hidden space (and only that folder: the rest of their space stays theirs alone).
+func (s *server) safePath(p string) (string, error) {
+	if clean, ok := SafePath(p); ok {
+		return clean, nil
+	}
+	if sh, ok := s.sharedWithOwner(p); ok {
+		return strings.Trim(p, "/"), nil
+	} else if sh.Name != "" {
+		log.Printf("[shares] a path inside %q refused", sh.Name)
+	}
+	return "", errBadPath
+}
+
+// sharedWithOwner finds the share by someone else, with the owner among its people, that p is inside: the shared
+// folder itself or anything visible in it. The share comes back named but not ok for a hidden name inside it.
+func (s *server) sharedWithOwner(p string) (share, bool) {
+	if s.cfg.member || s.cfg.state == "" {
+		return share{}, false
+	}
+	p = strings.Trim(p, "/")
+	if !utf8.ValidString(p) || !fs.ValidPath(p) || !strings.HasPrefix(p, UsersDir+"/") {
+		return share{}, false
+	}
+	for _, sh := range loadUsers(s.cfg.state).Shares {
+		if sh.Owner == "" || sh.Path == "" || !slices.Contains(sh.Members, ownerID) || !validShare(sh.Name) || !validSource(sh) {
+			continue
+		}
+		if p == sh.Path {
+			return sh, true
+		}
+		if rest, ok := strings.CutPrefix(p, sh.Path+"/"); ok {
+			_, visible := SafePath(rest)
+			return sh, visible
+		}
+	}
+	return share{}, false
+}
+
+// ownerChangesReadOnly says whether a change the owner asked for would write into a folder shared with them only to
+// open: only the folder's own person (and its editors) change it, as a reader's mount is read-only for a person.
+func (s *server) ownerChangesReadOnly(r *http.Request) bool {
+	if s.cfg.member || r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return false
+	}
+	route := strings.TrimPrefix(r.URL.Path, "/api/")
+	reads := map[string]bool{"zip": true, "star": true, "progress": true, "mylist": true, "cast": true, "cast/link": true,
+		"cast/prepare": true, "cast/report": true, "cast/taken": true, "party/invite": true, "party/act": true}
+	if reads[route] {
+		return false
+	}
+	var readOnly []string
+	for _, sh := range loadUsers(s.cfg.state).Shares {
+		if sh.Owner != "" && sh.Path != "" && slices.Contains(sh.Members, ownerID) && !sh.Editor(ownerID) {
+			readOnly = append(readOnly, sh.Path)
+		}
+	}
+	if len(readOnly) == 0 {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBatchBody))
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return true
+	}
+	// A copy only writes where it goes; everything else may write wherever it names.
+	var where []string
+	if route == "copy" {
+		var req struct{ Dest string }
+		_ = json.Unmarshal(body, &req)
+		where = []string{req.Dest}
+	} else {
+		where = append(where, string(body), r.URL.RawQuery)
+		if q, err := url.QueryUnescape(r.URL.RawQuery); err == nil {
+			where = append(where, q)
+		}
+	}
+	for _, src := range readOnly {
+		quoted, _ := json.Marshal(src)
+		for _, w := range where {
+			if route == "copy" && Under(strings.Trim(w, "/"), src) ||
+				route != "copy" && (strings.Contains(w, strings.TrimSuffix(string(quoted), `"`)) || strings.Contains(w, src)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // extFromContent is the extension a file's first bytes say it should have (".pdf", ".jpg"…), or "" if they don't say.
 func extFromContent(r io.Reader) string {
 	head := make([]byte, 512)
@@ -602,6 +692,11 @@ func (s *server) guard(next http.Handler) http.Handler {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
+		}
+		// A folder shared with the owner only to open stays as its person keeps it.
+		if s.ownerChangesReadOnly(r) {
+			WriteJSONStatus(w, http.StatusForbidden, map[string]string{"error": "That folder is shared with you to open, not to change."})
+			return
 		}
 		// The Downloads add-on answers its own requests, once they've passed every check above.
 		if !s.cfg.member && isDownloadRoute(r.URL.Path) {
@@ -1783,7 +1878,7 @@ func systemctl(args ...string) {
 /* Info */
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil || p == "." {
 		return errBadPath
 	}

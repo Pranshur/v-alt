@@ -188,7 +188,7 @@ func (s *server) stillThere(p string) bool {
 }
 
 func (s *server) handleList(w http.ResponseWriter, r *http.Request) error {
-	asked, err := safePath(r.URL.Query().Get("path"))
+	asked, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -213,7 +213,12 @@ func (s *server) handleList(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	s.markStars(items)
-	return writeTagged(w, r, map[string]any{"path": strings.TrimPrefix(asked, "."), "entries": items})
+	out := map[string]any{"path": strings.TrimPrefix(asked, "."), "entries": items}
+	// Inside a folder someone shared with the owner: which, so the page names it and never shows the hidden way there.
+	if sh, ok := s.sharedWithOwner(asked); ok {
+		out["share"] = map[string]any{"name": sh.Name, "root": sh.Path, "editor": sh.Editor(ownerID)}
+	}
+	return writeTagged(w, r, out)
 }
 
 // library is a cached list of every visible file and the media library's, shared by the Gallery, Search and Media.
@@ -321,7 +326,7 @@ func (s *server) handleSearch(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *server) handleFile(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -330,7 +335,7 @@ func (s *server) handleFile(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *server) handleThumb(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -371,7 +376,7 @@ func (s *server) handleThumb(w http.ResponseWriter, r *http.Request) error {
 
 // handleFrame serves a picture from a video at a given second, for the player's scene timeline.
 func (s *server) handleFrame(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil {
 		return err
 	}
@@ -441,7 +446,7 @@ func (s *server) handleMkdir(w http.ResponseWriter, r *http.Request) error {
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	dir, err := safePath(req.Path)
+	dir, err := s.safePath(req.Path)
 	if err != nil {
 		return err
 	}
@@ -469,7 +474,7 @@ func (s *server) handleRename(w http.ResponseWriter, r *http.Request) error {
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	p, err := safePath(req.Path)
+	p, err := s.safePath(req.Path)
 	if err != nil || p == "." {
 		return errBadPath
 	}
@@ -511,7 +516,7 @@ func (s *server) handleTrash(w http.ResponseWriter, r *http.Request) error {
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	p, err := safePath(req.Path)
+	p, err := s.safePath(req.Path)
 	if err != nil || p == "." {
 		return errBadPath
 	}
@@ -632,7 +637,7 @@ func (s *server) restoreLocked(id string) (string, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return "", err
 	}
-	orig, err := safePath(m.Path)
+	orig, err := s.safePath(m.Path)
 	if err != nil || orig == "." {
 		return "", errBadPath
 	}
@@ -791,7 +796,7 @@ func (s *server) handleTrashBatch(w http.ResponseWriter, r *http.Request) error 
 	var ms []move
 	s.mu.Lock()
 	for _, raw := range req.Paths {
-		p, err := safePath(raw)
+		p, err := s.safePath(raw)
 		if err != nil || p == "." {
 			failed++
 			continue
@@ -843,7 +848,7 @@ func (s *server) handleMove(w http.ResponseWriter, r *http.Request) error {
 	if err := readBatch(r, &req); err != nil {
 		return err
 	}
-	dest, err := safePath(req.Dest)
+	dest, err := s.safePath(req.Dest)
 	if err != nil {
 		return err
 	}
@@ -854,7 +859,7 @@ func (s *server) handleMove(w http.ResponseWriter, r *http.Request) error {
 	var ms []move
 	s.mu.Lock()
 	for _, raw := range req.Paths {
-		p, err := safePath(raw)
+		p, err := s.safePath(raw)
 		// A folder can't go inside itself, and moving to where it already is changes nothing.
 		if err != nil || p == "." || dest == p || strings.HasPrefix(dest, p+"/") {
 			failed++
@@ -892,7 +897,7 @@ func (s *server) handleZipPrepare(w http.ResponseWriter, r *http.Request) error 
 	}
 	clean := make([]string, 0, len(req.Paths))
 	for _, raw := range req.Paths {
-		p, err := safePath(raw)
+		p, err := s.safePath(raw)
 		if err != nil || p == "." {
 			return errBadPath
 		}
@@ -1075,7 +1080,7 @@ func (s *server) handleCopy(w http.ResponseWriter, r *http.Request) error {
 	if err := readBatch(r, &req); err != nil {
 		return err
 	}
-	dest, err := safePath(req.Dest)
+	dest, err := s.safePath(req.Dest)
 	if err != nil {
 		return err
 	}
@@ -1085,7 +1090,7 @@ func (s *server) handleCopy(w http.ResponseWriter, r *http.Request) error {
 	var clean []string
 	var need int64
 	for _, raw := range req.Paths {
-		p, err := safePath(raw)
+		p, err := s.safePath(raw)
 		if err != nil || p == "." || dest == p || strings.HasPrefix(dest, p+"/") {
 			continue
 		}
@@ -1431,13 +1436,13 @@ func (s *server) followAnswer(w http.ResponseWriter, r *http.Request, drive func
 	}
 	ms := make([]move, 0, len(answer.Moves))
 	for _, m := range answer.Moves {
-		from, err := safePath(m.From)
+		from, err := s.safePath(m.From)
 		if err != nil || from == "." {
 			continue
 		}
 		to := ""
 		if m.To != "" {
-			if t, err := safePath(m.To); err == nil && t != "." {
+			if t, err := s.safePath(m.To); err == nil && t != "." {
 				to = drive(t)
 			} else {
 				continue
@@ -1496,7 +1501,7 @@ func (s *server) handleUploadStart(w http.ResponseWriter, r *http.Request) error
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	dir, err := safePath(req.Path)
+	dir, err := s.safePath(req.Path)
 	if err != nil {
 		return err
 	}
@@ -1774,7 +1779,7 @@ func (s *server) handleStar(w http.ResponseWriter, r *http.Request) error {
 	}
 	var ok []string
 	for _, raw := range req.Paths {
-		p, err := safePath(raw)
+		p, err := s.safePath(raw)
 		if err != nil || p == "." {
 			continue
 		}
@@ -2034,7 +2039,7 @@ func (s *server) handlePrivateAdd(w http.ResponseWriter, r *http.Request) error 
 	var ms []move
 	s.mu.Lock()
 	for _, raw := range req.Paths {
-		p, err := safePath(raw)
+		p, err := s.safePath(raw)
 		// Not the top, nor shared folders or people's spaces, which aren't only yours.
 		if err != nil || p == "." || p == "Shared" || strings.HasPrefix(p, "Shared/") || p == usersDir || strings.HasPrefix(p, usersDir+"/") {
 			failed++
@@ -2079,7 +2084,7 @@ func (s *server) handlePrivateOut(w http.ResponseWriter, r *http.Request) error 
 	dest := "."
 	if !req.Delete {
 		var err error
-		if dest, err = safePath(req.Dest); err != nil {
+		if dest, err = s.safePath(req.Dest); err != nil {
 			return err
 		}
 		if err := s.requireDir(dest); err != nil {

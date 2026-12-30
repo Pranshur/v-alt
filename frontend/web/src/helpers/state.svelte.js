@@ -20,7 +20,8 @@ export function animate(kind, update) {
   });
   vt.finished.catch(() => {}).finally(() => { if (root.dataset.nav === kind) delete root.dataset.nav; });
   vt.ready.catch(() => {});
-  vt.updateCallbackDone.catch(() => {});
+  // A change that fails inside the transition would vanish silently and leave the page stuck: said, at least.
+  vt.updateCallbackDone.catch((err) => console.warn("[animate] " + kind + " failed: " + (err?.message || err)));
   return vt;
 }
 

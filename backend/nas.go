@@ -2260,7 +2260,7 @@ func asideAt(id string) int64 {
 }
 
 func (s *server) handleBackupVersions(w http.ResponseWriter, r *http.Request) error {
-	p, err := safePath(r.URL.Query().Get("path"))
+	p, err := s.safePath(r.URL.Query().Get("path"))
 	if err != nil || p == "." {
 		return errBadPath
 	}
@@ -2304,7 +2304,7 @@ func (s *server) handleBackupRestore(w http.ResponseWriter, r *http.Request) err
 	if err := ReadJSON(r, &req); err != nil {
 		return err
 	}
-	p, err := safePath(req.Path)
+	p, err := s.safePath(req.Path)
 	if err != nil || p == "." || strings.ContainsAny(req.Version, "/\\") {
 		return errBadPath
 	}
